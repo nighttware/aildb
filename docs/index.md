@@ -486,8 +486,10 @@ not among them: its records stay, and it is in `incomplete` with
 the track, `sound` or `pictures`, and why. That is a track of a
 codec that is not read beside one that is, as the sound of Opus of
 a video whose scenes are records; a track whose reading ended
-before the end of the file; and one of which packets could not be
-decoded, with how many. A track that the file has not is no part
+before the end of the file; one of which packets could not be
+decoded, with how many; and the pictures of a video that are shown
+by a transform that is no quarter turn, as in a mirror, which are
+read as they are stored. A track that the file has not is no part
 of it that is missing: a video without a sound is whole. And a
 track that the index has no model for is not said here, but
 counted (`speech_skipped`).

@@ -81,6 +81,9 @@ implementation suggestions are open for review.
 - [ ] More than one frame of a scene: a scene of a video that is
   filmed by hand is often the whole video, up to 30 seconds, and
   one frame near its beginning is all that is embedded of it.
+- [ ] Read the turn that a file of Matroska says of its pictures,
+  and follow one that is a mirror: the turn of MP4 and of QuickTime
+  is read since 2026-12-19 (`BACKLOG.md`).
 - [ ] Try overlapping passages of speech, and a cut at the end of a
   sentence where a chunk is full within one. The chunks are cut at
   pauses and at the bytes of a chunk since 2026-12-18

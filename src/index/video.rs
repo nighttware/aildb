@@ -1,7 +1,8 @@
 //! The pictures of a video: its container read by the crate
 //! `symphonia` and the frames of its first track that can be decoded
 //! given one at a time, in the order they are shown, each with its
-//! time of the playing (`docs/media.md`). H.264 is decoded by
+//! time of the playing and as it is shown, turned where its file
+//! says so (`docs/media.md`). H.264 is decoded by
 //! OpenH264 (the crate `openh264`, which compiles it) and VP9 by
 //! libvpx (the crate `sk-vpx-sys`, which compiles its decoder); no
 //! other source calls either.
@@ -68,6 +69,216 @@ impl Picture {
         }
         out
     }
+}
+
+/// By how many quarters a picture is turned with the clock to be
+/// shown: what the track of a file of MP4 or of QuickTime says of
+/// its pictures, which a telephone that is held upright stores on
+/// their side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// As it is stored.
+    None,
+    /// A quarter with the clock.
+    Quarter,
+    Half,
+    /// A quarter against the clock.
+    Back,
+}
+
+/// What `Video::unturned` says of a file whose pictures are shown
+/// by something that is no quarter turn.
+pub const NOT_TURNED: &str = "its pictures are shown by a transform that is no quarter turn, and are read as they are stored";
+
+/// The turn that the matrix of the header of a track says (ISO
+/// 14496-12, 8.3.2: nine numbers of which the first, the second,
+/// the fourth and the fifth are where a point goes), or nothing for
+/// one that is no turn by quarters: a mirror, or another angle. The
+/// size of the numbers is not looked at, since a matrix that makes
+/// the picture larger turns it all the same.
+pub fn turn(matrix: &[i32; 9]) -> Option<Turn> {
+    let sign = |n: i32| n.signum();
+    match (
+        sign(matrix[0]),
+        sign(matrix[1]),
+        sign(matrix[3]),
+        sign(matrix[4]),
+    ) {
+        (1, 0, 0, 1) => Some(Turn::None),
+        (0, 1, -1, 0) => Some(Turn::Quarter),
+        (-1, 0, 0, -1) => Some(Turn::Half),
+        (0, -1, 1, 0) => Some(Turn::Back),
+        _ => None,
+    }
+}
+
+/// A plane of `width` values a row and `height` rows, turned.
+fn turned_plane(from: &[u8], width: usize, height: usize, turn: Turn) -> Vec<u8> {
+    if from.len() < width * height {
+        return from.to_vec();
+    }
+    let mut out = Vec::with_capacity(width * height);
+    match turn {
+        Turn::None => out.extend_from_slice(&from[..width * height]),
+        // the row at the bottom becomes the column on the left
+        Turn::Quarter => {
+            for row in 0..width {
+                for column in 0..height {
+                    out.push(from[(height - 1 - column) * width + row]);
+                }
+            }
+        }
+        Turn::Half => out.extend(from[..width * height].iter().rev()),
+        Turn::Back => {
+            for row in 0..width {
+                for column in 0..height {
+                    out.push(from[column * width + (width - 1 - row)]);
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Picture {
+    /// The picture as it is shown after the turn.
+    pub fn turned(self, turn: Turn) -> Picture {
+        if turn == Turn::None {
+            return self;
+        }
+        let side = matches!(turn, Turn::Quarter | Turn::Back);
+        let (cw, ch) = self.chroma;
+        Picture {
+            time_ms: self.time_ms,
+            width: if side { self.height } else { self.width },
+            height: if side { self.width } else { self.height },
+            chroma: if side { (ch, cw) } else { (cw, ch) },
+            y: turned_plane(&self.y, self.width, self.height, turn),
+            u: turned_plane(&self.u, cw, ch, turn),
+            v: turned_plane(&self.v, cw, ch, turn),
+            full: self.full,
+        }
+    }
+}
+
+/// The most boxes that are looked at for the headers of the tracks,
+/// and the most bytes of the box that has them that are read.
+const BOXES: usize = 4096;
+const MOST_HEADERS: u64 = 64 << 20;
+
+/// The header of a box at `at`: its kind, where what it holds
+/// begins and where it ends, which is not after `end`.
+fn boxed(bytes: &[u8], at: usize, end: usize) -> Option<([u8; 4], usize, usize)> {
+    let head = bytes.get(at..at.checked_add(8)?)?;
+    let kind = [head[4], head[5], head[6], head[7]];
+    let (from, len) = match u32::from_be_bytes([head[0], head[1], head[2], head[3]]) {
+        0 => (at + 8, end - at),
+        1 => {
+            let long = bytes.get(at + 8..at.checked_add(16)?)?;
+            let len = u64::from_be_bytes(long.try_into().ok()?);
+            (at + 16, usize::try_from(len).ok()?)
+        }
+        n => (at + 8, n as usize),
+    };
+    let to = at.checked_add(len)?;
+    (to <= end && from <= to).then_some((kind, from, to))
+}
+
+/// The number and the matrix of each track that the bytes of a box
+/// `moov` have, in their order.
+pub fn matrices(moov: &[u8]) -> Vec<(u32, [i32; 9])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some((kind, from, to)) = boxed(moov, at, moov.len()) {
+        at = to;
+        if &kind != b"trak" {
+            continue;
+        }
+        let mut inner = from;
+        while let Some((kind, from, to)) = boxed(moov, inner, at) {
+            inner = to;
+            if &kind != b"tkhd" {
+                continue;
+            }
+            let header = &moov[from..to];
+            // the version, then two times, the number, and a
+            // length, of 4 or of 8 bytes each by the version
+            let (id, rest) = match header.first() {
+                Some(0) => (12, 36),
+                Some(1) => (20, 48),
+                _ => continue,
+            };
+            let number = |at: usize| -> Option<[u8; 4]> { header.get(at..at + 4)?.try_into().ok() };
+            let Some(track) = number(id).map(u32::from_be_bytes) else {
+                continue;
+            };
+            let mut matrix = [0i32; 9];
+            let whole = matrix.iter_mut().enumerate().all(|(n, value)| {
+                number(rest + 4 + n * 4)
+                    .map(|bytes| *value = i32::from_be_bytes(bytes))
+                    .is_some()
+            });
+            if whole {
+                out.push((track, matrix));
+            }
+        }
+    }
+    out
+}
+
+/// The matrices of the tracks of a file of MP4 or of QuickTime that
+/// is read from where it is, and is left there: nothing for a file
+/// that is no such file, or whose boxes end before they say.
+fn headers(source: &mut dyn MediaSource) -> Vec<(u32, [i32; 9])> {
+    use std::io::{Read, SeekFrom};
+    let Ok(start) = source.stream_position() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut at = start;
+    for _ in 0..BOXES {
+        let mut head = [0u8; 16];
+        if source.seek(SeekFrom::Start(at)).is_err() || source.read_exact(&mut head[..8]).is_err() {
+            break;
+        }
+        let (mut len, mut skip) = (
+            u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]])),
+            8,
+        );
+        if len == 1 {
+            if source.read_exact(&mut head[8..]).is_err() {
+                break;
+            }
+            len = u64::from_be_bytes([
+                head[8], head[9], head[10], head[11], head[12], head[13], head[14], head[15],
+            ]);
+            skip = 16;
+        }
+        if &head[4..8] == b"moov" {
+            // to the end of the file where the box says no length
+            let inside = match len {
+                0 => MOST_HEADERS,
+                _ => len.saturating_sub(skip).min(MOST_HEADERS),
+            };
+            let mut moov = Vec::new();
+            if Read::take(&mut *source, inside)
+                .read_to_end(&mut moov)
+                .is_ok()
+            {
+                found = matrices(&moov);
+            }
+            break;
+        }
+        if len < skip {
+            break;
+        }
+        let Some(next) = at.checked_add(len) else {
+            break;
+        };
+        at = next;
+    }
+    let _ = source.seek(SeekFrom::Start(start));
+    found
 }
 
 /// A plane of `width` values a row and `height` rows, taken from
@@ -180,6 +391,10 @@ pub struct Video {
     unread: u64,
     cut: Option<String>,
     ended: bool,
+    /// How each frame is turned to be shown, and whether the file
+    /// says something of it that is no turn.
+    turn: Turn,
+    unturned: bool,
 }
 
 /// What `Video::next_until` gives of a reading that was told to
@@ -307,7 +522,14 @@ impl Video {
         })
     }
 
-    fn from(source: Box<dyn MediaSource>, format: &str) -> Result<Video, String> {
+    fn from(mut source: Box<dyn MediaSource>, format: &str) -> Result<Video, String> {
+        // the boxes of a file of MP4 or of QuickTime say how its
+        // pictures are turned, which the reader of the container
+        // does not give
+        let shown = match format {
+            "mp4" | "mov" => headers(source.as_mut()),
+            _ => Vec::new(),
+        };
         let mut hint = Hint::new();
         hint.with_extension(format);
         let stream = MediaSourceStream::new(source, Default::default());
@@ -364,7 +586,11 @@ impl Video {
                 ),
             });
         };
+        let matrix = shown.iter().find(|(id, _)| *id == track).map(|t| &t.1);
+        let turned = matrix.map(turn);
         Ok(Video {
+            turn: turned.flatten().unwrap_or(Turn::None),
+            unturned: turned == Some(None),
             reader,
             decoder,
             track,
@@ -389,6 +615,19 @@ impl Video {
     /// a frame that is not given.
     pub fn unread(&self) -> u64 {
         self.unread
+    }
+
+    /// By how much each frame was turned to be given as it is
+    /// shown.
+    pub fn turn(&self) -> Turn {
+        self.turn
+    }
+
+    /// Whether the file says that its pictures are shown by
+    /// something that is no turn by quarters, as in a mirror: they
+    /// are given as they are stored, and `NOT_TURNED` says so.
+    pub fn unturned(&self) -> bool {
+        self.unturned
     }
 
     /// Why the file was not read to its end, if its container said
@@ -470,7 +709,7 @@ impl Video {
                             let time = self.times.pop_first().map_or(time, |t| t.0);
                             self.shown = (Some(time), self.shown.0);
                             if time >= from_ms {
-                                self.ready.push_back(of_h264(&yuv, time));
+                                self.ready.push_back(of_h264(&yuv, time).turned(self.turn));
                             }
                         }
                         Ok(None) => {}
@@ -487,7 +726,7 @@ impl Video {
                             self.shown = (Some(time), self.shown.0);
                             if time >= from_ms {
                                 let [y, u, v] = frame.planes;
-                                self.ready.push_back(Picture {
+                                let picture = Picture {
                                     time_ms: time,
                                     width: y.width,
                                     height: y.height,
@@ -496,7 +735,8 @@ impl Video {
                                     u: plane(u.data, u.stride, u.width, u.height),
                                     v: plane(v.data, v.stride, u.width, u.height),
                                     full: frame.full_range,
-                                });
+                                };
+                                self.ready.push_back(picture.turned(self.turn));
                             }
                         }
                         // a frame that is not shown, of which the
@@ -527,7 +767,7 @@ impl Video {
                 };
                 self.shown = (Some(time), self.shown.0);
                 if time >= from_ms {
-                    self.ready.push_back(of_h264(yuv, time));
+                    self.ready.push_back(of_h264(yuv, time).turned(self.turn));
                 }
             }
         }

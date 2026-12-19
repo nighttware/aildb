@@ -798,5 +798,11 @@ What is done, under the step of `TODO.md` it was an item of.
   `Video::next_until`, `index::sum_until` and
   `index::original_until`, for the preview of a scene in
   aildb-desktop (`docs/media.md`, `tests/index_video_kept.rs`).
+- [x] A frame of a video as it is shown (2026-12-19): the turn
+  that a file of MP4 or of QuickTime says of a track, by a quarter
+  or a half, is read from its boxes and every frame is turned by
+  it, for the scenes and for a program that shows one; a transform
+  that is no such turn is said among `incomplete` (`docs/media.md`,
+  `tests/index_turn.rs`).
 - [x] `release.yml` runs for a merge into `main`, for a tag and by
   hand, and for no pull request (2026-12-19, `docs/install.md`).

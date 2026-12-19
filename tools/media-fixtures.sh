@@ -57,4 +57,36 @@ film $heard -c:v libvpx-vp9 -pix_fmt yuv420p -b:v 0 -crf 40 -g 30 -c:a libopus -
 # and a picture that stands still for 65 seconds, two frames a second
 ffmpeg -hide_banner -loglevel error -y -bitexact -threads 1 -f lavfi -i "color=c=yellow:s=64x48:r=2:d=65" \
 	-c:v libvpx-vp9 -pix_fmt yuv420p -b:v 0 -crf 40 -g 60 -map_metadata -1 "$out/still.webm"
+
+# The videos that are shown turned: 64 by 48 points for a second,
+# the corner at the top on the left red, on the right green, at the
+# bottom on the left blue and on the right yellow. `corners.mp4` is
+# stored as it is shown. The others are stored turned and say by
+# how much they are to be turned back to be shown so: by a quarter
+# with the clock, by a half, and by a quarter against it, which is
+# in QuickTime. ffmpeg names the turn against the clock.
+# They are silent H.264 with no frame made of one shown after it.
+plain="-c:v libx264 -pix_fmt yuv420p -g 30 -bf 0 -x264-params threads=1 -map_metadata -1"
+drawn() {
+	graph=$1
+	shift
+	ffmpeg -hide_banner -loglevel error -y -bitexact -threads 1 -f lavfi -i "$graph" "$@"
+}
+corners="color=c=red:s=32x24:r=10:d=1[a];color=c=lime:s=32x24:r=10:d=1[b];color=c=blue:s=32x24:r=10:d=1[c];color=c=yellow:s=32x24:r=10:d=1[d];[a][b]hstack[t];[c][d]hstack[u];[t][u]vstack"
+# shellcheck disable=SC2086
+drawn "$corners[out0]" $plain "$out/corners.mp4"
+turned() {
+	stored=$1
+	angle=$2
+	to=$3
+	# shellcheck disable=SC2086
+	drawn "$corners,$stored[out0]" $plain "$out/turned.tmp.mp4"
+	ffmpeg -hide_banner -loglevel error -y -bitexact -display_rotation "$angle" -i "$out/turned.tmp.mp4" -c copy -map_metadata -1 "$to"
+	rm "$out/turned.tmp.mp4"
+}
+turned "transpose=cclock" -90 "$out/corners-90.mp4"
+turned "hflip,vflip" 180 "$out/corners-180.mp4"
+turned "transpose=clock" 90 "$out/corners-270.mov"
+# and one that is to be shown as in a mirror, which is no turn
+ffmpeg -hide_banner -loglevel error -y -bitexact -display_hflip -i "$out/corners.mp4" -c copy -map_metadata -1 "$out/corners-mirror.mp4"
 ls -l "$out"

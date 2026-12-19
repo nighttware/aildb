@@ -123,6 +123,30 @@ least of them. The frames before the time that was asked for are
 decoded, since a frame is made of those before it, and are not
 copied. One frame is held at a time.
 
+A frame is given as it is shown, since 2026-12-19. A file of MP4 or
+of QuickTime says of each track how its pictures are turned to be
+shown, nine numbers in the header of the track (the matrix of
+`tkhd`, ISO 14496-12), and a telephone that is held upright stores
+what it films on its side and says a quarter turn. The reader of the
+container gives no such thing, so `Video` reads the boxes of the
+file for it before the container is read, at most 4096 boxes and
+64 MiB of the one that has the headers, and turns each frame that
+it gives by a quarter with the clock, a half or a quarter against
+it (`video::Turn`, `Picture::turned`): the width and the height of
+a quarter turn are the other way round, and the planes of the
+colour are turned with the brightness. `Video::turn` says which. A
+matrix that is no turn by quarters, a mirror or another angle, is
+not followed: the frames are given as they are stored,
+`Video::unturned` says so, and a run of `aildb index` names the
+file among `incomplete` with `its pictures are shown by a transform
+that is no quarter turn, and are read as they are stored`
+(`video::NOT_TURNED`), beside the scenes it has of it. The size of
+the numbers of a matrix is not looked at. Matroska and WebM say a
+turn in another way, which is not read: their frames are as they
+are stored. The frames of `open`, of `of` and of `kept` are turned
+alike, so what a program shows of a scene is what the model was
+given.
+
 A program that shows a frame, as aildb-desktop does of a scene, has
 three more ways in, since 2026-12-19. `Video::kept(index, path,
 format, stop)` reads the video from the bytes that the index of a
@@ -306,6 +330,18 @@ detector, and a run hears its recordings and its videos again.
   the two models, and with neither; a video of VP8 and one that is
   cut, said with why of the sound and of the pictures; and a run
   that is told to end while it reads the scenes.
+- `tests/index_turn.rs`: a picture of four corners of other
+  colours, stored as it is shown, on each side and upside down, in
+  MP4 and in QuickTime: ten frames of 64 by 48 points with the
+  corners where they are shown, from the file, from a file that is
+  open and from the bytes that an index that was moved keeps, and
+  the scene of each as a picture of that size; a picture turned by
+  hand, with odd sides; what a matrix says, and the boxes of a file
+  that end before they say; and a video that is shown as in a
+  mirror, given as it is stored and named among `incomplete` by the
+  run that reads it and by one that reads nothing. ffmpeg shows the
+  five files the same way (`ffmpeg -i FILE -frames:v 1`, which
+  turns as the file says).
 - `tools/media-fixtures.sh` wrote the files of `tests/media` with
   ffmpeg, which no test needs. FFmpeg is what the reader is
   compared with, and is not a part of aildb.
@@ -322,7 +358,9 @@ detector, and a run hears its recordings and its videos again.
   Those are frames of one colour: a video that is filmed was not
   tried.
 - Not checked: a video whose picture changes slowly, and one of an
-  hour; a recording in Portuguese, a model of speech larger
+  hour; a turn that Matroska says; a file of MP4 whose boxes are in
+  parts (`moof`), of which only the first header of a track is read
+  for its turn; a recording in Portuguese, a model of speech larger
   than `tiny`, a process that is killed while it hears, a recording
   of hours, ADPCM and A-law, ALAC, HE-AAC,
   a file of MP4 whose `moov` is at its end, and a file that says a

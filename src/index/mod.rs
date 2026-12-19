@@ -2178,6 +2178,9 @@ pub fn run_with(
                                 true,
                             ));
                         }
+                        if film.unturned() {
+                            whys.push((PICTURES, video::NOT_TURNED.to_string(), true));
+                        }
                         if film.unread() > 0 {
                             whys.push((
                                 PICTURES,

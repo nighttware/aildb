@@ -407,3 +407,20 @@ is added by the commit that first uses it.
   installer would have to fetch. What it leaves: words invented in
   a part where a voice is too, and a voice the detector does not
   hear, as a shout. Waits for review.
+- **A frame as it is shown** (2026-12-19). A telephone that is held
+  upright stores what it films on its side and says a quarter
+  turn, and such frames were embedded and shown on their side.
+  Symphonia reads the header of a track
+  and does not give its matrix, so `video.rs` reads the boxes of
+  MP4 and of QuickTime itself, before the container is probed, for
+  the nine numbers of each `tkhd`, and turns each frame it gives
+  by a quarter or a half. The turn is in `Video`, and not in the
+  scenes, so that `open`, `of` and `kept` give the same frame and a
+  program shows what the model saw. A matrix that is no quarter
+  turn is not followed and is said among `incomplete`, the place a
+  run has for what was not read whole of a video that has records.
+  Rejected: a change of Symphonia, which is used as it is
+  published; turning the picture of PNG after the scene is chosen,
+  which leaves the frame that the desktop shows the other way;
+  following a mirror, which no file that was seen
+  says. Waits for review.
