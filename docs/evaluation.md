@@ -650,6 +650,53 @@ before them, and the first score of the queries that nothing
 answers. The time of a run is that of the index, the model loaded
 in it, and its memory the most the process had (`VmHWM`), on Linux.
 
+On 2026-12-19, at the revision `c0fb270`, on an Intel Core
+i7-12700H with no graphics card asked, `make eval-media` with
+Qwen3-VL-Embedding-2B of 4 bits (`Q4_K_M`, SHA-256 `feec6d40...`)
+and its projector of 16 bits (`d35b24be...`) printed, for the 14
+queries that something answers:
+
+| Window | Records | Bytes of the index | Indexed in | Most memory | Named within 1 | within 5 | Any answer within 1 | within 5 | Named first of its file | Of the first five, of a file before |
+|---|---|---|---|---|---|---|---|---|---|---|
+| none | 9 | 158,568 | 14.8 s | 2,802,572 kB | 4 | 6 | 8 | 8 | 6 | 0 |
+| 1 s | 24 | 283,240 | 35.0 s | 2,802,504 kB | 11 | 14 | 13 | 14 | 14 | 20 |
+| 2 s | 19 | 241,688 | 29.9 s | 2,818,628 kB | 11 | 14 | 13 | 14 | 14 | 21 |
+| 3 s | 17 | 225,064 | 24.9 s | 2,802,656 kB | 11 | 13 | 13 | 13 | 13 | 18 |
+| 5 s | 12 | 183,520 | 18.5 s | 2,802,740 kB | 6 | 9 | 8 | 9 | 9 | 14 |
+
+- Without a window the square that becomes blue, three of the four
+  drawings and the diamond have no frame, and no score finds them:
+  the picture of a blue square is first for the blue square, and
+  the video in which it becomes blue has nothing to give.
+- With a window of 1 or 2 seconds every scene that a query names
+  has a frame and is the first of its video. The three queries that
+  are not first among all records are the two of the red square,
+  where the picture of a red square is first and the scene second,
+  which is an answer too, and the black cross, which comes fourth
+  or fifth: the model scores nothing high for it, 0.085 for the
+  record that is first.
+- A window of 3 seconds has no frame of the cross, which is shown
+  from the fourth second to the sixth, after a scene that began at
+  the third; one of 5 seconds has the cross, and none of the
+  triangle, the bar and the diamond. What is shown for less than a
+  window may begin and end within one.
+- The windows of 1 and 2 seconds find the same; the second makes 19
+  records where the first makes 24. Two seconds is the window of
+  `aildb index` (`scene::WINDOW_MS`).
+- The word that is stored on its side is first for its query with
+  every window: its frame is turned before it is embedded.
+- The picture that no video has stays first for its query, and the
+  first score of the two queries that nothing answers is at most
+  0.134 with every window, where the least first score of the
+  others is 0.085: a score does not tell them apart here either.
+- With a window, of the 80 first five results of the 16 queries,
+  14 to 21 are of the file of a result before them, where none was:
+  the scenes of one video come beside one another
+  ([TODO.md](TODO.md)).
+- The time of a run has the loading of the model in it, and the
+  memory is that of the model: neither says much of the window on
+  nine small files.
+
 The drawings are no video that is filmed: they say whether a scene
 has a frame of what is shown and whether a model finds it by its
 name, and not how a window does on what a camera takes.
