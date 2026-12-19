@@ -456,3 +456,23 @@ is added by the commit that first uses it.
   images for several times the records, and the results of
   one video beside one another. The 0.05 and the 8 parts were
   chosen and measured on drawings alone. Waits for review.
+- **What is gone before the window has a frame** (2026-12-19). A
+  part was compared with the frame of the scene only once the
+  scene was of a window, so a thing that came and went before that
+  was in a frame that was looked at and in no record: a square
+  from 1.2 to 1.9 seconds of a white video of seven left one
+  scene, whose frame was white. The first frame in which a part is
+  0.1 of the range from the frame of the scene is now held, and
+  where a later frame has no part 0.05 from that frame, the scene
+  ends at the frame that is held and the next begins with it as
+  its frame. The two numbers are apart so that a part that is near
+  one does not end a scene at each frame; the frame of a scene
+  that is made the one a second in drops what was held, which is
+  before it. A third frame is held. Rejected: to end the scene
+  where what was held is followed by anything else than itself,
+  which ends one each half second of what moves; and to compare
+  the parts at each frame without a window, the same. What it
+  leaves: a thing of less than a window that is followed by
+  another thing and not by the picture of before, and a part that
+  goes back and forth, a scene each half second. Measured on the
+  drawings of the tests alone. Waits for review.

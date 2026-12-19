@@ -205,6 +205,16 @@ A scene ends, and the next begins at that frame, where
   of the frame is another than in the frame that is given of the
   scene.
 
+And a scene ends before its window where something was shown and is
+gone: a frame in which a part is more than 0.1 of the range
+(`EVENT`) from the frame that is given of the scene is held, the
+first such one, and if in a later frame no part is more than 0.05
+from that frame of the scene, the scene ends at the frame that is
+held, which is the frame of the scene that begins there. Between
+0.05 and 0.1 a part is told neither to have changed nor to be as it
+was, so that what is near one of the two does not come and go at
+each frame.
+
 So a picture that stands still is one scene, however long, and one
 in which something changes, while its colours as a whole stay, is a
 scene each window: what is filmed by hand, where one shot is often
@@ -214,8 +224,18 @@ scene it appears in is of a window. Before 2026-12-19 the first
 three alone ended a scene, and a shot of minutes was one frame near
 its beginning. Where a scene begins and ends is known to the half
 second, and to the window where it ended by it: a change within a
-window is seen at its end. What is shown for less than a window,
-and begins and ends within one, may have no frame. The numbers were
+window is seen at its end. What is shown for less than a window and
+is gone, the picture as it was before, has a frame if one of the
+frames that are looked at has it, so if it is there for half a
+second, since 2026-12-19 too: before, such a thing had a frame only
+if the scene was of a window when it came, and a square that was
+there from 1.2 to 1.9 seconds of a white video left one record,
+whose frame was white. What is shown for less than a window and is
+followed by another thing, and not by the picture of before, may
+still have no frame: the window ends the scene at the frame it is
+of. A picture in which a part goes back and forth at each frame
+that is looked at is a scene each half second, as one of cuts is.
+The numbers were
 chosen; what a window of 1, 2, 3 and 5 seconds finds is measured by
 `make eval-media` ([evaluation.md](evaluation.md)), and the first
 three were measured on nothing but the videos of the tests.
@@ -224,8 +244,9 @@ Of each scene one frame is given. For a scene that began at a cut,
 or with the video, it is the first that is looked at a second after
 the scene began, since such a scene may begin within a change, or
 its first if it is shorter. For a scene that began at the end of a
-window it is its first frame, the one in which a part was another,
-which may be all that shows what changed. It is given as a file of
+window, or with what was shown and is gone, it is its first frame,
+the one in which a part was another, which may be all that shows
+what changed. It is given as a file of
 PNG, which the model of images of the index embeds as it does a
 picture of a directory: a frame of more than 768 points a side
 (`SIDE`) is made smaller in its proportion, each point the mean of
@@ -234,14 +255,15 @@ index has for a picture (`--image-tokens`, [index.md](index.md)).
 A frame that the engine says it cannot read as a picture ends the
 run, where a picture of the directory that it cannot read is said
 among `skipped`: the frame is written here, and no file of the
-directory is at fault. Two frames are held, the one that is looked at and
-the one of the scene, and every frame of the video is decoded,
+directory is at fault. Three frames are held, the one that is looked
+at, the one of the scene and the first in which a part was another
+thing, and every frame of the video is decoded,
 since a frame is made of those before it. A run that is told to end
 is asked before each packet of the video.
 
 `scene::scenes_by` takes the window as a `scene::Policy`, whose
-`window_ms` of `None` is the scenes without the fourth end, as they
-were before; `index::Options::scene_window_ms` gives it to a run,
+`window_ms` of `None` is the scenes without the fourth end and the
+one before a window, as they were before; `index::Options::scene_window_ms` gives it to a run,
 `None` for 2 seconds and 0 for no window. It is not kept in the
 index and no command has an option for it: it is what
 `make eval-media` compares the windows by.
@@ -365,7 +387,12 @@ detector, and a run hears its recordings and its videos again.
   three, two scenes whose frames have it red and blue, and one
   scene without a window; a square that is shown for a second of
   eight, the scene that begins with it and has it in its frame, and
-  the two seconds that are left after it; a square that goes from the
+  the two seconds that are left after it; that square for seven
+  tenths of a second in the frame at half a second, at a second and
+  at a second and a half of a video, before the first window, with
+  a scene that begins at that frame and has the square in it by its
+  points, with a window of 2 seconds and of 5, and no more scenes
+  of what changes slowly or stands still; a square that goes from the
   left to the right, with the same colours; one that goes from
   black to white in ten seconds, cut each window of 2, of 3, of 5
   and of 1 second, the scenes one after the other and none after the end;

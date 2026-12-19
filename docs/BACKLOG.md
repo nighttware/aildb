@@ -813,5 +813,11 @@ What is done, under the step of `TODO.md` it was an item of.
   read. `make eval-media` measures the windows with a model of
   images (`docs/media.md`, `docs/evaluation.md`,
   `tests/index_window.rs`, `tests/index_seen_later.rs`).
+- [x] What a video shows for less than a window has a frame
+  (2026-12-19): a frame in which a part of the picture is another
+  thing is held, and where the picture is again as it was the scene
+  ends at that frame, which is given of the scene that begins
+  there. A square that was shown from 1.2 to 1.9 seconds of a video
+  had no frame (`docs/media.md`, `tests/index_window.rs`).
 - [x] `release.yml` runs for a merge into `main`, for a tag and by
   hand, and for no pull request (2026-12-19, `docs/install.md`).

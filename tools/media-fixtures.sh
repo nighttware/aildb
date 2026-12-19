@@ -102,6 +102,14 @@ drawn "$white,drawbox=$box:color=red[a];$white,drawbox=$box:color=blue[b];[a][b]
 small="color=c=white:s=160x120:r=10:d=8"
 # shellcheck disable=SC2086
 drawn "$small,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='between(t,4,4.95)'" $plain "$out/brief.mp4"
+# the same square for seven tenths of a second, from 0.2, from 0.7
+# and from 1.2 seconds: before a scene is as long as a window, in
+# one frame of those that are looked at, the one at half a second,
+# at a second and at a second and a half,
+for from in 200 700 1200; do
+	# shellcheck disable=SC2086
+	drawn "$small,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='between(t,$from/1000,($from+700)/1000)'" $plain "$out/passing-$from.mp4"
+done
 # a square that is on the left for four seconds and on the right
 # for four, so that the picture has the same colours throughout,
 # shellcheck disable=SC2086

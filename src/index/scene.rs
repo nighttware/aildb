@@ -41,6 +41,12 @@ pub const WINDOW_MS: u64 = 2000;
 /// range of a value.
 const PARTS: usize = 8;
 const PART: f32 = 0.05;
+/// A frame shows another thing than the one that is given of its
+/// scene where a part is this far from it, and that thing is gone
+/// where no part is `PART` from it: between the two a part is told
+/// neither to have changed nor to be as it was, so that what is
+/// near one of them does not come and go at each frame.
+const EVENT: f32 = 0.1;
 
 /// How the scenes of a video are cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,13 +139,13 @@ fn apart(a: &Look, b: &Look) -> f32 {
     differences.sum::<f32>() / 6.0
 }
 
-/// Whether a part of the picture is another in one frame than in
-/// the other.
-fn changed(a: &Look, b: &Look) -> bool {
+/// Whether a part of the picture is further than `by` from what it
+/// is in the other frame.
+fn changed(a: &Look, b: &Look, by: f32) -> bool {
     a.parts
         .iter()
         .zip(&b.parts)
-        .any(|(a, b)| (a - b).abs() > PART)
+        .any(|(a, b)| (a - b).abs() > by)
 }
 
 /// A picture as a file of PNG, with no side of more than `SIDE`
@@ -187,6 +193,10 @@ struct Open {
     /// scene that began where a part of the picture changed, which
     /// may be all that shows what changed.
     settled: bool,
+    /// The first frame after that one in which a part of the picture
+    /// is another thing, and what it looks like: what the scene
+    /// ends with if the picture is again as it was.
+    event: Option<(Picture, Look)>,
 }
 
 impl Open {
@@ -198,6 +208,7 @@ impl Open {
             frame,
             given: looks,
             settled,
+            event: None,
         }
     }
 
@@ -228,8 +239,14 @@ pub fn scenes(
 /// that long where a part of the picture is no longer what the frame
 /// that is given of the scene has there, so that what changes within
 /// a shot has a frame each window, and a picture that stands still
-/// is one scene, however long. Two frames are held, the one that is
-/// looked at and the one that is given of the scene. `false` says
+/// is one scene, however long. With a window a scene also ends,
+/// however short it is, where a part of the picture was another
+/// thing and the picture is again what that frame has: at the first
+/// frame that showed the other thing, which is the frame of the
+/// scene that begins there, so that what is shown for less than a
+/// window and is gone has a frame. Three frames are held, the one
+/// that is looked at, the one that is given of the scene and the one
+/// that such a scene would begin with. `false` says
 /// that `each` said to end, or `stop` did, which is asked before
 /// each packet of the video.
 pub fn scenes_by(
@@ -256,6 +273,23 @@ pub fn scenes_by(
             open = Some(Open::new(frame, looks, false));
             continue;
         };
+        let windowed = policy.window_ms.is_some();
+        // what was shown is gone: the scene ends where it came, and
+        // this frame is looked at as one of the scene that began there
+        if windowed
+            && !changed(&scene.given, &looks, PART)
+            && let Some((shown, its)) = scene.event.take()
+        {
+            let at = shown.time_ms;
+            if let Some(ended) = open.replace(Open::new(shown, its, true))
+                && !each(ended.ended(at))?
+            {
+                return Ok(false);
+            }
+        }
+        let Some(scene) = &mut open else {
+            continue;
+        };
         let since = frame.time_ms - scene.start_ms;
         let from_first = apart(&scene.first, &looks);
         let cut = apart(&scene.last, &looks) > CUT
@@ -263,7 +297,7 @@ pub fn scenes_by(
             || (since >= MOST_MS && from_first >= SAME);
         let window = policy
             .window_ms
-            .is_some_and(|window| since >= window && changed(&scene.given, &looks));
+            .is_some_and(|window| since >= window && changed(&scene.given, &looks, PART));
         if cut || window {
             let at = frame.time_ms;
             if let Some(ended) = open.replace(Open::new(frame, looks, !cut))
@@ -278,6 +312,11 @@ pub fn scenes_by(
             scene.frame = frame;
             scene.given = looks;
             scene.settled = true;
+            // which is after what was held, and no frame of a scene
+            // that ends there
+            scene.event = None;
+        } else if windowed && scene.event.is_none() && changed(&scene.given, &looks, EVENT) {
+            scene.event = Some((frame, looks));
         }
     }
     match open {

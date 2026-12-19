@@ -107,6 +107,58 @@ fn what_is_shown_for_a_second() {
     assert_eq!(by("brief.mp4", NONE), [(0, 8000, 1000)]);
 }
 
+/// A square that is there for seven tenths of a second, before its
+/// scene is as long as a window, and is gone at the next frame that
+/// is looked at: the scene ends where the square came, and the one
+/// that begins there has the frame with it, wherever in the window
+/// that is. Without a window no frame has it.
+#[test]
+fn what_is_gone_before_the_window() {
+    // in the frame at half a second, before the frame of the scene
+    // is the one it is to be
+    let found = of("passing-200.mp4");
+    assert_eq!(found, [(0, 500, 0), (500, 2500, 500), (2500, 8000, 2500)]);
+    // at a second, which is the frame that is given of the first
+    // scene of a video
+    let at_one = of("passing-700.mp4");
+    assert_eq!(at_one, [(0, 2000, 1000), (2000, 8000, 2000)]);
+    // and at a second and a half, after it
+    let later = of("passing-1200.mp4");
+    assert_eq!(
+        later,
+        [(0, 1500, 1000), (1500, 3500, 1500), (3500, 8000, 3500)]
+    );
+    for (name, found, with) in [
+        ("passing-200.mp4", &found, 1),
+        ("passing-700.mp4", &at_one, 0),
+        ("passing-1200.mp4", &later, 1),
+    ] {
+        for (n, scene) in found.iter().enumerate() {
+            let colour = if n == with { "green" } else { "white" };
+            assert_eq!(point(name, scene.2, 40, 40), colour, "{name} {scene:?}");
+            assert_eq!(point(name, scene.2, 100, 100), "white", "{name}");
+            assert!(scene.0 <= scene.2 && scene.2 < scene.1, "{name} {scene:?}");
+            assert!(n == 0 || found[n - 1].1 == scene.0, "{name} {found:?}");
+        }
+        assert_eq!(by(name, NONE), [(0, 8000, 1000)], "{name}");
+        // a longer window has the frame too, and ends the scene of
+        // the square a window after it began
+        let long = by(
+            name,
+            Policy {
+                window_ms: Some(5000),
+            },
+        );
+        assert_eq!(long[with].2, found[with].2, "{name}");
+        assert_eq!(point(name, long[with].2, 40, 40), "green", "{name}");
+    }
+    // what changes slowly and what stands still have no more scenes
+    // for it: none is ended before its window
+    assert_eq!(of("fade.mp4").len(), 5);
+    assert_eq!(of("moved.mp4").len(), 2);
+    assert_eq!(of("still.webm").len(), 1);
+}
+
 /// A square that goes from the left to the right: the picture has
 /// the same colours, and is another.
 #[test]
