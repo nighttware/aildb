@@ -1,0 +1,16 @@
+colour	um quadrado vermelho sobre fundo branco	two-colours.mp4:0-3000|red.png
+colour	um quadrado azul sobre fundo branco	two-colours.mp4:3000-6000|blue.png|blue.mp4
+colour	a red square on a white background	two-colours.mp4:0-3000|red.png
+colour	a blue square on a white background	two-colours.mp4:3000-6000|blue.png|blue.mp4
+shape	um círculo verde	shapes.mp4:0-2000
+shape	um triângulo laranja	shapes.mp4:2000-4000
+shape	uma cruz preta	shapes.mp4:4000-6000
+shape	uma barra horizontal marrom	shapes.mp4:6000-8000
+shape	an orange triangle	shapes.mp4:2000-4000
+brief	um losango ciano	brief.mp4:4000-5000
+brief	a cyan diamond	brief.mp4:4000-5000
+moving	um círculo azul	grows.mp4
+turned	a palavra HARBOUR escrita em preto	sideways.mp4
+photo	listras verticais pretas e brancas	stripes.png
+absent	um cachorro correndo na praia	-
+absent	uma receita de bolo de chocolate	-

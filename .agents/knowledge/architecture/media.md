@@ -424,3 +424,35 @@ is added by the commit that first uses it.
   which leaves the frame that the desktop shows the other way;
   following a mirror, which no file that was seen
   says. Waits for review.
+- **A window of two seconds** (2026-12-19). A scene was cut by the
+  spread of the values of the whole picture, which does not say
+  where a value is: of 39 videos of a camera that were decoded,
+  22 were one scene, with one frame near its beginning, and a
+  square of a sixteenth of the picture that went from red to blue
+  gave no frame in which it is blue. A frame is now also looked at
+  as 8 parts each way, by the mean of each plane, and a scene of
+  the window ends where a part is 0.05 of the range from what the
+  frame that is given of the scene has there: what is shown for as
+  long as a window has a frame. The comparison is with the frame
+  that is given, and not the one before, so a slow change adds up,
+  and a scene that begins at a window keeps its first frame, where
+  the one that begins at a cut takes the frame a second in. A
+  picture that stands still is one scene still. The window is a
+  member of `scene::Policy` and of `index::Options`, not kept and
+  with no option of a command: `make eval-media` indexes drawings
+  with a model of images for windows of none, 1, 2, 3 and 5
+  seconds, and two seconds is the longest of them at which every
+  scene that its queries name has a frame: its drawings are shown
+  for two seconds or more, but one that is shown for a second in a
+  picture that stood still (`docs/evaluation.md`). The reader `visual` has the
+  number 2: the scenes of an older index are made again by the
+  path that reads the videos of an index written without the
+  decoders, which hears nothing. Rejected: a split at every change
+  of a part, which makes a record each half second of what is
+  filmed by hand; a frame each fixed time, which makes records of
+  a picture that stands still; more than one frame of a scene in
+  one record, which a vector cannot hold. What it leaves: what is
+  shown for less than a window within one, the cost of a model of
+  images for several times the records, and the results of
+  one video beside one another. The 0.05 and the 8 parts were
+  chosen and measured on drawings alone. Waits for review.

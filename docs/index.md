@@ -431,8 +431,9 @@ of the playing, the end not of it, and it has no lines:
 
 A video is read for what it shows in an index whose model embeds
 an image (`--projector FILE`), as [a picture](#a-picture) is. A
-frame of it is looked at each half second, a scene ends where the
-picture is another ([media.md](media.md#the-scenes-of-a-video)),
+frame of it is looked at each half second, as it is shown, a scene
+ends where the picture is another, or after two seconds where a
+part of it is ([media.md](media.md#the-scenes-of-a-video)),
 and each scene is a record whose vector is the one the model gives
 of one frame of it, in the space the texts are in:
 
@@ -801,6 +802,16 @@ that executable says. A run that is ended before the scenes of such a video
 are published reads the video whole the next time, its sound too.
 An executable without the decoders that refreshes the index leaves
 the scenes it has, and after it they are read once more.
+
+The reading of the pictures has the number 2 since 2026-12-19, when
+a scene began to end at a window and a frame to be given as it is
+shown. An index whose list says the number 1 has one frame of a
+shot, however much changes in it, and the frames of a video that a
+telephone filmed upright on their side. The same run reads its
+videos for their scenes again: the scenes it had are taken out,
+those of now are embedded, what is said in the videos is not heard
+again, and no picture, text or recording is read. The index need
+not be made anew.
 
 aildb 0.3.0 reads an index that this version wrote, and searches it.
 A run of it writes the list without the rules, and the next run of

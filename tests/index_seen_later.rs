@@ -2,16 +2,22 @@
 //! decoders of video wrote, read by one that has them: the videos
 //! it has are read for their scenes, though no byte of them is
 //! another, what is said in them is not heard again, and no other
-//! file is read. The test says that the first run decodes no
-//! video, by a point that is of the whole process, so it is alone
-//! in its file, which is compiled with the features `video`,
-//! `fake-embedder` and `failpoints`.
+//! file is read. And an index whose scenes the first reader of the
+//! pictures cut, read by this one: the scenes of its videos are
+//! made again, and nothing else is. The test says that the first
+//! run decodes no video, or reads as that first reader, by a point
+//! that is of the whole process, so it is alone in its file, which
+//! is compiled with the features `video`, `fake-embedder` and
+//! `failpoints`.
 #![cfg(all(feature = "video", feature = "fake-embedder", feature = "failpoints"))]
 
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use aildb::index::state::Rules;
-use aildb::index::{Options, run};
+use aildb::index::{Options, Original, original, picture, run, source};
 use aildb::store::Index;
 
 fn kept(name: &str) -> PathBuf {
@@ -89,6 +95,147 @@ fn a_video_that_was_not_read_at_all(top: &Path, both: &Options) {
     assert_eq!((third.unchanged, third.embedded), (1, 0));
     assert_eq!(third.incomplete, fresh.incomplete);
     assert_eq!(said(&before).incomplete, made.incomplete);
+}
+
+/// The records of an index, each with where it is in its file as
+/// a search gives it, and the number of the reader of the pictures.
+fn sources(dir: &Path) -> (Vec<(String, String)>, Option<u64>) {
+    let index = Index::open(&dir.join(".aildb")).unwrap();
+    index.verify().unwrap();
+    let mut out = Vec::new();
+    for s in index.segments() {
+        let records = index.records(s).unwrap();
+        for i in 0..records.len() {
+            if !s.is_removed(i as u64) {
+                let r = records.get(i).unwrap();
+                let place = source::of(&r).unwrap().json().to_string();
+                out.push((r.name.to_string(), place));
+            }
+        }
+    }
+    out.sort();
+    let rules = Rules::decode(&index.root().sections["manifest"]).unwrap();
+    (out, rules.readers.get("visual").copied())
+}
+
+/// A directory of videos that have scenes and words, of one whose
+/// sound is not read and one of which nothing is, of a recording, a
+/// picture and a text.
+fn mixed(top: &Path, name: &str) -> PathBuf {
+    let dir = top.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in [
+        "scenes.mp4",
+        "square.mp4",
+        "corners-90.mp4",
+        "unheard.webm",
+        "vp8.webm",
+        "words.mp3",
+    ] {
+        std::fs::copy(kept(name), dir.join(name)).unwrap();
+    }
+    std::fs::write(dir.join("a.txt"), b"a giraffe is tall\n").unwrap();
+    let green = [0u8, 200, 0].repeat(16);
+    std::fs::write(dir.join("green.png"), picture::written(4, 4, &green)).unwrap();
+    dir
+}
+
+/// An index that the first reader of the pictures wrote, with the
+/// scenes and the words of its videos: a run of this reader makes
+/// the scenes again, those of before are gone, and the index is
+/// what a run on a new one makes, with what is said, the picture,
+/// the text and the bytes that are kept as they were, and nothing
+/// heard. The same after a run that was told to end meanwhile.
+fn the_scenes_that_the_first_reader_cut(top: &Path, both: &Options) {
+    let first = Options {
+        scene_window_ms: Some(0),
+        ..both.clone()
+    };
+    let old = |name: &str| {
+        let dir = mixed(top, name);
+        aildb::hook::fail(Some("visual-1"));
+        let made = run(&dir, &first, &mut |_| {}).unwrap();
+        aildb::hook::fail(None);
+        assert_eq!(made.records, 12, "{made:?}");
+        dir
+    };
+    let before = old("first");
+    let (had, reader) = sources(&before);
+    assert_eq!(reader, Some(1));
+    let names: Vec<&str> = had.iter().map(|r| r.0.as_str()).collect();
+    assert!(names.contains(&"square.mp4:visual:0-6000"), "{names:?}");
+    assert!(names.contains(&"scenes.mp4:speech:1000-2100"), "{names:?}");
+
+    let new = mixed(top, "second");
+    let fresh = run(&new, both, &mut |_| {}).unwrap();
+    let (made, reader) = sources(&new);
+    assert_eq!((fresh.records, reader), (13, Some(2)));
+
+    // no file is another: the four videos that have pictures are
+    // read for them, and the one of which nothing was read is tried
+    let second = run(&before, &Options::default(), &mut |_| {}).unwrap();
+    assert_eq!(
+        (second.changed, second.unchanged, second.added),
+        (5, 3, 0),
+        "{second:?}"
+    );
+    assert_eq!((second.embedded, second.transcribed_ms), (9, 0));
+    assert_eq!(second.records, 13);
+    let (now, reader) = sources(&before);
+    assert_eq!(reader, Some(2));
+    assert_eq!(now, made);
+    let names: Vec<&str> = now.iter().map(|r| r.0.as_str()).collect();
+    assert!(!names.contains(&"square.mp4:visual:0-6000"), "{names:?}");
+    assert!(names.contains(&"square.mp4:visual:3000-6000"), "{names:?}");
+    assert_eq!(
+        (&second.skipped, &second.incomplete, second.originals),
+        (&fresh.skipped, &fresh.incomplete, fresh.originals)
+    );
+    assert_eq!(second.incomplete.len(), 1);
+    assert_eq!(second.skipped.len(), 1);
+    let (upgraded, of_new) = (said(&before), said(&new));
+    assert_eq!(
+        (&upgraded.skipped, &upgraded.incomplete, &upgraded.readers),
+        (&of_new.skipped, &of_new.incomplete, &of_new.readers)
+    );
+    let index = Index::open(&before.join(".aildb")).unwrap();
+    let bytes = std::fs::read(kept("square.mp4")).unwrap();
+    assert_eq!(
+        original(&index, "square.mp4").unwrap(),
+        Original::Kept(&bytes)
+    );
+    drop(index);
+
+    // a third run reads nothing but the file of which nothing can be
+    let third = run(&before, &Options::default(), &mut |_| {}).unwrap();
+    assert_eq!((third.embedded, third.transcribed_ms), (0, 0));
+    assert_eq!((third.unchanged, third.changed), (8, 0), "{third:?}");
+    assert_eq!(sources(&before).0, made);
+
+    // a run that is told to end while it makes the scenes again
+    // leaves an index that the next run finishes: the videos whose
+    // turn had not come are read whole by it, as files that are no
+    // longer what the index has of them
+    let ended = old("third");
+    let stop = Arc::new(AtomicBool::new(false));
+    let until = Options {
+        stop: Some(stop.clone()),
+        ..Options::default()
+    };
+    let part = run(&ended, &until, &mut |p| {
+        if p.embedded > 0 {
+            stop.store(true, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    assert!(part.stopped);
+    assert!(part.embedded < 9, "{part:?}");
+    let rest = run(&ended, &Options::default(), &mut |_| {}).unwrap();
+    assert!(!rest.stopped);
+    assert_eq!(sources(&ended), (made, Some(2)));
+    assert_eq!(said(&ended).incomplete, of_new.incomplete);
+    let quiet = run(&ended, &Options::default(), &mut |_| {}).unwrap();
+    assert_eq!((quiet.embedded, quiet.changed), (0, 0));
 }
 
 fn directory(top: &Path, name: &str) -> PathBuf {
@@ -186,4 +333,5 @@ fn the_videos_of_an_index_that_was_written_without_the_decoders() {
     assert_eq!(index(&heard).0, names);
 
     a_video_that_was_not_read_at_all(top.path(), &both);
+    the_scenes_that_the_first_reader_cut(top.path(), &both);
 }

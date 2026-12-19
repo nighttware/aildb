@@ -89,4 +89,74 @@ turned "hflip,vflip" 180 "$out/corners-180.mp4"
 turned "transpose=clock" 90 "$out/corners-270.mov"
 # and one that is to be shown as in a mirror, which is no turn
 ffmpeg -hide_banner -loglevel error -y -bitexact -display_hflip -i "$out/corners.mp4" -c copy -map_metadata -1 "$out/corners-mirror.mp4"
+
+# The videos of what changes within a shot. A square of 120 points on white,
+# 320 by 240, red for three seconds and blue for three: the colours
+# of the whole picture hardly change.
+white="color=c=white:s=320x240:r=10:d=3"
+box="x=100:y=60:w=120:h=120:t=fill"
+# shellcheck disable=SC2086
+drawn "$white,drawbox=$box:color=red[a];$white,drawbox=$box:color=blue[b];[a][b]concat=n=2:v=1:a=0[out0]" $plain "$out/square.mp4"
+# 160 by 120 and eight seconds: a green square that is there from
+# the fourth second to the fifth,
+small="color=c=white:s=160x120:r=10:d=8"
+# shellcheck disable=SC2086
+drawn "$small,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='between(t,4,4.95)'" $plain "$out/brief.mp4"
+# a square that is on the left for four seconds and on the right
+# for four, so that the picture has the same colours throughout,
+# shellcheck disable=SC2086
+drawn "$small,drawbox=x=10:y=40:w=40:h=40:t=fill:color=red:enable='lt(t,3.95)',drawbox=x=110:y=40:w=40:h=40:t=fill:color=red:enable='gte(t,3.95)'" $plain "$out/moved.mp4"
+# a square that goes from black to white in ten seconds, with no
+# cut,
+# shellcheck disable=SC2086
+drawn "color=c=white:s=160x120:r=10:d=10,geq=lum='if(between(X,40,119)*between(Y,20,99),16+T*20,235)':cb=128:cr=128" $plain "$out/fade.mp4"
+# and one whose frames are not a fixed time apart: the square on
+# the left for three seconds of ten frames, then on the right for
+# six seconds of three frames each
+left="color=c=white:s=160x120:r=10:d=3,drawbox=x=10:y=40:w=40:h=40:t=fill:color=red"
+right="color=c=white:s=160x120:r=3:d=6,drawbox=x=110:y=40:w=40:h=40:t=fill:color=red"
+# shellcheck disable=SC2086
+drawn "$left[a];$right[b];[a][b]concat=n=2:v=1:a=0[out0]" -fps_mode vfr $plain "$out/uneven.mkv"
 ls -l "$out"
+
+# The files of example/eval-media/files, which `make eval-media`
+# indexes with a model of images: 320 by 240 points, ten frames a
+# second, drawings on white that a query names. The square that is
+# red and then blue again, and beside it a video in which it is blue
+# throughout and a picture of each colour;
+media=example/eval-media/files
+mkdir -p "$media"
+cp "$out/square.mp4" "$media/two-colours.mp4"
+# shellcheck disable=SC2086
+drawn "color=c=white:s=320x240:r=10:d=6,drawbox=$box:color=blue" $plain "$media/blue.mp4"
+drawn "color=c=white:s=320x240:r=10:d=1,drawbox=$box:color=red" -frames:v 1 "$media/red.png"
+drawn "color=c=white:s=320x240:r=10:d=1,drawbox=$box:color=blue" -frames:v 1 "$media/blue.png"
+# four drawings of two seconds each in one shot: a green circle, an
+# orange triangle, a black cross and a brown bar;
+page="color=c=white:s=320x240:r=10:d=8,format=gbrp"
+circle="lt(hypot(X-160,Y-120),60)*lt(T,1.95)"
+triangle="between(Y,50,190)*lte(abs(X-160),(Y-50)/2)*between(T,1.95,3.95)"
+cross="(lt(abs(X-160),15)*lt(abs(Y-120),70)+lt(abs(Y-120),15)*lt(abs(X-160),70))*between(T,3.95,5.95)"
+bar="lt(abs(X-160),100)*lt(abs(Y-120),20)*gt(T,5.95)"
+# shellcheck disable=SC2086
+drawn "$page,geq=r='if($circle,0,if($triangle,255,if($cross,0,if($bar,139,255))))':g='if($circle,160,if($triangle,140,if($cross,0,if($bar,69,255))))':b='if($circle,0,if($triangle,0,if($cross,0,if($bar,19,255))))'" $plain "$media/shapes.mp4"
+# a cyan diamond that is there from the fourth second to the fifth
+# of ten;
+diamond="lt(abs(X-160)+abs(Y-120),70)*between(T,3.95,4.95)"
+# shellcheck disable=SC2086
+drawn "color=c=white:s=320x240:r=10:d=10,format=gbrp,geq=r='if($diamond,0,255)':g='if($diamond,200,255)':b='if($diamond,220,255)'" $plain "$media/brief.mp4"
+# a blue circle that grows for ten seconds, a picture that changes
+# throughout and shows one thing;
+grows="lt(hypot(X-160,Y-120),10+T*10)"
+# shellcheck disable=SC2086
+drawn "color=c=white:s=320x240:r=10:d=10,format=gbrp,geq=r='if($grows,0,255)':g='if($grows,0,255)':b='if($grows,255,255)'" $plain "$media/grows.mp4"
+# a word, stored on its side and shown upright; it needs a ffmpeg
+# with drawtext, and the font is the one fontconfig gives for sans;
+font=$(fc-match -f '%{file}' sans)
+# shellcheck disable=SC2086
+drawn "color=c=white:s=320x240:r=10:d=3,drawtext=fontfile=$font:text=HARBOUR:fontsize=56:fontcolor=black:x=(w-text_w)/2:y=(h-text_h)/2,transpose=cclock" $plain "$media/sideways.tmp.mp4"
+ffmpeg -hide_banner -loglevel error -y -bitexact -display_rotation -90 -i "$media/sideways.tmp.mp4" -c copy -map_metadata -1 "$media/sideways.mp4"
+rm "$media/sideways.tmp.mp4"
+# and a picture that no video has: black and white stripes
+drawn "color=c=white:s=320x240:r=10:d=1,geq=lum='if(mod(floor(X/20),2),16,235)':cb=128:cr=128" -frames:v 1 "$media/stripes.png"
+ls -l "$media"

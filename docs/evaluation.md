@@ -610,6 +610,50 @@ format to its place, and are no measure of the model: the corpus was
 written for the run, its pictures are drawn shapes, and no query is
 without an answer.
 
+## The scenes of a video
+
+`make eval-media MODEL=FILE PROJECTOR=FILE` (`tools/eval-media.sh`)
+asks what a search in words finds of what a video shows, by the
+window at which a scene ends where a part of the picture changed
+([media.md](media.md#the-scenes-of-a-video)). The files are those of
+`example/eval-media/files`, nine of them, which
+`tools/media-fixtures.sh` drew with ffmpeg and which are kept: the
+evaluation needs no ffmpeg. They are of 320 by 240 points, drawings
+on white, silent and of H.264:
+
+| File | Shows |
+|---|---|
+| `two-colours.mp4` | a square that is red for three seconds and blue for three |
+| `blue.mp4`, `red.png`, `blue.png` | the square in blue for six seconds, and a picture of it in each colour: what shows the same thing elsewhere |
+| `shapes.mp4` | a green circle, an orange triangle, a black cross and a brown bar, two seconds each, in one shot |
+| `brief.mp4` | ten seconds of white, with a cyan diamond from the fourth second to the fifth |
+| `grows.mp4` | a blue circle that grows for ten seconds |
+| `sideways.mp4` | the word `HARBOUR`, stored on its side and shown upright |
+| `stripes.png` | black and white stripes, which no video has |
+
+`example/eval-media/queries.tsv` has 16 queries, 12 in Portuguese
+and 4 in English, each with its answers: the scene of a video whose
+frame is shown in an interval, or a file. The first answer is the
+place that the query names, and the others show the same thing
+elsewhere, as the picture of a blue square beside the video in
+which the square becomes blue. Two queries have no answer. The
+example indexes a copy of the files once for each window, none and
+1, 2, 3 and 5 seconds (`WINDOWS`), with the model and no model of
+speech, and prints for each query three places: of the first record
+that is the place named, among all records; of the first record
+that is any answer; and of the place named among the records of its
+file alone, which says whether the video has a frame of what is
+asked, and before its other frames, whatever a picture elsewhere
+scores. Then how many are within 1 and within 5, how many of the
+first five results of the queries are of the file of a result
+before them, and the first score of the queries that nothing
+answers. The time of a run is that of the index, the model loaded
+in it, and its memory the most the process had (`VmHWM`), on Linux.
+
+The drawings are no video that is filmed: they say whether a scene
+has a frame of what is shown and whether a model finds it by its
+name, and not how a window does on what a camera takes.
+
 ## What it says
 
 - The places are those of a model of general use on chunks of 40

@@ -32,6 +32,14 @@
 #                  and pictures, indexed with a model that embeds
 #                  images and searched in words; it needs the two
 #                  files of such a model and no network
+# make eval-media MODEL=FILE PROJECTOR=FILE [FEATURES=cuda]
+#                  the evaluation of the scenes of a video of
+#                  docs/evaluation.md: the videos and pictures of
+#                  example/eval-media indexed with a model that
+#                  embeds images, once for each window of the
+#                  scenes, and searched for the queries that name
+#                  what a part of a video shows; it needs the two
+#                  files of such a model and no network
 # make answer MODEL=FILE GENERATOR=FILE LLAMA=PROGRAM [FEATURES=cuda]
 #                  from a search to an answer, of docs/evaluation.md:
 #                  the texts of example/eval-pt searched for the
@@ -105,6 +113,9 @@ eval-pt:
 eval-files:
 	tools/eval-files.sh $(MODEL) $(PROJECTOR)
 
+eval-media:
+	tools/eval-media.sh $(MODEL) $(PROJECTOR)
+
 answer:
 	tools/answer.sh $(MODEL) $(GENERATOR) $(LLAMA)
 
@@ -132,4 +143,4 @@ image:
 image-check:
 	MODEL=$(MODEL) tools/image-check.sh
 
-.PHONY: all test test-model bench eval eval-pt eval-files answer eval-large eval-text parts pdfs dist dist-check image image-check
+.PHONY: all test test-model bench eval eval-pt eval-files eval-media answer eval-large eval-text parts pdfs dist dist-check image image-check

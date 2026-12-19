@@ -418,6 +418,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     image_tokens,
                 },
                 stop: None,
+                scene_window_ms: None,
             },
             out,
         ),

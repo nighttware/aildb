@@ -127,7 +127,7 @@ written for 0.3.2 is changed in these places for 0.4.0:
 
 | A program for 0.3.2 | For 0.4.0 |
 |---|---|
-| makes an `index::Options` with every member | it has the member `projector` too, the projector of a model that embeds images: `projector: None` for a model of texts. And `speech_model`, the model of speech: `None` |
+| makes an `index::Options` with every member | it has the member `projector` too, the projector of a model that embeds images: `projector: None` for a model of texts. And `speech_model`, the model of speech: `None`. And `scene_window_ms`, the window of the scenes of the videos that the run reads: `None` |
 | makes an `index::Progress`, or takes the numbers of one to go on while a run works | it has `transcribed_ms` too, which goes on while a long recording is heard and the others stay |
 | makes an `embed::Options` with every member | it has `projector` too, a path, and `image_tokens`, the most tokens of a picture: `None` for both, or `..Default::default()` |
 | makes an `index::state::Config` | it has `projector`, `projector_bytes` and `projector_modified`: an empty text and zeros for a model of texts. And `speech_model`, `speech_sha256`, `speech_bytes` and `speech_modified`, the same for an index without a model of speech. And `image_tokens`, which is 576 (`embed::IMAGE_TOKENS`) in an index that says nothing of it |

@@ -181,29 +181,51 @@ said so: `its pictures are of a codec that is not read: vp8`.
 ## The scenes of a video
 
 `scene::scenes` looks at a frame each half second (`STEP_MS`) and
-tells it from another by how its values are spread: for the
-brightness and for each of the two planes of the colour, how many
-of them are in each sixteenth of the range. Two frames are as far
-apart as half the sum of the differences of those parts, the mean
-of the three planes, from 0 for the same spread to 1 for nothing in
-common.
+tells it from another in two ways. The first is how its values are
+spread over the whole picture: for the brightness and for each of
+the two planes of the colour, how many of them are in each
+sixteenth of the range. Two frames are as far apart as half the sum
+of the differences of those parts, the mean of the three planes,
+from 0 for the same spread to 1 for nothing in common. It does not
+say where in the picture a value is. The second, since 2026-12-19,
+does: the picture is 8 parts each way (`PARTS`), and a part is
+another where the mean of its brightness, or of one of the two
+planes of its colour, is more than 0.05 of the range from what it
+was, 13 of the 256 values.
 
 A scene ends, and the next begins at that frame, where
 
-- a frame is more than 0.35 from the one before it, a cut, or
+- a frame is more than 0.35 from the one before it by its spread, a
+  cut, or
 - it is more than 0.5 from the first of the scene, which has become
   another without a cut, or
 - the scene is of 30 seconds (`MOST_MS`) and the frame is 0.1 or
-  more from its first.
+  more from its first, or
+- the scene is of 2 seconds (`WINDOW_MS`), the window, and a part
+  of the frame is another than in the frame that is given of the
+  scene.
 
 So a picture that stands still is one scene, however long, and one
-that changes slowly is cut each half minute. Where a scene begins
-and ends is known to the half second. The three numbers were chosen
-and were measured on nothing but the videos of the tests.
+in which something changes, while its colours as a whole stay, is a
+scene each window: what is filmed by hand, where one shot is often
+the whole video, has a frame each two seconds, and a thing that
+is shown in a part of the picture has a frame of its own once the
+scene it appears in is of a window. Before 2026-12-19 the first
+three alone ended a scene, and a shot of minutes was one frame near
+its beginning. Where a scene begins and ends is known to the half
+second, and to the window where it ended by it: a change within a
+window is seen at its end. What is shown for less than a window,
+and begins and ends within one, may have no frame. The numbers were
+chosen; what a window of 1, 2, 3 and 5 seconds finds is measured by
+`make eval-media` ([evaluation.md](evaluation.md)), and the first
+three were measured on nothing but the videos of the tests.
 
-Of each scene one frame is given: the first that is looked at a
-second after the scene began, since a scene may begin within a
-change, or its first if it is shorter. It is given as a file of
+Of each scene one frame is given. For a scene that began at a cut,
+or with the video, it is the first that is looked at a second after
+the scene began, since such a scene may begin within a change, or
+its first if it is shorter. For a scene that began at the end of a
+window it is its first frame, the one in which a part was another,
+which may be all that shows what changed. It is given as a file of
 PNG, which the model of images of the index embeds as it does a
 picture of a directory: a frame of more than 768 points a side
 (`SIDE`) is made smaller in its proportion, each point the mean of
@@ -214,7 +236,15 @@ run, where a picture of the directory that it cannot read is said
 among `skipped`: the frame is written here, and no file of the
 directory is at fault. Two frames are held, the one that is looked at and
 the one of the scene, and every frame of the video is decoded,
-since a frame is made of those before it.
+since a frame is made of those before it. A run that is told to end
+is asked before each packet of the video.
+
+`scene::scenes_by` takes the window as a `scene::Policy`, whose
+`window_ms` of `None` is the scenes without the fourth end, as they
+were before; `index::Options::scene_window_ms` gives it to a run,
+`None` for 2 seconds and 0 for no window. It is not kept in the
+index and no command has an option for it: it is what
+`make eval-media` compares the windows by.
 
 ## What is said in a recording
 
@@ -330,6 +360,18 @@ detector, and a run hears its recordings and its videos again.
   the two models, and with neither; a video of VP8 and one that is
   cut, said with why of the sound and of the pictures; and a run
   that is told to end while it reads the scenes.
+- `tests/index_window.rs`, with no model: a square of a sixteenth
+  of a white picture that is red for three seconds and blue for
+  three, two scenes whose frames have it red and blue, and one
+  scene without a window; a square that is shown for a second of
+  eight, the scene that begins with it and has it in its frame, and
+  the two seconds that are left after it; a square that goes from the
+  left to the right, with the same colours; one that goes from
+  black to white in ten seconds, cut each window of 2, of 3, of 5
+  and of 1 second, the scenes one after the other and none after the end;
+  a file whose frames are not evenly apart, by the times it says;
+  and the picture that stands still for 65 seconds, one scene with
+  any window.
 - `tests/index_turn.rs`: a picture of four corners of other
   colours, stored as it is shown, on each side and upside down, in
   MP4 and in QuickTime: ten frames of 64 by 48 points with the
@@ -342,6 +384,21 @@ detector, and a run hears its recordings and its videos again.
   run that reads it and by one that reads nothing. ffmpeg shows the
   five files the same way (`ffmpeg -i FILE -frames:v 1`, which
   turns as the file says).
+- `tests/cli_window.rs`: `aildb index` of the square that is red
+  and then blue, whose two scenes `aildb search --text` and the
+  tool `search` of `aildb mcp` give with the same interval and the
+  same `frame_ms`, the time of the frame in which the library shows
+  the square of that colour.
+- `tests/index_seen_later.rs` also has an index that is written as
+  the first reader of the pictures wrote it, by a point of the
+  tests: videos with scenes and words, one whose sound is not read,
+  one of which nothing is, a recording, a picture and a text. The
+  next run makes the scenes again and embeds those alone, hears
+  nothing, and leaves the index that a run on a new directory
+  makes, record for record with its place, with what is said of
+  the files that are not read whole and the bytes that are kept;
+  a third reads nothing; and a run that is told to end while it
+  makes the scenes again is finished by the next.
 - `tools/media-fixtures.sh` wrote the files of `tests/media` with
   ffmpeg, which no test needs. FFmpeg is what the reader is
   compared with, and is not a part of aildb.
@@ -357,10 +414,10 @@ detector, and a run hears its recordings and its videos again.
   scene of that colour first ([install.md](install.md#what-was-checked)).
   Those are frames of one colour: a video that is filmed was not
   tried.
-- Not checked: a video whose picture changes slowly, and one of an
-  hour; a turn that Matroska says; a file of MP4 whose boxes are in
-  parts (`moof`), of which only the first header of a track is read
-  for its turn; a recording in Portuguese, a model of speech larger
+- Not checked: a video that is filmed, with the window, and one of
+  an hour; a turn that Matroska says; a file of MP4 whose boxes are
+  in parts (`moof`), of which only the first header of a track is
+  read for its turn; a recording in Portuguese, a model of speech larger
   than `tiny`, a process that is killed while it hears, a recording
   of hours, ADPCM and A-law, ALAC, HE-AAC,
   a file of MP4 whose `moov` is at its end, and a file that says a

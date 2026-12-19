@@ -1,7 +1,8 @@
 //! The scenes of a video: a frame is looked at every half second, a
-//! scene ends where what is shown is another thing, and each scene
-//! is given with its interval and one frame of it, as a picture of
-//! PNG that a model of images embeds (`docs/media.md`).
+//! scene ends where what is shown is another thing, or after a few
+//! seconds where a part of the picture is, and each scene is given
+//! with its interval and one frame of it, as a picture of PNG that a
+//! model of images embeds (`docs/media.md`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,10 +26,40 @@ pub const SIDE: usize = 768;
 const CUT: f32 = 0.35;
 const DRIFT: f32 = 0.5;
 const SAME: f32 = 0.1;
-/// The frame that is given of a scene is the first that is looked
-/// at this long after its beginning, since a scene may begin within
-/// a change; that of a shorter scene is its first.
+/// The frame that is given of a scene that began at a cut, or with
+/// the video, is the first that is looked at this long after its
+/// beginning, since such a scene may begin within a change; that of
+/// a shorter scene is its first.
 const SETTLED_MS: u64 = 1000;
+/// A scene of this length ends where a part of its picture is no
+/// longer what the frame that is given of it has there: the window
+/// of a picture that changes without a cut.
+pub const WINDOW_MS: u64 = 2000;
+/// The picture is looked at as this many parts each way, and a part
+/// is another where the mean of its brightness, or of one of the
+/// two planes of its colour, is this far from what it was, of the
+/// range of a value.
+const PARTS: usize = 8;
+const PART: f32 = 0.05;
+
+/// How the scenes of a video are cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+    /// The length after which a scene ends where a part of its
+    /// picture has changed, or `None` for no such end: the scenes as
+    /// the first reader of the pictures cut them, by the colours of
+    /// the whole picture alone. It is what `make eval-media`
+    /// measures other lengths by.
+    pub window_ms: Option<u64>,
+}
+
+impl Default for Policy {
+    fn default() -> Policy {
+        Policy {
+            window_ms: Some(WINDOW_MS),
+        }
+    }
+}
 
 /// A scene of a video.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,30 +76,70 @@ pub struct Scene {
 
 const BINS: usize = 16;
 
-/// What a frame looks like, for telling it from another: how many
-/// of its values are in each sixteenth of their range, for the
-/// brightness and the two planes of the colour, each as parts of
-/// one.
-type Look = [f32; BINS * 3];
-
-fn look(picture: &Picture) -> Look {
-    let mut out = [0f32; BINS * 3];
-    for (n, plane) in [&picture.y, &picture.u, &picture.v].into_iter().enumerate() {
-        if plane.is_empty() {
-            continue;
-        }
-        let each = 1.0 / plane.len() as f32;
-        for value in plane {
-            out[n * BINS + usize::from(*value) * BINS / 256] += each;
-        }
-    }
-    out
+/// What a frame looks like, for telling it from another.
+#[derive(Clone, Copy)]
+struct Look {
+    /// How many of its values are in each sixteenth of their range,
+    /// for the brightness and the two planes of the colour, each as
+    /// parts of one: where in the picture a value is, it does not
+    /// say.
+    whole: [f32; BINS * 3],
+    /// The mean of each plane in each part of the picture, row
+    /// after row, of 0 to 1.
+    parts: [f32; PARTS * PARTS * 3],
 }
 
-/// How far apart two frames are: half the sum of the differences of
-/// their parts, the mean of the three planes.
+fn look(picture: &Picture) -> Look {
+    let mut whole = [0f32; BINS * 3];
+    let mut parts = [0f32; PARTS * PARTS * 3];
+    let (cw, ch) = picture.chroma;
+    let planes = [
+        (&picture.y, picture.width, picture.height),
+        (&picture.u, cw, ch),
+        (&picture.v, cw, ch),
+    ];
+    for (n, (plane, width, height)) in planes.into_iter().enumerate() {
+        if width == 0 || height == 0 || plane.len() < width * height {
+            continue;
+        }
+        let each = 1.0 / (width * height) as f32;
+        let mut sums = [0u64; PARTS * PARTS];
+        let mut counts = [0u64; PARTS * PARTS];
+        for (row, values) in plane.chunks_exact(width).take(height).enumerate() {
+            let down = row * PARTS / height * PARTS;
+            for (column, value) in values.iter().enumerate() {
+                whole[n * BINS + usize::from(*value) * BINS / 256] += each;
+                let part = down + column * PARTS / width;
+                sums[part] += u64::from(*value);
+                counts[part] += 1;
+            }
+        }
+        for (part, (sum, count)) in sums.iter().zip(&counts).enumerate() {
+            // a part that no point of a small plane is in is 0 in
+            // every frame of the video
+            if *count > 0 {
+                parts[n * PARTS * PARTS + part] = *sum as f32 / *count as f32 / 255.0;
+            }
+        }
+    }
+    Look { whole, parts }
+}
+
+/// How far apart two frames are by the colours of the whole
+/// picture: half the sum of the differences of their parts, the
+/// mean of the three planes.
 fn apart(a: &Look, b: &Look) -> f32 {
-    a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>() / 6.0
+    let differences = a.whole.iter().zip(&b.whole).map(|(a, b)| (a - b).abs());
+    differences.sum::<f32>() / 6.0
+}
+
+/// Whether a part of the picture is another in one frame than in
+/// the other.
+fn changed(a: &Look, b: &Look) -> bool {
+    a.parts
+        .iter()
+        .zip(&b.parts)
+        .any(|(a, b)| (a - b).abs() > PART)
 }
 
 /// A picture as a file of PNG, with no side of more than `SIDE`
@@ -109,18 +180,24 @@ struct Open {
     start_ms: u64,
     first: Look,
     last: Look,
+    /// The frame that is given of it, and what it looks like.
     frame: Picture,
+    given: Look,
+    /// Whether that frame is the one it is to be: the first of a
+    /// scene that began where a part of the picture changed, which
+    /// may be all that shows what changed.
     settled: bool,
 }
 
 impl Open {
-    fn new(frame: Picture, looks: Look) -> Open {
+    fn new(frame: Picture, looks: Look, settled: bool) -> Open {
         Open {
             start_ms: frame.time_ms,
             first: looks,
             last: looks,
             frame,
-            settled: false,
+            given: looks,
+            settled,
         }
     }
 
@@ -135,15 +212,29 @@ impl Open {
 }
 
 /// The scenes of `video`, each given to `each` when it has ended,
-/// which says whether to go on. A scene ends where a frame is far
-/// from the one before it, a cut, or far from the first of the
-/// scene, or after `MOST_MS` if the picture is no longer the one
-/// the scene began with: a picture that stands still is one scene,
-/// however long. Two frames are held, the one that is looked at
-/// and the one that is given of the scene. `false` says that `each`
-/// said to end, or `stop` did, which is asked at each frame.
+/// which says whether to go on, as `Policy::default()` cuts them.
 pub fn scenes(
     video: &mut Video,
+    stop: Option<&AtomicBool>,
+    each: &mut dyn FnMut(Scene) -> Result<bool>,
+) -> Result<bool> {
+    scenes_by(video, Policy::default(), stop, each)
+}
+
+/// The scenes of `video` as `policy` cuts them. A scene ends where a
+/// frame is far from the one before it, a cut, or far from the first
+/// of the scene, or after `MOST_MS` if the picture is no longer the
+/// one the scene began with; and, by the window of the policy, after
+/// that long where a part of the picture is no longer what the frame
+/// that is given of the scene has there, so that what changes within
+/// a shot has a frame each window, and a picture that stands still
+/// is one scene, however long. Two frames are held, the one that is
+/// looked at and the one that is given of the scene. `false` says
+/// that `each` said to end, or `stop` did, which is asked before
+/// each packet of the video.
+pub fn scenes_by(
+    video: &mut Video,
+    policy: Policy,
     stop: Option<&AtomicBool>,
     each: &mut dyn FnMut(Scene) -> Result<bool>,
 ) -> Result<bool> {
@@ -153,23 +244,29 @@ pub fn scenes(
         if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
             return Ok(false);
         }
-        let Some(frame) = video.next(from) else {
+        let Ok(next) = video.next_until(from, stop) else {
+            return Ok(false);
+        };
+        let Some(frame) = next else {
             break;
         };
         from = frame.time_ms + STEP_MS;
         let looks = look(&frame);
         let Some(scene) = &mut open else {
-            open = Some(Open::new(frame, looks));
+            open = Some(Open::new(frame, looks, false));
             continue;
         };
         let since = frame.time_ms - scene.start_ms;
         let from_first = apart(&scene.first, &looks);
-        if apart(&scene.last, &looks) > CUT
+        let cut = apart(&scene.last, &looks) > CUT
             || from_first > DRIFT
-            || (since >= MOST_MS && from_first >= SAME)
-        {
+            || (since >= MOST_MS && from_first >= SAME);
+        let window = policy
+            .window_ms
+            .is_some_and(|window| since >= window && changed(&scene.given, &looks));
+        if cut || window {
             let at = frame.time_ms;
-            if let Some(ended) = open.replace(Open::new(frame, looks))
+            if let Some(ended) = open.replace(Open::new(frame, looks, !cut))
                 && !each(ended.ended(at))?
             {
                 return Ok(false);
@@ -179,6 +276,7 @@ pub fn scenes(
         scene.last = looks;
         if !scene.settled && since >= SETTLED_MS {
             scene.frame = frame;
+            scene.given = looks;
             scene.settled = true;
         }
     }

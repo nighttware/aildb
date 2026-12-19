@@ -85,6 +85,13 @@ pub struct Options {
     /// Set by whoever wants the run to end: it then ends before its
     /// next part, with what it published kept.
     pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The window of the scenes of the videos that this run reads,
+    /// in milliseconds (`scene::Policy`): `None` is `scene::WINDOW_MS`
+    /// and 0 is no window. It is not kept, and a video that a run
+    /// does not read keeps the scenes it has. It is for
+    /// `make eval-media`, which measures the windows beside one
+    /// another, and for the tests.
+    pub scene_window_ms: Option<u64>,
 }
 
 /// What a run did.
@@ -1416,6 +1423,11 @@ pub fn run_with(
     if !decodes {
         readers.remove(audio::VISUAL);
     }
+    // and a test says that it reads them as the first reader of
+    // the pictures did, to make the index of an older executable
+    if decodes && crate::hook::fails("visual-1") {
+        readers.insert(audio::VISUAL.to_string(), 1);
+    }
     // an index with a model of images that was written by an
     // executable that decodes none has the scenes of no video: the
     // files that are named as one are read for them, and those of
@@ -2131,34 +2143,41 @@ pub fn run_with(
                         let mut some: Vec<Chunk> = Vec::new();
                         let mut at_ms: Vec<Place> = Vec::new();
                         let mut frames: Vec<Vec<u8>> = Vec::new();
-                        let whole =
-                            scene::scenes(&mut film, options.stop.as_deref(), &mut |scene| {
-                                some.push(Chunk {
-                                    start: 0,
-                                    end: 0,
-                                    text: String::new(),
-                                });
-                                at_ms.push(Place::Interval {
-                                    modality: Modality::Visual,
-                                    start_ms: scene.start_ms,
-                                    end_ms: scene.end_ms,
-                                    frame_ms: Some(scene.frame_ms),
-                                });
-                                frames.push(scene.png);
-                                if some.len() < SCENES {
-                                    return Ok(true);
-                                }
-                                let went = part.add(
-                                    &[t.seen(format, &some, &at_ms, &frames)],
-                                    &mut summary,
-                                    progress,
-                                )?;
-                                written += some.len() as u64;
-                                some.clear();
-                                at_ms.clear();
-                                frames.clear();
-                                Ok(went)
-                            })?;
+                        let policy = match options.scene_window_ms {
+                            None => scene::Policy::default(),
+                            Some(0) => scene::Policy { window_ms: None },
+                            Some(window) => scene::Policy {
+                                window_ms: Some(window),
+                            },
+                        };
+                        let stop = options.stop.as_deref();
+                        let whole = scene::scenes_by(&mut film, policy, stop, &mut |scene| {
+                            some.push(Chunk {
+                                start: 0,
+                                end: 0,
+                                text: String::new(),
+                            });
+                            at_ms.push(Place::Interval {
+                                modality: Modality::Visual,
+                                start_ms: scene.start_ms,
+                                end_ms: scene.end_ms,
+                                frame_ms: Some(scene.frame_ms),
+                            });
+                            frames.push(scene.png);
+                            if some.len() < SCENES {
+                                return Ok(true);
+                            }
+                            let went = part.add(
+                                &[t.seen(format, &some, &at_ms, &frames)],
+                                &mut summary,
+                                progress,
+                            )?;
+                            written += some.len() as u64;
+                            some.clear();
+                            at_ms.clear();
+                            frames.clear();
+                            Ok(went)
+                        })?;
                         if !whole
                             || (!some.is_empty()
                                 && !part.add(

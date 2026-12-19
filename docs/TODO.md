@@ -78,12 +78,27 @@ implementation suggestions are open for review.
   directory are first. Measured on 2026-12-19 with
   Qwen3-VL-Embedding-2B (`docs/speech.md` has the directory); what
   a search or the window does about it is to be decided.
-- [ ] More than one frame of a scene: a scene of a video that is
-  filmed by hand is often the whole video, up to 30 seconds, and
-  one frame near its beginning is all that is embedded of it.
+- [ ] Say a track of pictures that is not read, as one of HEVC,
+  of a video whose sound gave records: it is said today only of a
+  video of which nothing was read. And decode HEVC, which a
+  telephone films in: a decoder that is compiled in, under a
+  licence that is accepted, with what its patents ask. More frames
+  of a scene find nothing in a video that is not decoded.
+- [ ] The results of one video beside one another: with a scene
+  each window, the first results of a query are often of one file.
+  Try them as one result, of the frame with the best score and its
+  time, for a search that asks for it, and a search of one modality
+  alone in aildb-desktop; the order of the library stays as it is.
 - [ ] Read the turn that a file of Matroska says of its pictures,
   and follow one that is a mirror: the turn of MP4 and of QuickTime
   is read since 2026-12-19 (`BACKLOG.md`).
+- [ ] The scenes of the videos of a camera with the window, on a
+  copy with queries whose answers are known: `make eval-media` is
+  of drawings.
+- [ ] A run that is ended while it reads the videos of an index for
+  their scenes again hears those that are left again too, since
+  the list has one mark for a file that is to be read again; a mark
+  for the pictures alone would spare it.
 - [ ] Try overlapping passages of speech, and a cut at the end of a
   sentence where a chunk is full within one. The chunks are cut at
   pauses and at the bytes of a chunk since 2026-12-18
