@@ -196,6 +196,11 @@ pub struct Rules {
     /// could read nothing, each with why: the index has no record of
     /// them.
     pub skipped: BTreeMap<String, String>,
+    /// The pictures that their reader read and that have no record
+    /// because the model of the index embeds no image. A file with
+    /// the name of a picture that is a text without a chunk is none
+    /// of them.
+    pub pictures: BTreeSet<String>,
 }
 
 impl Rules {
@@ -258,12 +263,22 @@ impl Rules {
                 }
             }
         }
+        let mut pictures = BTreeSet::new();
+        match &v["pictures"] {
+            Json::Null => {}
+            paths => {
+                for p in paths.as_array().ok_or_else(bad)? {
+                    pictures.insert(p.as_str().ok_or_else(bad)?.to_string());
+                }
+            }
+        }
         Ok(Rules {
             number,
             stale,
             partial,
             readers,
             skipped,
+            pictures,
         })
     }
 }
@@ -310,6 +325,9 @@ impl Manifest {
                     .map(|(path, why)| json!([path, why]))
                     .collect();
                 v["skipped"] = json!(skipped);
+            }
+            if !rules.pictures.is_empty() {
+                v["pictures"] = json!(rules.pictures);
             }
         }
         v.to_string().into_bytes()

@@ -307,8 +307,41 @@ records were made. It prints:
 ```
 
 with the number of the bytes it wrote and their SHA-256, the whole
-64 digits. `OUTPUT` is made, or written over if it is there; it is
-not written when the command fails.
+64 digits. `OUTPUT` is made, or takes the place of the file that is
+there, and only whole: the bytes are written to a new file beside
+it, `.aildb-original.<process>.<number>.tmp` in its directory, which
+is synced and then given the name `OUTPUT`. When the command fails
+before it gives that name, also while it writes, as on a disk that
+is full, that file is removed: a file that was `OUTPUT` has the
+bytes it had, and where none was there is none. A command that is
+killed while it writes may leave the file of that name beside
+`OUTPUT`, which is of no use. So the directory of `OUTPUT` is one
+that a file can be made in.
+
+The line is printed when `OUTPUT` has its name, and a command that
+cannot print it, to an output that is closed or on a disk that is
+full, ends with 4 too: `OUTPUT` is then the new file, whole, and
+the file of before is gone. The status alone does not say which of
+the two it was, and the line of the error does, for an `OUTPUT`
+that is a regular file or none:
+
+| The line starts with | `OUTPUT` |
+|---|---|
+| `aildb: cannot write OUTPUT:` | as it was before the command |
+| `aildb: cannot tell whether OUTPUT is the index:` | as it was before the command |
+| `aildb: OUTPUT is written, and the line that says so cannot be printed:` | the new file, whole |
+
+The file that takes the place of another has its mode; through
+a symbolic link the file that the link names is the one written,
+and the link stays. A link that names a file that is not there has
+that file made as a new one is, beside where the link names it and
+only whole, through as many links as the system follows in one
+path and 40 at most, which is what Linux follows; a link whose file
+cannot be found, in a directory that is not there, through links
+that name each other or through more links than those, ends the
+command with 4, and nothing is made. What is there and is no
+regular file, a pipe or a device as `/dev/stdout`, is written where
+it is.
 
 The bytes are summed before they are written: bytes that have
 another CRC-32 than the root of the index says end the command with
@@ -324,4 +357,12 @@ that says which of four it is:
 
 A file that is no index of a directory ends it with 3 too, `OUTPUT`
 that is the index itself with 2, and one that cannot be written
-with 4.
+with 4. `OUTPUT` is the index when it is the same file, under
+whatever name: its path, a symbolic link to it, or another hard link
+of it, which has a path of its own. The index is mapped while its
+bytes are written, so the command asks the system whether the two
+are one file before it opens `OUTPUT`, and the index is as it was.
+A system that does not answer has not said that they are two: when
+a file is at `OUTPUT` and the two cannot be compared, as in a
+process that may open no file more, the command ends with 4 and a
+line `cannot tell whether OUTPUT is the index`, and writes nothing.

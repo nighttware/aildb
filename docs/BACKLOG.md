@@ -606,7 +606,7 @@ What is done, under the step of `TODO.md` it was an item of.
   three, the four pages first; the index was made in 36.81 s with at
   most 4409404 KiB, a search took 0.041 ms, and the index is 5086432
   bytes with the originals and 251496 without (`docs/evaluation.md`,
-  2026-12-16).
+  2026-12-15).
 
 ## 10. Distribution
 

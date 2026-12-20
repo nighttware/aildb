@@ -1067,6 +1067,79 @@ fn a_table_under_a_heading_too_long_to_repeat_has_the_headings_of_its_columns() 
 }
 
 #[test]
+fn what_is_half_of_a_chunk_with_its_line_feed_is_repeated_and_a_byte_more_is_not() {
+    let small = Limits {
+        lines: 1,
+        bytes: 64,
+    };
+    // the headings of the columns of a table: 31 bytes are 32 with
+    // their line feed, half of a chunk of 64, and every chunk begins
+    // with them; 32 are a byte more than half, and they are a row as
+    // any other
+    let half = "The name of hotel | Nights kept";
+    let more = "The name of hotel | Nights spent";
+    assert_eq!((half.len() + 1, more.len() + 1), (32, 33));
+    let table = |headings: &str| {
+        let cells: Vec<&str> = headings.split(" | ").collect();
+        rows(&[&cells, &["Avenida", "12"], &["Baixa", "7"]])
+    };
+    let texts = |blocks: &[Block]| -> Vec<String> {
+        let (chunks, _) = docx::cut(blocks, small);
+        chunks.into_iter().map(|c| c.text).collect()
+    };
+    assert_eq!(
+        texts(&[table(half)]),
+        [
+            format!("{half}\nAvenida | 12\n"),
+            format!("{half}\nBaixa | 7\n")
+        ]
+    );
+    assert_eq!(
+        texts(&[table(more)]),
+        [
+            format!("{more}\n"),
+            "Avenida | 12\n".into(),
+            "Baixa | 7\n".into()
+        ]
+    );
+    // the same under a heading that is too long to be repeated,
+    // whose bytes are not counted against them
+    let long = "Fiscal reconciliation of hotels in Lisbon";
+    assert_eq!(
+        texts(&[heading(long), table(half)]),
+        [
+            format!("{long}\n"),
+            format!("{half}\nAvenida | 12\n"),
+            format!("{half}\nBaixa | 7\n")
+        ]
+    );
+    assert_eq!(
+        texts(&[heading(long), table(more)]),
+        [
+            format!("{long}\n"),
+            format!("{more}\n"),
+            "Avenida | 12\n".into(),
+            "Baixa | 7\n".into()
+        ]
+    );
+
+    // and a heading: one of 32 bytes with its line feed begins every
+    // chunk under it, and one of 33 is said once
+    let half = "Hotels of Lisbon and their rate";
+    let more = "Hotels of Lisbon and their rates";
+    assert_eq!((half.len() + 1, more.len() + 1), (32, 33));
+    let under = |name: &str| texts(&[heading(name), paragraph("First"), paragraph("Second")]);
+    assert_eq!(
+        under(half),
+        [format!("{half}\nFirst\n"), format!("{half}\nSecond\n")]
+    );
+    assert_eq!(
+        under(more),
+        [format!("{more}\n"), "First\n".into(), "Second\n".into()]
+    );
+}
+
+#[test]
 fn the_reader_of_a_document() {
     let bytes = docx_file(&letter());
     let read = extract::extract("a/letter.docx", &bytes, Limits::default())

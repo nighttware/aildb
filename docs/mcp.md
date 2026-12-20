@@ -163,7 +163,10 @@ the two is the same object, that of the format, the text of the
 tool says it in a line but for the text, a picture has no text in
 either, and a
 record of an index that `aildb build` made has no source though its
-fields are those of one.
+fields are those of one. Another indexes two texts that have the
+name of a PDF file, of two lines and of one, beside a PDF file: the
+source of each text is its lines from the tool and from the command,
+and only the PDF file has a page.
 
 `tests/mcp.rs` starts the command with the engine of the tests and
 speaks the protocol on its pipes: the handshake and the list of the

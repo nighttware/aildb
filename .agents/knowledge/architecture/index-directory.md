@@ -1,7 +1,7 @@
 ---
 title: The index of a directory
-last-verified: 2026-12-15
-sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs
+last-verified: 2026-12-16
+sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs
 status: current
 ---
 
@@ -334,8 +334,8 @@ refused by the command itself.
   only where `--bytes` is very small. Waits for review.
 - **A heading that is not repeated takes no room of the headings
   of the columns** (2026-12-15). `chunk::under` repeats the first
-  row of a table where the name and that row are together less than
-  half of the bytes of a chunk, and it counted the name also where
+  row of a table where the name and that row are together, with
+  their line feeds, at most half of the bytes of a chunk, and it counted the name also where
   the name was too long to be on any line: under a heading of 42
   bytes, with `--bytes 64 --lines 1`, the chunks of a table were
   `Baixa | 7` without `Hotel | Nights`, and a search for a heading
@@ -346,7 +346,7 @@ refused by the command itself.
   place of a chunk says the whole heading as before. Rejected: the
   same in `chunk::under` itself, for every caller: `docs/index.md`
   says of a sheet that it begins with nothing where its name alone
-  would be half of a chunk, the name of a sheet has at most 31
+  would be more than half of a chunk, the name of a sheet has at most 31
   characters, and the chunks of a workbook would be other than they
   are; a sheet with such a name at a very small `--bytes` has
   chunks without the headings of its columns still. Waits for
@@ -384,6 +384,148 @@ refused by the command itself.
   as with pictures and documents, that is when the dead are more
   than the living, as for records; for texts the rule of the records
   comes first. Waits for review.
+- **A run sets the originals of the root beside its list of the
+  files** (2026-12-15). A run of aildb 0.3.2 on an index that has
+  originals takes the records of a file that went away, or that
+  gives no chunk now, writes the list without it, or with no chunk
+  of it, and keeps the section of the attachments as it found it.
+  The next run of this version saw no such file: what went away is
+  what the list has and the directory has not, and a file without a
+  chunk is not asked whether its original is there. The root named
+  the bytes still, and a compaction copied them. So a run that
+  appends takes, before it reads a file, every attachment whose
+  path the list has not, or has with no chunk, and leaves it out of
+  its first root; with one such it publishes also when it has
+  nothing else to write. It is done whatever the rules of the list,
+  since it costs a look at two maps and no version of the list has
+  an original for such a path. Rejected: to do it in `compact`,
+  which knows the sections of an index of a directory no more than
+  those of another, and would leave the bytes named until then; and
+  to count them in `removed`, which is the files that went away
+  since the list was written. Waits for review.
+- **After a run of an older aildb the first root names only the
+  originals that were kept again** (2026-12-16). Such a run leaves
+  the original of a file that it found changed as it was, so this
+  version keeps every original again, a root after each 256 MiB.
+  The first of those roots has the list with the rules of this
+  version, by which the next run knows that the originals are its
+  own and asks of each only its length: a run that was ended after
+  that root left the originals it had not come to as the older run
+  left them, and one of other bytes that were as many was never
+  kept again, while `original` refused it by its sum. So a run that
+  finds the list of older rules takes every original out of its
+  first root, and `keep` puts each back with the bytes that were
+  read. It fits the originals of paths without a record, which
+  leave with the same root whatever the rules. It costs no byte
+  more, since each original was written again already, and a run
+  that is ended leaves files without an original until the next
+  one, where they had one that might be of other bytes. Rejected:
+  the paths that are still to be kept written beside the list,
+  which is a new member of the manifest and a set to keep true at
+  every publication for what the absence of an original says
+  already; and the sum of every original compared at each run,
+  which reads every original of an index each time. A run that is
+  told to end while it keeps originals again says `stopped` now,
+  also when it had published all it kept. The test has the run
+  publish after each original by the point `originals-held` of
+  `hook::fails`, since files of 256 MiB are no test. Waits for
+  review.
+- **The file an original is written to is not the index, by the
+  file and not by its path** (2026-12-16). `aildb original` maps the
+  index and writes bytes of the mapping, so a file that is the index
+  would be cut to nothing as it is opened and read as it is written.
+  It compared the two paths made canonical, which are one for a
+  symbolic link and two for a hard link: with a hard link as the
+  file to write the index was left with no byte. It asks now whether
+  the two are one file, by the device and the number of the file on
+  Unix and by the volume and the index of the file on Windows, which
+  the crate `same-file` knows (the Unlicense or MIT, no notice
+  asked; `Cargo.lock` had it already for another crate). Only a
+  regular file is asked, so a pipe that is named as the file to
+  write is not opened to be looked at. Rejected: the numbers read
+  with `std` on Unix alone, which leaves Windows with the paths.
+  Waits for review.
+- **A comparison that fails is an error, and not two files**
+  (2026-12-16). The crate opens the two files to compare them, and
+  the command took an error of it for the answer that they are two:
+  a process that could open one file and no second, as with a limit
+  of four open files and the three it starts with, was let write,
+  had the file open again once the first was closed, and renamed
+  the original over its own index with the status 0. The error is
+  returned now, as an error of I/O (the status 4, `cannot tell
+  whether OUTPUT is the index`), and nothing is written. A path that
+  names no file is not the index and is written as before; any
+  other error of the question of what is there is returned too.
+  `tests/cli_original.rs` runs the command with a limit of five
+  open files, which is refused as the index is, and of four, and
+  compares the index byte for byte and has `check` read it after
+  each. Rejected: to go on when the comparison fails and the paths
+  made canonical differ, which is the answer that a hard link got
+  wrong. Waits for review.
+- **An original is written beside the file and takes its name
+  when it is whole** (2026-12-16). `aildb original` wrote into the
+  file it was given, which cut what was there before the first
+  byte: a write that failed, as on a full disk, left a part of the
+  original in the place of the file of before. The bytes go now to
+  a new file of the same directory, made under a name that no file
+  has, which is synced and renamed over the file, and removed if a
+  byte is not written. The directory is that of the file because a
+  rename is one step only within a volume. A symbolic link is
+  followed, and what is no regular file is written where it is: a
+  rename would put a file in the place of `/dev/null` or of a pipe.
+  The price is that the directory must take a new file, where a
+  file that could be written in a directory that could not was
+  enough before. Rejected: to write in place where the directory
+  refuses a new file, which gives the old loss back without a word;
+  and a stop point for the write that fails, since the limit of the
+  length of a file, set for the child of a test alone, has the
+  system refuse it. Waits for review.
+- **A link to a file that is not there is written as a new file
+  is** (2026-12-16). `aildb original` wrote through a symbolic link
+  whose file was not there, for the system to make the file: a
+  write that failed left the first bytes of the original where the
+  link names it, a file that looks like one that was written. The
+  command reads now what the link says, from the directory of the
+  link when it is no path from the root and through every link
+  that it names in turn, and writes the new file beside that path
+  and renames it there. The system is not asked for the path, since
+  it makes a path canonical only when a file is at its end. A link
+  that leads nowhere, in a directory that is not there or in a
+  loop, and any error of the question of what is at the path but
+  that nothing is, end the command with 4, and the link and what it
+  names are as they were. Rejected: to remove the file that a write
+  through the link left, which removes a file that another process
+  made there meanwhile. Waits for review.
+- **A file is made behind as many links as the system follows**
+  (2026-12-16). The command followed 40 links and then refused
+  without a look at the path that the last of them names, so a file
+  that is not there behind exactly 40 links was refused, which Linux
+  itself makes when it is opened through them; behind 39 it was
+  made and behind 41 the system refuses before the command counts.
+  The path that is reached is looked at now after every link, the
+  last too: a file behind 40 links is made, and a link there is one
+  too many. The bound is of the command where a system follows
+  more; one that follows fewer, as macOS, refuses a shorter chain
+  itself when the command asks what the link names, and the command
+  ends with 4. `tests/cli_original.rs` has chains of 39, 40 and 41
+  links on Linux, each beside what the system does of a file that
+  is made through the same chain. Waits for review.
+- **A line that is not printed is said of a file that is written**
+  (2026-12-16). `aildb original` prints its line when the file has
+  its name, so a command whose output takes no byte ends with 4
+  after the file of before is gone, and `docs/usage.md` promised
+  that file to every command that fails. The page promises it now
+  to a command that fails before the rename, and the error of the
+  line says that the file is written (`OUTPUT is written, and the
+  line that says so cannot be printed`), where it was `cannot write
+  the output`, three words from the `cannot write OUTPUT` of a file
+  that is not written. The command flushes its output itself, so
+  that an error of a line that was held has those words too.
+  Rejected: to print the line before the rename, which says of a
+  file that it is written when a rename may still fail; and another
+  status for it, since the statuses are those of every command and
+  4 is what an output that cannot be written ends each with. Waits
+  for review.
 - **What a reader cannot read is said, and a run goes on**
   (2026-12-15). A reader gives its chunks or a line that says why
   not, and the run keeps the path and the line beside the manifest
@@ -564,16 +706,82 @@ refused by the command itself.
   the run, the batches, the manifest and the originals treat it as
   any file; it is read from the directory when its turn comes and
   not held from the listing, compared by its SHA-256, so the memory
-  of a run is one picture. It counts as 32 chunks of a batch, a
+  of a run is one picture. It counts as 64 chunks of a batch of 1024, a
   guess from the 2 to 9 seconds a picture took on a processor. Its
   record has no `start` and `end`, which would say nothing, and the
   name of its path alone. With a model of texts the pictures are
   counted (`images_skipped`) and not listed: they are not failures,
   and a directory of photographs would make the line of the command
-  thousands of paths. The count is made from the manifest, the
-  names of pictures without records that no reader refused. A file
+  thousands of paths. The count is made from the manifest, which
+  names them (the decision below on the set `pictures`). A file
   the engine cannot make a picture of ends the run, as an engine
   that fails on a text does: the engine does not yet tell the two
   apart (`docs/TODO.md`). Rejected: a second index or a second
   model for the pictures, which is two files or two spaces. Waits
   for review.
+- **A picture that was not embedded is read by the next run whatever
+  its sum says** (2026-12-15). A picture is read twice, at the
+  listing and at its turn, and one that went away or had other bytes
+  at its turn has no record; its entry was written with the sum of
+  the first reading and no chunk, so a file that had those bytes
+  again, a picture that was moved away and back or written in two
+  steps, was found unchanged by every run and never embedded, with
+  nothing said of it. Its path is now in the set `stale` of the
+  manifest until a run embeds it or finds it gone. A text needs
+  nothing of the kind: its records are made of the bytes of the one
+  reading that gave the sum, and a long text has the sum of its
+  second reading. Rejected: an entry without a sum, which a run
+  takes for a file that was not read to its end and counts
+  otherwise. Waits for review.
+- **The pictures that a model of texts leaves out are named by the
+  manifest** (2026-12-15). `images_skipped` was counted from the
+  names: a file named as a picture with no chunk that no reader
+  refused. An empty file and one of blank lines named `.jpg` or
+  `.png` are read as texts, have no chunk and were counted, so a
+  directory without a picture said that it had two. The rules of
+  the manifest now have the set `pictures`, the paths that the
+  reader of a picture read as one in an index whose model embeds no
+  image; a path leaves it when a run reads the file as another
+  thing or finds it gone, and the count is the paths of the set that
+  the manifest has. The number of the rules is as it was: a
+  manifest without the set names none, and an index that a revision
+  between 0.3.2 and this one made with a model of texts counts 0
+  until its pictures are read again, so such an index is to be made
+  anew. Rejected: to read the head of each such file in every run
+  for the count, which reads files that a run otherwise does not
+  open. Waits for review.
+- **A text that has the name of a PDF file is said as a text**
+  (2026-12-15). The `language` of a text is what the end of its path
+  names, so a text named `notes.pdf` had `language` `pdf`, and
+  `source::of` takes that word for the reader of PDF files: its
+  source was `{"format":"pdf","page":1}`, a page that is none, and
+  the last of its lines was lost. Such a text now has `language`
+  `text`: `pdf` is said only of what the reader of PDF files gave.
+  The records an index has are mended by a run: the reader of texts
+  has the number 2 and is named among the readers of the manifest,
+  and a list without it, or with 1, has every file named as a PDF
+  file that has records read once; one that the reader of texts
+  gives the chunks of is embedded again, the others keep their
+  records. The bytes alone do not say which reader that is, since
+  a PDF file may have no byte that a text has not, as those the
+  tests write, so the file is given to the readers; a PDF file is
+  read once and not embedded. Until that run, `source::of` says a
+  record of `pdf` whose two lines differ as the lines of a text,
+  since a page has its number twice, and one of a single line as a
+  page. Rejected: a greater number of the reader of PDF files, which
+  embeds every PDF file of an index again; a field of the record
+  for the reader, which the records that are there have not.
+  Waits for review.
+- **What begins every chunk is at most half of it, to the byte**
+  (2026-12-15). `chunk::under` and `chunk::repeats` compare the
+  bytes without the last line feed with half of `--bytes` by `<`,
+  so a name, or a name and the headings of the columns, that are
+  with their line feeds half of a chunk are repeated, and a byte
+  more is not: with `--bytes 64`, headings of 32 bytes with their
+  line feed begin every chunk and those of 33 are a row. The guide
+  said of the headings of a table and of the name of a sheet "would
+  be half", and the comment of `under` "half or more", which is a
+  byte less than the code does; the code is the rule, since a chunk
+  of which half is its own text has room for a row, and the
+  documents say "more than half" now. `tests/index_docx.rs` has the
+  two lengths side by side. Waits for review.

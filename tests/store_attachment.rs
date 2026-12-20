@@ -329,9 +329,13 @@ fn what_check_refuses_of_attachments() {
     // read outside of it
     std::fs::write(&path, &whole).unwrap();
     rooted(&path, |all| all.get_mut("b").unwrap().offset = u64::MAX - 7);
-    let index = Index::open(&path).unwrap();
-    assert!(index.attachment("b").is_err());
-    assert_eq!(index.attachment("a").unwrap(), Some(&b"the bytes of a"[..]));
+    {
+        // the mapping ends here: a system as Windows writes no file
+        // again while a mapping of it is open
+        let index = Index::open(&path).unwrap();
+        assert!(index.attachment("b").is_err());
+        assert_eq!(index.attachment("a").unwrap(), Some(&b"the bytes of a"[..]));
+    }
 
     // a section that is no table of attachments is no index
     std::fs::write(&path, &whole).unwrap();

@@ -114,6 +114,14 @@ impl FileExtractor for Text {
         "text"
     }
 
+    /// 2 since a text that has the name of a PDF file is said as a
+    /// text (`language`), where it was said as `pdf`: only the files
+    /// named so are read again for it, and only those that are texts
+    /// are embedded again.
+    fn version(&self) -> u64 {
+        2
+    }
+
     fn names(&self, _: &str) -> bool {
         true
     }
@@ -431,10 +439,14 @@ impl FileExtractor for Docx {
 pub static READERS: [&dyn FileExtractor; 5] = [&Pdf, &Png, &Jpeg, &Xlsx, &Docx];
 
 /// The readers of this aildb, each by the name of its format with its
-/// number, as a manifest keeps them.
+/// number, as a manifest keeps them: those of the formats that are
+/// no text, and the one of a text.
 pub fn versions() -> BTreeMap<String, u64> {
+    let text: &dyn FileExtractor = &Text;
     READERS
         .iter()
+        .copied()
+        .chain([text])
         .map(|r| (r.format().to_string(), r.version()))
         .collect()
 }

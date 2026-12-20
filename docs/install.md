@@ -107,26 +107,45 @@ card of the runner.
 
 A program names aildb as a dependency by the address of this
 repository and a tag, and calls `src/lib.rs`. What is public there
-can be another from one version to the next, and a program that was
-written for 0.3.1 is changed in three places for 0.3.2:
+can be another from one version to the next. A program that was
+written for 0.3.2 is changed in these places for 0.4.0:
 
-| A program for 0.3.1 | For 0.3.2 |
+| A program for 0.3.2 | For 0.4.0 |
 |---|---|
-| takes what `index::chunk::pdf` returns for the chunks of a PDF file, as with `.len()` | it is a `Pdf`: the chunks are its member `chunks`, and `unread` has the numbers of the pages that were not read |
-| has `store::writer::lock` return a `std::fs::File`, or gives one to `Writer::create_held` or `Writer::append_held` | the lock is a `store::writer::Lock`, which gives the lock back when it is dropped; those two take it |
-| makes an `index::state::Rules` from `number` and `stale` | it has the member `partial` too, the pages that were not read of each PDF file: `partial: Default::default()` for none |
+| makes an `index::Options` with every member | it has the member `projector` too, the projector of a model that embeds images: `projector: None` for a model of texts |
+| makes an `embed::Options` with every member | it has `projector` too, a path: `None`, or `..Default::default()` |
+| makes an `index::state::Config` | it has `projector`, `projector_bytes` and `projector_modified`: an empty text and zeros for a model of texts |
+| makes an `index::state::Rules` | it has `readers`, the number of each reader the files were read by, and `skipped`, the files a reader could not read with the reason, and `pictures`, the pictures that a model of texts left out |
+| makes an `index::Summary` or a `store::Report` | the first has `skipped`, `originals` and `images_skipped`, the second `attachments`, `attached` and `detached` |
+| takes every record of the index of a directory to have `start` and `end` | the record of a picture has neither: it has `width` and `height`, and `index::source::of` says the place of any record |
+| reads the member `"version"` of the section `config` as 1 | it is 2 in an index whose model has a projector |
+| implements `embed::Embedder` | nothing: `images` and `embed_images` have bodies, which say that the model embeds no image |
+| makes the engine of the tests for tests of its own, `embed::fake::Fake::new("32")`, with the feature `fake-embedder` | the constructor has a second argument, whether the engine embeds images: `Fake::new("32", false)` is the engine of texts that it was, and `Fake::new("32", true)` embeds a picture too, as the model `fake-images:32` does. Only a build of tests has that feature, and a program that names the model, as `embed::open("fake:32", ..)`, is changed in nothing |
 
-`index::Summary` has the member `partial` too: a program that reads
-a summary need not name it, and one that makes a summary does.
-`aildb::VERSION`, `index::partial` and `search::at_least` are new;
-the last gives back those of the records a search found that have
-at least a score.
+A program that reads a summary or a report need not name the new
+members. What is new and changes no program:
 
-A program that takes the chunks and the pages of `chunk::pdf`, has
-`writer::lock` return a `Lock` and gives it to `Writer::append_held`,
-and makes a `Rules` with its three members was compiled against
-this version on 2026-12-15 (`cargo check`, without the default
-features).
+- `index::source::of` gives the file a record is of, the format it
+  was read as and its place, and `Source::json` the object that a
+  search prints; `index::of_directory` says whether an index is of a
+  directory.
+- `index::original` gives the bytes the index keeps of a path, or
+  why it keeps none (`Original`, `NotKept`).
+- `index::skipped` gives the files of an index that a reader could
+  not read, as `index::partial` gives the pages.
+- `index::extract` has the reader of each format behind the trait
+  `FileExtractor`, with `index::xlsx`, `index::docx` and
+  `index::picture`.
+- `store::Index` has `attachments`, `attachment` and
+  `attachment_bytes`, and `store::Writer` has `attach` and `detach`;
+  `format::attachment` is their codec.
+- `embed::Embedder::embed_images` embeds the bytes of pictures.
+
+aildb-desktop at its branch `card-memory-limit`, which was written
+for 0.3.2, was compiled against this version on 2026-12-15 (`cargo
+check --all-targets`, with the engine named by its path): it failed
+at its one `index::Options`, for the member `projector`, and at
+nothing else.
 
 ## What was checked
 

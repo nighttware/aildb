@@ -482,7 +482,13 @@ fn median(times: &mut [f64]) -> f64 {
 
 fn run(dir: &Path, queries: &Path) -> Result<()> {
     let text = std::fs::read_to_string(queries).map_err(io("read", queries))?;
-    let mut texts = Texts::open(dir, &Options::default())?;
+    // on the device that the command was given for the index, which
+    // the script names in its report: the queries are timed on it
+    let options = Options {
+        device: std::env::var("AILDB_DEVICE").ok(),
+        ..Options::default()
+    };
+    let mut texts = Texts::open(dir, &options)?;
     let index = Index::open(&index_path(dir))?;
     // the kind of each query and its place
     let mut places: Vec<(String, Option<usize>)> = Vec::new();

@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "aildb"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "calamine",
  "clap",
@@ -51,6 +51,7 @@ dependencies = [
  "pdf-extract",
  "quick-xml",
  "rayon",
+ "same-file",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",

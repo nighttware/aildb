@@ -7,9 +7,9 @@
 //! With the feature a test of the library may also say what is done
 //! once at a point (`then`), as another process would do it there.
 //!
-//! `fails` is for what a test cannot have the system refuse: with the
-//! feature it says that the point which `fail` named is to fail, and
-//! without it that none is.
+//! `fails` is for what a test cannot have the system refuse, or
+//! cannot bring about for its size: with the feature it says that the
+//! point which `fail` named is to fail, and without it that none is.
 
 #[cfg(not(feature = "failpoints"))]
 #[inline(always)]

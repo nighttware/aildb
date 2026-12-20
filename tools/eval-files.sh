@@ -27,7 +27,8 @@
 # and examples/eval_files built already, in which case nothing is
 # built. It needs no network.
 #
-# The report is written only by a run of which every step was done.
+# The report is written only by a run of which every step was done,
+# the sums of the two files and the revision among them.
 set -eu
 
 [ $# -eq 2 ] || { echo "usage: tools/eval-files.sh MODEL PROJECTOR" >&2; exit 2; }
@@ -91,10 +92,29 @@ indexed() {
 	fi
 }
 
+# what the report says of the run before its figures: the sums of the
+# two files, the revision and the day. Each is asked by itself, so
+# that the status of a command that fails ends the script: within the
+# words of an echo, or before a pipe, it would be lost, and a report
+# without a sum or without the revision would take the place of the
+# one before
+sum() {
+	said=$(sha256sum "$1") || return
+	said=${said%% *}
+	# 64 digits, or the command gave no sum
+	[ "${#said}" -eq 64 ] || { echo "tools/eval-files.sh: sha256sum gave no sum of $1" >&2; return 1; }
+	echo "$said"
+}
+model_sum=$(sum "$model")
+projector_sum=$(sum "$projector")
+revision=$(git rev-parse HEAD)
+[ -n "$revision" ] || { echo "tools/eval-files.sh: git named no revision" >&2; exit 1; }
+day=$(date -u +%Y-%m-%d)
+
 {
-	echo "model $name, sha256 $(sha256sum "$model" | cut -d' ' -f1)"
-	echo "projector $(basename "$projector"), sha256 $(sha256sum "$projector" | cut -d' ' -f1)"
-	echo "aildb $(git rev-parse HEAD), $(date -u +%Y-%m-%d)${FEATURES:+, built with $FEATURES}${AILDB_DEVICE:+, on $AILDB_DEVICE}"
+	echo "model $name, sha256 $model_sum"
+	echo "projector $(basename "$projector"), sha256 $projector_sum"
+	echo "aildb $revision, $day${FEATURES:+, built with $FEATURES}${AILDB_DEVICE:+, on $AILDB_DEVICE}"
 	echo
 	"$bin/examples/eval_files" make example/eval-files/files "$work/files"
 	cp -R "$work/files" "$work/bare"

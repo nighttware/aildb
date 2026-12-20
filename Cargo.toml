@@ -1,6 +1,6 @@
 [package]
 name = "aildb"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.90"
 description = "A local, file-based vector database in one executable"
@@ -26,6 +26,7 @@ memmap2 = "0.9.12"
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"
 rayon = "1.12.0"
+same-file = "1.0.6"
 serde_json = { version = "1.0.156", features = ["preserve_order"] }
 sha2 = "0.11.3"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -60,7 +61,7 @@ harness = false
 [dev-dependencies]
 tempfile = "3.27.0"
 
-# the limit of the length of a file, by which a test has a write end
-# before it is whole
+# the limits of a process: of the length of a file, by which a test
+# has a write end before it is whole, and of the files it has open
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2.191"

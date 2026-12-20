@@ -515,6 +515,9 @@ struct Todo {
     unread: Vec<u64>,
     /// Why a reader could read nothing of it.
     skipped: Option<String>,
+    /// Whether it is a picture that the model of the index does not
+    /// embed.
+    picture: bool,
     new: bool,
     /// Whether it is read in parts when it is embedded: `chunks` is
     /// empty then.
@@ -589,17 +592,17 @@ struct Of<'a> {
 }
 
 /// The pictures of a list of files that have no record because the
-/// model of the index embeds no image: the files with the name of a
-/// picture and no chunk that no reader refused.
+/// model of the index embeds no image: those a reader read as a
+/// picture, which the list names. The name of a file alone says
+/// nothing: a text without a chunk may have the name of a picture.
 fn without_image(manifest: &Manifest, rules: &Rules, config: &Config) -> u64 {
     if config.images() {
         return 0;
     }
-    let picture = |path: &str| extract::Png.names(path) || extract::Jpeg.names(path);
-    manifest
-        .files
+    rules
+        .pictures
         .iter()
-        .filter(|(path, f)| f.chunks == 0 && picture(path) && !rules.skipped.contains_key(*path))
+        .filter(|path| manifest.files.contains_key(*path))
         .count() as u64
 }
 
@@ -616,11 +619,18 @@ fn weight(t: &Todo) -> usize {
     }
 }
 
-/// What a text is said to be in: what the end of its path names.
+/// What a text is said to be in: what the end of its path names,
+/// but the format of a reader. A text that has the name of a PDF
+/// file is said as a text, since `pdf` says that the reader of PDF
+/// files gave the record and that its place is a page
+/// (`source::of`).
 fn language_of(format: &'static str, path: &str) -> &'static str {
-    match format == extract::Text.format() {
-        true => chunk::language(path),
-        false => format,
+    if format != extract::Text.format() {
+        return format;
+    }
+    match chunk::language(path) {
+        named if named == extract::Pdf.format() => format,
+        named => named,
     }
 }
 
@@ -886,12 +896,15 @@ pub fn run_with(
     // file: no other run writes between what this one read and what
     // it publishes
     let lock = lock(&path)?;
-    // the records the index has before this run publishes
+    // the records and the originals the index has before this run
+    // publishes
     let mut had_records = 0;
+    let mut had_originals = 0;
     let old = match std::fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() => {
             let index = Index::open(&path)?;
             had_records = index.root().live();
+            had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
             let (config, manifest) = state(sections, &path)?;
             // `state` found the manifest
@@ -988,6 +1001,21 @@ pub fn run_with(
             rules.stale.extend(again);
         }
     }
+    // a text that has the name of a PDF file was said as `pdf` by
+    // the reader of texts before its number 2: every file named so
+    // that has records is read, and one that the reader of texts
+    // gives the chunks of is embedded again, the others keep their
+    // records
+    let said_pdf = rules.readers.get(extract::Text.format()).copied() < Some(2);
+    let texts: BTreeSet<String> = match said_pdf {
+        true => manifest
+            .files
+            .iter()
+            .filter(|(path, f)| f.chunks > 0 && chunk::names_pdf(path))
+            .map(|(path, _)| path.clone())
+            .collect(),
+        false => BTreeSet::new(),
+    };
     let readers = extract::versions();
     touched |= old.is_some() && rules.readers != readers;
     rules.readers = readers;
@@ -1017,6 +1045,17 @@ pub fn run_with(
             .collect(),
         Held::New(_) => BTreeMap::new(),
     };
+    // the originals of files of which the list has no record: a run
+    // of an aildb before 0.4.0 takes the records of a file that went
+    // away, or that gives no chunk now, and leaves the bytes that the
+    // index kept of it. They leave with the first root of this run,
+    // which is written for them alone if for nothing else
+    let orphans: Vec<String> = originals
+        .keys()
+        .filter(|path| manifest.files.get(*path).is_none_or(|f| f.chunks == 0))
+        .cloned()
+        .collect();
+    touched |= !orphans.is_empty();
     let lacks = |path: &str, known: &Filed| {
         // bytes of another length are not those of its records
         config.store && known.chunks > 0 && (older || originals.get(path) != Some(&known.bytes))
@@ -1030,11 +1069,13 @@ pub fn run_with(
         // a file with the length and the time the index has of it is
         // not read, unless it was written as the last run began or
         // after: a change within the grain of the clock would be missed
-        let stale = rules.stale.contains(&entry.path);
+        let mut stale = rules.stale.contains(&entry.path);
         let look = look.contains(&entry.path);
+        let as_text = texts.contains(&entry.path);
         if let Some(k) = known
             && !stale
             && !look
+            && !as_text
             && !lacks(&entry.path, k)
             && k.bytes == entry.bytes
             && k.modified == entry.modified
@@ -1075,6 +1116,7 @@ pub fn run_with(
             .filter(|(_, most)| entry.bytes > *most)
             .map(|(reader, most)| extract::over(reader, entry.bytes, most));
         let mut counted = 0;
+        let mut picture = false;
         if skipped.is_some() {
             // it has no sum, so the next run that finds it with
             // another length or time reads its first bytes again
@@ -1095,6 +1137,11 @@ pub fn run_with(
                 filed.bytes = read.bytes;
                 filed.sha256 = read.sha256;
                 counted = read.chunks;
+                if as_text {
+                    // until its records are published again
+                    stale = true;
+                    rules.stale.insert(entry.path.clone());
+                }
             } else if let Some(first) = &first {
                 // it has the name of a format and is neither that
                 // nor a text: it is said as one of fewer bytes is,
@@ -1117,6 +1164,18 @@ pub fn run_with(
             };
             filed.bytes = bytes.len() as u64;
             filed.sha256 = sha256(&bytes);
+            // a file that the reader of texts gives the chunks of:
+            // the bytes alone do not say it, since a PDF file may
+            // have no byte that a text has not
+            if as_text
+                && !stale
+                && extract::extract(&entry.path, &bytes, config.limits)
+                    .is_ok_and(|read| read.is_some_and(|r| r.format == extract::Text.format()))
+            {
+                // until its records are published again
+                stale = true;
+                rules.stale.insert(entry.path.clone());
+            }
             if stale || known.is_none_or(|k| k.sha256 != filed.sha256) {
                 match extract::extract(&entry.path, &bytes, config.limits) {
                     Ok(Some(read)) => {
@@ -1126,18 +1185,22 @@ pub fn run_with(
                         unread = read.unread;
                         // a picture is one chunk without a text, for
                         // a model that embeds one
-                        if let Some(size) = read.picture
-                            && config.images()
-                        {
-                            chunks = vec![Chunk {
-                                start: 1,
-                                end: 1,
-                                text: String::new(),
-                            }];
-                            places = vec![Place::Picture {
-                                width: size.width,
-                                height: size.height,
-                            }];
+                        match read.picture {
+                            Some(size) if config.images() => {
+                                chunks = vec![Chunk {
+                                    start: 1,
+                                    end: 1,
+                                    text: String::new(),
+                                }];
+                                places = vec![Place::Picture {
+                                    width: size.width,
+                                    height: size.height,
+                                }];
+                            }
+                            // one that is counted, and not by its
+                            // name
+                            Some(_) => picture = true,
+                            None => {}
                         }
                     }
                     Ok(None) => {}
@@ -1188,6 +1251,7 @@ pub fn run_with(
             places,
             unread,
             skipped,
+            picture,
             new: known.is_none(),
             long: long && counted > 0,
         });
@@ -1264,15 +1328,19 @@ pub fn run_with(
 
     // what the index has until this run publishes, which is what a
     // run that is stopped leaves: the files and the records of the
-    // index that is published, as the pages that were not read are,
-    // also when the run makes the index anew and its writer has none
+    // index that is published, as the originals and the pages that
+    // were not read are, also when the run makes the index anew and
+    // its writer has none
     let mut kept = match &old {
         Some((_, had, _)) if summary.rebuilt => (had.files.len() as u64, had_records),
         _ => (manifest.files.len() as u64, writer.root().live()),
     };
     let mut kept_partial = old.as_ref().map_or(Vec::new(), |(_, _, r)| partial_of(r));
     let mut kept_skipped = old.as_ref().map_or(Vec::new(), |(_, _, r)| skipped_of(r));
-    let mut kept_originals = originals.len() as u64;
+    let mut kept_originals = match summary.rebuilt {
+        true => had_originals,
+        false => originals.len() as u64,
+    };
     let mut kept_images = old
         .as_ref()
         .map_or(0, |(c, had, r)| without_image(had, r, c));
@@ -1290,7 +1358,24 @@ pub fn run_with(
         rules.stale.remove(p);
         rules.partial.remove(p);
         rules.skipped.remove(p);
+        rules.pictures.remove(p);
         writer.detach(p);
+    }
+    for p in &orphans {
+        writer.detach(p);
+    }
+    // after a run of an aildb before 0.4.0 no original is known to
+    // be the bytes of its records, and the first root of this run
+    // says by its rules that the list is of this version: a run that
+    // finds it so asks of an original only that it is there and as
+    // long as its file. So every original leaves the index with that
+    // root, and each is of it again when this run has read its file
+    // and kept its bytes. A run that is ended between the two leaves
+    // the others without one, which the next run sees and keeps
+    if older {
+        for p in originals.keys() {
+            writer.detach(p);
+        }
     }
     let mut published = false;
     // the originals that the index lacks, published as they come to
@@ -1298,11 +1383,15 @@ pub fn run_with(
     let mut waiting = 0;
     for (p, filed) in &missing {
         if stopped() {
+            // the originals that are left are the next run's
+            summary.stopped = true;
             break;
         }
         keep(&mut writer, &dir.join(p), p, filed)?;
         waiting += filed.bytes;
-        if waiting >= ORIGINALS {
+        // a test says that the bytes are too many already, where it
+        // would need files of 256 MiB to have them so
+        if waiting >= ORIGINALS || crate::hook::fails("originals-held") {
             writer
                 .sections()
                 .insert(CONFIG.to_string(), config.encode());
@@ -1432,7 +1521,7 @@ pub fn run_with(
                 break 'run;
             }
         }
-        let missed = std::mem::take(&mut part.missed);
+        let lost = std::mem::take(&mut part.missed);
         let batch = &todo[at..end];
         // the records these files had leave the index in the root that
         // gives it their new ones
@@ -1441,9 +1530,13 @@ pub fn run_with(
                 take_out(&mut writer, at)?;
             }
             let mut filed = read_again.take().unwrap_or_else(|| t.filed.clone());
-            // a picture that was written since the run read it has
-            // no record, and the next run reads it by its time
-            if missed.contains(&t.path) {
+            // a picture that was written, or went away, since the run
+            // read it has no record, and the entry has the sum of the
+            // bytes that were read: the next run reads the file
+            // whatever its length, its time and its sum say, since it
+            // may have those bytes again
+            let missed = lost.contains(&t.path);
+            if missed {
                 filed.chunks = 0;
             }
             // the bytes of a file that has records are kept with
@@ -1453,7 +1546,10 @@ pub fn run_with(
                 false => writer.detach(&t.path),
             };
             manifest.files.insert(t.path.clone(), filed);
-            rules.stale.remove(&t.path);
+            match missed {
+                true => rules.stale.insert(t.path.clone()),
+                false => rules.stale.remove(&t.path),
+            };
             match t.unread.is_empty() {
                 true => rules.partial.remove(&t.path),
                 false => rules.partial.insert(t.path.clone(), t.unread.clone()),
@@ -1461,6 +1557,10 @@ pub fn run_with(
             match &t.skipped {
                 None => rules.skipped.remove(&t.path),
                 Some(why) => rules.skipped.insert(t.path.clone(), why.clone()),
+            };
+            match t.picture {
+                true => rules.pictures.insert(t.path.clone()),
+                false => rules.pictures.remove(&t.path),
             };
         }
         writer

@@ -208,7 +208,7 @@ The record of a chunk:
 | name | `PATH:START-END`, the path from the directory and the first and the last line, from 1 |
 | `path` | the path, a text |
 | `start`, `end` | the two lines, integers |
-| `language` | what the end of the path names, such as `rust` for `.rs` and `markdown` for `.md`; `text` for one that names none |
+| `language` | what the end of the path names, such as `rust` for `.rs` and `markdown` for `.md`; `text` for one that names none, and for a text that has the name of a PDF file, since `pdf` is said of the pages of one |
 | data | the text of the chunk, unless `--store off` |
 
 A chunk of a PDF file is the text of a page. Its `start` and `end`
@@ -231,9 +231,11 @@ as they follow any other. The chunk begins with two lines that every chunk of th
 the name of the sheet and the first row of the sheet that is not
 empty, which is taken for the headings of its columns, and has at
 most `--lines` rows after them and `--bytes` bytes in all. Where
-those two lines would be more than half of the bytes of a chunk the
-headings are a row as any other and the chunk begins with the name
-alone, and where the name alone would be half, with nothing. A row
+those two lines, with their line feeds, would be more than half of
+the bytes of a chunk the headings are a row as any other and the
+chunk begins with the name alone, and where the name alone, with
+its line feed, would be more than half, with nothing: what is half
+of a chunk to the byte is repeated still. A row
 of more bytes than a chunk has left is cut into pieces at
 characters, each a chunk of that one row. The record of such a
 chunk:
@@ -269,7 +271,9 @@ Every chunk of a table under such a heading begins with the
 headings of its columns, as under no heading: the bytes of a
 heading that is on no line are not counted against them, and they
 are a row as any other only where they alone, with their line
-feed, would be half of the bytes of a chunk. The record of a chunk
+feed, would be more than half of the bytes of a chunk: in a chunk
+of 64 bytes, headings of 31 bytes, 32 with their line feed, begin
+every chunk of the table, and headings of 32 are a row. The record of a chunk
 says the whole heading in `heading` whether its text has it or
 not. A heading, a paragraph or a row of more bytes than a chunk has left
 is cut at characters.
@@ -318,16 +322,26 @@ prefix of a document is not put before a picture.
 
 A picture is given to the model alone, one run of it for each, and
 its bytes are read from the directory then: a picture that is
-written between the listing and its turn has no record of this run,
-and the next run reads it. A run publishes after 16 pictures, as
-after 512 chunks of text, a picture counting as 32 of them. A file
+written, or goes away, between the listing and its turn has no
+record of this run, and the next run reads it: the manifest says of
+its path that it is to be read whatever its length, its time and its
+sum say, so a picture that has again the bytes the run had read is
+embedded then, and one that stayed away leaves the index. A run
+publishes after 16 pictures, as after 1024 chunks of text, a
+picture counting as 64 of them: a part of pictures and texts takes
+files for as long as the chunks of its texts and 64 for each of its
+pictures are within 1024. A file
 that has the head of a picture and that llama.cpp cannot make one
 of ends the run with status 7 and the path, as a text the engine
 fails on does; what was published before it stays.
 
 In an index whose model embeds no image the pictures have no record
 and the run goes on with the texts: the line of the command counts
-them as `images_skipped`. To give the model its projector, or
+them as `images_skipped`. The list of the files names them
+(`"pictures"`), each from the run that reads it as a picture until
+one finds it with other bytes that are none, or gone: the name of a
+file is not asked, since an empty file or one of blank lines may
+have the name of a picture. To give the model its projector, or
 another, or none, is to name another model, and the index is made
 anew ([another configuration](#another-configuration)).
 
@@ -419,7 +433,7 @@ from the directory a later command is started in.
 
 | Member | Is |
 |---|---|
-| `files` | the files the index knows, with those that gave no record. In the line of a run that was ended, those of the index that is published, as `records` and `partial` are: the index of before, whole, if the run was to make it anew and published nothing |
+| `files` | the files the index knows, with those that gave no record. In the line of a run that was ended, those of the index that is published, as `records`, `originals` and `partial` are: the index of before, whole, if the run was to make it anew and published nothing |
 | `records` | the records of the index |
 | `added`, `changed`, `removed`, `unchanged` | the files that were new, that had other bytes, that went away, and that were as the index had them |
 | `embedded` | the chunks this run embedded |
@@ -428,7 +442,7 @@ from the directory a later command is started in.
 | `compacted` | whether the run wrote the file again as one segment |
 | `git` | whether git listed the files |
 | `originals` | the files whose bytes the index keeps: those that have a record, unless `--store off` |
-| `images_skipped` | the pictures of the index that have no record because its model embeds no image: the files named as a picture that their reader read. As `partial` it is of the index and not of the run. It is 0 in an index whose model has its projector |
+| `images_skipped` | the pictures of the index that have no record because its model embeds no image: the files that the reader of a picture read as one, which the list of the files names (`"pictures"`). A file that has the name of a picture and is a text without a chunk, an empty one or one of blank lines, is none of them. As `partial` it is of the index and not of the run. It is 0 in an index whose model has its projector |
 | `partial` | the PDF files of the index of which pages could not be read, each with its `path` and the numbers of those `pages`, from 1 and in their order; an empty list for an index that has every page. It is of the index and not of the run: a file is in it for as long as the index has it so, also in the line of a run that read no file. The index has the records of the other pages, and a search finds them |
 | `skipped` | the files of a format that has a reader of which the reader could read nothing, each with its `path` and the `reason`, a line for a person: an empty list for an index that has none. As `partial` it is of the index and not of the run. The index has no record of such a file, and the run went on with the others |
 | `bytes` | the length of the file, for a run that published and for one that wrote nothing alike. It is where the root in use ends, which `check` prints as `bytes`, but for a tail, which `check` counts beside it: bytes that a run which was ended left, or that could not be cut where a file is mapped. It is read while the run has the lock, or is what the run wrote when it compacted: the length of the index whose files and records the line counts, also when another run writes the file next |
@@ -481,12 +495,12 @@ that is ended leaves the rest for the next.
 |---|---|---|
 | none named | aildb 0.3.0 | a file that was passed over for its length, which has no sum there, and every file named as a PDF file, since that version gave one up at the first page it could not read |
 | 1 | aildb 0.3.1 | every file named as a PDF file, for the pages of it that were not read, which that version did not keep. A file whose bytes are those the index has keeps its records and is not embedded again: it is counted in `unchanged`. And what is read again for the rules 2 |
-| 2 | aildb 0.3.2 | every file whose name ends as a format that has a reader since (`.png`, `.jpg`, `.jpeg`, `.xlsx`, `.docx`), which that version read as a text and mostly passed over; and every file named as a PDF file of which the index has no record, for why it has none, which that version did not keep |
+| 2 | aildb 0.3.2 | every file whose name ends as a format that has a reader since (`.png`, `.jpg`, `.jpeg`, `.xlsx`, `.docx`), which that version read as a text and mostly passed over; every file named as a PDF file of which the index has no record, for why it has none, which that version did not keep; and every file named as a PDF file that has records, of which one that is a text is embedded again, since that version said it as `pdf` |
 | 3 | this version | |
 
 Since the rules 3 the list names the readers its files were read
 by, each by its format with a number (`"readers"`, as
-`{"docx":1,"jpeg":1,"pdf":1,"png":1,"xlsx":1}`). A reader that gives
+`{"docx":1,"jpeg":1,"pdf":1,"png":1,"text":2,"xlsx":1}`). A reader that gives
 other chunks of the same bytes than it did has a greater number
 (`FileExtractor::version`), and a format that the list does not name
 had no reader. A run that finds a format without its reader, or with
@@ -504,6 +518,17 @@ said, and one of which pages were not read keeps their numbers.
 Such a file is counted in `changed` by that run, and nothing of it
 is embedded. The two readers of a ZIP package each name both of its ends, so
 a file named `.docx` is read again with the workbooks.
+
+The reader of texts has a number too, and names every file, so its
+number has a rule of its own. It is 2 since a text that has the name
+of a PDF file is said as a text in the `language` of its records,
+where it was said as `pdf` and [its source](#the-source-of-a-result)
+as a page. A run that finds a list without that reader, or with its
+number 1, as every list of an aildb before 0.4.0 is, reads every
+file named as a PDF file of which the index has records, once: one
+that the reader of texts gives the chunks of is embedded again and
+counted in `changed`, and one that the reader of PDF files reads
+keeps its records and is counted in `unchanged`.
 
 aildb 0.3.0 reads an index that this version wrote, and searches it.
 A run of it writes the list without the rules, and the next run of
@@ -534,7 +559,29 @@ of them and none of their bytes, and a run of its `index` leaves the
 original of a file that it found changed as it was. So a run of this
 version keeps again every original the list names where the file
 has none, and, after a run of an older aildb, which the list of the
-files shows by its rules, the original of every file.
+files shows by its rules, the original of every file. Such a run of
+aildb 0.3 also takes the records of a file that went away, or that
+gives no chunk now, and leaves the original that the index kept of
+it. So a run of this version sets the originals of the root beside
+the list of the files as the index has it, before it reads a file:
+the original of a path that the list has not, or has without a
+record, leaves the index with the first root the run writes, which
+it writes for that alone if for nothing else. Its bytes are in the
+file until it is written again, as those of a file that this version
+found gone ([`compact`](usage.md#compact)).
+
+After a run of an older aildb the first root of a run of this
+version names no original but those the run has kept again by then:
+it takes every original out of that root and puts each back when it
+has read the file and found the bytes the index has the SHA-256 of.
+That root says by its rules that the list is of this version, and a
+run that finds the list so asks of an original only that it is
+there and as long as its file. A run keeps the originals again part
+by part, a root after each 256 MiB of them, so a run that is ended
+between two parts leaves the files it did not come to without an
+original, and not with one of other bytes that are as many: the
+next run keeps theirs, and until then `aildb original` says of each
+that the next run keeps it.
 
 ## Another configuration
 
@@ -653,7 +700,14 @@ which fields a format has:
 | a picture | `{"path":"photos/sunset.png","format":"png","width":640,"height":480}`, or `jpeg` |
 
 `format` is the reader that gave the record, and `text` for every
-text whatever its `language` is. A record of an index that is of no
+text whatever its `language` is: a file that has the name of a PDF
+file and is a text has its lines, as
+`{"path":"notes.pdf","format":"text","lines":[1,2]}`, and no page.
+An index that an aildb before 0.4.0 made says `pdf` as the
+`language` of such a text: until [a run reads the file
+again](#an-index-of-another-version), a record of several lines is
+said as the lines of a text all the same, and one of a single line
+as a page, from which it cannot be told. A record of an index that is of no
 directory has no `source`. The object has no byte of the file: the
 file itself is [the original](#the-original-of-a-file) of `path`.
 
@@ -718,15 +772,21 @@ and the size, found by words beside a text, with the bytes of the
 picture as its original; a picture that changed or went away; a
 model of texts that leaves the pictures out and counts them, also
 in a run that reads nothing, and the index made anew for a model of
-the other kind; a picture that is written while the run embeds the
-file before it, which has no record until the next run; and 40
+the other kind; an empty file and one of blank lines that have the
+name of a picture, which are not counted, as a picture that is
+written as a text or goes away is not any more; a picture that is written while the run embeds the
+file before it, which has no record until the next run, one that
+goes away then and is there again with the same bytes, which the
+next run embeds and keeps the bytes of, with `--store off` too, and
+one that stays away, which leaves the index; and 40
 pictures of which a run that is told to end after 20 has published
 16. `tests/cli_index.rs` gives the command `--projector`: the
 records of the pictures and what `search --text` prints of one, the
 projector kept for a run that names nothing, other bytes in its
 file and the model named without it as another model, and a
 projector that is not there, status 7 with the index as it was.
-`tests/index_state.rs` has the configuration of the two versions.
+`tests/index_state.rs` has the configuration of the two versions
+and the pictures that a list of the files names.
 
 On 2026-12-15, on an Intel Core i7-12700H with 20 threads and
 `--device cpu`, the executable of `cargo build --release` of the
@@ -775,7 +835,19 @@ made anew for the other choice has them or has none. An index from
 which every original was taken, as one of aildb 0.3 has none, gets
 them at the next run, which embeds only the file that changed; so
 do one whose list names originals where the file has none, and one
-that has an original of other bytes under a list of the rules 2. A
+that has an original of other bytes under a list of the rules 2.
+`tests/index_original_ended.rs` has such an index of two files, the
+original of the second of the bytes it had before and as many, and
+a run that publishes after each original, by a point of the tests,
+and is told to end at its first root: that root names the original
+of the first file alone, the next run keeps the second and embeds
+nothing, `aildb original` writes the bytes the file has, and the
+run after it writes nothing. An
+index as a run of aildb 0.3.2 leaves it that found one of three
+files gone, or written with no byte, written by the test with the
+library, names two originals after the next run, and after `compact`
+its file has the bytes of those two and not the words of the third;
+so does one that has bytes under a name its list has not. A
 file that is written while its chunk is embedded, with another
 length or the same, has no original after that run and has it after
 the next. A text that is read in parts has its original, and a run
@@ -796,7 +868,23 @@ elsewhere alone, removes the directory, and writes each again: the
 bytes and their SHA-256 are those of the files as they were. It has
 the line of each of the four cases of a file without bytes, of bytes
 that were changed in the file of the index, and of a file that is
-no index of a directory.
+no index of a directory. It names the index as the file to write,
+by its path and by a hard link to it in another directory: the
+command ends with 2, the file has the bytes it had, and `check`
+accepts it. On Unix it runs the command in a process that writes no
+file beyond 1024 bytes, for an original of 12288: the status is 4, a
+file that was there has the bytes it had, none is there where none
+was, also through a symbolic link, and the directory has no other
+file; with room for the bytes the file that the link names is
+written, with the mode it had, and a pipe with a name is written
+where it is and is a pipe still: it is read while the command
+writes it an original of more than twice the bytes that the pipe
+holds, which on Linux is what the system says of a pipe that was
+asked to hold 4096. On Linux it names a file that is
+not there through chains of 39, 40 and 41 symbolic links: the file
+is made behind 39 and behind 40, as the system makes one that is
+opened through them, and behind 41 the status is 4, the links are
+as they were and no file is made.
 `tests/index_skipped.rs` indexes a directory with a workbook, a
 document and a picture that are read beside eleven files that are
 not: a workbook and a document whose XML is cut, a package that is
@@ -884,8 +972,11 @@ several chunks under such a heading, each of which begins with the
 headings of its columns as under no heading and says the whole
 heading in its place, two tables after paragraphs of the same
 section, the heading above the headings of the columns where the
-chunk is longer, and headings of columns of half of a chunk, which
-are a row as any other.
+chunk is longer, and headings of columns of more than half of a
+chunk, which are a row as any other; and the bound itself, headings
+of columns and a heading of 32 bytes and of 33 with their line feed
+in a chunk of 64, of which the first are repeated and the second
+are not.
 `tests/cli_index.rs` indexes a
 document beside a text of its name and compares the names, the
 fields and the data of its records. On 2026-12-15, on the
@@ -902,7 +993,10 @@ the index of a directory with such files: a run says the pages, a
 run that reads no file says them still, a file written with those
 pages read is said no more, nor is one that went away, and an index
 made anew for another model says them again; a page without text is
-none of them. `tests/cli_index.rs` has them in the line of the
+none of them. A run that is ended while it makes the index anew
+says the files, the records, the originals and those pages of the
+index that is published, the one of before until its first batch.
+`tests/cli_index.rs` has them in the line of the
 command, and `tests/index_upgrade.rs` an index as aildb 0.3.1 wrote
 it, whose PDF files are read for them and not embedded. It makes an
 index what aildb 0.3.2 and 0.3.1 would have left of PDF files
@@ -911,7 +1005,13 @@ and a page that is not read, one that cannot be read and one that
 has the name alone: the run reads the four again and embeds
 nothing, and what the index then says of its rules, its readers,
 those pages and the files that are not read is what the index said
-when it was made by this version.
+when it was made by this version. And it writes an index again as
+an aildb before 0.4.0 left it of two texts that have the name of a
+PDF file, of two lines and of one, beside a PDF file: the records
+of the texts say `pdf`, the source of the first is its lines and
+that of the second a page, and the run embeds the two again, keeps
+the records of the PDF file, and leaves the three sources as an
+index that is made now has them.
 `tests/index_chunk.rs` cuts texts that are read 1, 7 and 64 bytes at
 a time and compares the chunks with those of the whole text, lines of
 more bytes than the limit and characters of several bytes among

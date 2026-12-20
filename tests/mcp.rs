@@ -602,3 +602,60 @@ fn the_source_of_a_result_is_what_the_command_says() {
     );
     session.end();
 }
+
+#[test]
+fn a_text_that_has_the_name_of_a_pdf_file_has_lines_and_no_page() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    // two texts under the name of a PDF file, of two lines and of
+    // one, beside a PDF file
+    put(&dir, "notes.pdf", b"first text\nsecond zebra\n");
+    put(&dir, "one.pdf", b"a lonely giraffe\n");
+    put(
+        &dir,
+        "manual.pdf",
+        &common::pdf_file(&[&["cover sheet title"], &["pump valve pressure"]]),
+    );
+    let given = dir.to_str().unwrap();
+    let r = aildb(top.path(), &["index", given, "-m", "fake:64"]);
+    assert_eq!(r.code, Some(0), "{}", r.err);
+
+    let mut session = Session::start(top.path(), &["-d", given, "--stale"]);
+    session.ask("initialize", json!({}));
+    let wanted = [
+        (
+            "second zebra",
+            json!({"path": "notes.pdf", "format": "text", "lines": [1, 2]}),
+            "text",
+        ),
+        (
+            "lonely giraffe",
+            json!({"path": "one.pdf", "format": "text", "lines": [1, 1]}),
+            "text",
+        ),
+        (
+            "pump valve pressure",
+            json!({"path": "manual.pdf", "format": "pdf", "page": 2}),
+            "pdf",
+        ),
+    ];
+    for (words, source, language) in &wanted {
+        let r = session.search(json!({"query": words, "limit": 1}));
+        assert_eq!(r["isError"], false, "{r}");
+        let result = &r["structuredContent"]["results"][0];
+        assert_eq!(&result["source"], source, "{words}");
+        assert_eq!(&result["fields"]["language"], language, "{words}");
+        // the words of the tool name a page only for the PDF file
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text.contains("page"), *language == "pdf", "{text}");
+        let line = aildb(
+            top.path(),
+            &["search", given, "--text", words, "--stale", "-k", "1"],
+        );
+        assert_eq!(line.code, Some(0), "{}", line.err);
+        let line: Json = serde_json::from_str(&line.out).unwrap();
+        assert_eq!(&line["source"], source, "{words}");
+        assert_eq!(line["name"], result["name"], "{words}");
+    }
+    session.end();
+}

@@ -209,3 +209,34 @@ fn the_pages_of_a_pdf_file_that_were_not_read() {
     let kept = br#"{"version":1,"run":"5","rules":2,"files":[]}"#;
     assert_eq!(Rules::decode(kept).unwrap(), before);
 }
+
+#[test]
+fn the_pictures_that_a_model_of_texts_left_out() {
+    let m = Manifest {
+        run: 5,
+        files: Default::default(),
+    };
+    // a manifest that has none does not name them
+    let mut rules = Rules {
+        number: 3,
+        ..Default::default()
+    };
+    let written = String::from_utf8(m.encode_with(&rules)).unwrap();
+    assert!(!written.contains("pictures"), "{written}");
+    assert_eq!(Rules::decode(written.as_bytes()).unwrap(), rules);
+    rules.pictures.insert("b/ç.png".into());
+    rules.pictures.insert("a.jpeg".into());
+    let written = String::from_utf8(m.encode_with(&rules)).unwrap();
+    assert!(
+        written.contains(r#""pictures":["a.jpeg","b/ç.png"]"#),
+        "{written}"
+    );
+    assert_eq!(Rules::decode(written.as_bytes()).unwrap(), rules);
+    assert_eq!(Manifest::decode(written.as_bytes()).unwrap(), m);
+    for bad in [
+        &br#"{"version":1,"run":"5","rules":3,"partial":[],"readers":{},"pictures":"a","files":[]}"#[..],
+        br#"{"version":1,"run":"5","rules":3,"partial":[],"readers":{},"pictures":[1],"files":[]}"#,
+    ] {
+        assert_eq!(Rules::decode(bad).unwrap_err().status(), 3);
+    }
+}

@@ -496,15 +496,26 @@ picture. The place of a query is the rank, among all the records,
 of the first whose source ([index.md](index.md#the-source-of-a-result))
 is that path and has that place. The index is made with `--lines 6
 --bytes 400`, so that a sheet and a section are several records, and
-with no prefix.
+with no prefix. `AILDB_DEVICE` names the device of the report: the
+two runs of the index are computed on it, and so are the queries,
+which the example embeds on the device that the variable names, as
+`aildb search --text` does. The example of the run below opened the
+model with no device named; the executable of that run was built
+for the processor alone, without `FEATURES`, and `aildb devices` of
+such a build names no other device. The report takes the place of
+the one before only if every step of the run was done: a run that
+cannot say the sum of the model or of the projector, or the
+revision, as one in sources without their history, ends there with
+the report of before as it was.
 
-On 2026-12-16, on an Intel Core i7-12700H with 20 threads, on the
+On 2026-12-15, on an Intel Core i7-12700H with 20 threads, on the
 processor (`AILDB_DEVICE=cpu`), at `68b2019`, with
 `Qwen3-VL-Embedding-2B-Q4_K_M.gguf`
 (`feec6d40b22cacd3860863fb2e2fa2c3d20e4842dd6a65f290a3d501ab44ed1e`)
 and `mmproj-Qwen3-VL-Embedding-2B-F16.gguf`
 (`d35b24beca8f743ed2ebd56fb357881b90457d2509fea5521cd71a28378f790a`),
-one run printed:
+one run printed what follows. Its report says the day as the script
+does, in UTC, where it was 2026-12-16 by then:
 
 | | |
 |---|---|

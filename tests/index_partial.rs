@@ -121,8 +121,8 @@ fn an_index_of_no_directory_names_none() {
 }
 
 /// What a run that was ended says of the index is what the index that
-/// is published has: its files, its records and its pages that were
-/// not read.
+/// is published has: its files, its records, its originals and its
+/// pages that were not read.
 fn is_what_is_published(dir: &Path, done: &Summary) {
     assert!(done.stopped);
     let index = Index::open(&dir.join(".aildb")).unwrap();
@@ -130,6 +130,7 @@ fn is_what_is_published(dir: &Path, done: &Summary) {
     assert_eq!(done.files, manifest.files.len() as u64);
     assert_eq!(done.records, index.root().live());
     assert_eq!(done.records, index.verify().unwrap().records);
+    assert_eq!(done.originals, index.attachments().len() as u64);
     assert_eq!(done.partial, partial(&index.root().sections).unwrap());
 }
 
@@ -146,7 +147,7 @@ fn a_run_ended_while_it_makes_the_index_anew_says_the_one_that_is_published() {
         ..Default::default()
     };
     let first = run(&dir, &options, &mut |_| {}).unwrap();
-    assert_eq!((first.files, first.records), (2, 2));
+    assert_eq!((first.files, first.records, first.originals), (2, 2, 2));
     assert_eq!(first.partial, [of("holed.pdf", &[2])]);
 
     // another model, and told to end before anything is published:
@@ -159,7 +160,7 @@ fn a_run_ended_while_it_makes_the_index_anew_says_the_one_that_is_published() {
     };
     let done = run(&dir, &other, &mut |_| {}).unwrap();
     assert!(done.rebuilt);
-    assert_eq!((done.files, done.records), (2, 2));
+    assert_eq!((done.files, done.records, done.originals), (2, 2, 2));
     assert_eq!(done.partial, first.partial);
     is_what_is_published(&dir, &done);
     assert_eq!(
@@ -183,7 +184,7 @@ fn a_run_ended_while_it_makes_the_index_anew_says_the_one_that_is_published() {
     })
     .unwrap();
     assert!(done.rebuilt);
-    assert_eq!((done.files, done.records), (2, 2));
+    assert_eq!((done.files, done.records, done.originals), (2, 2, 2));
     assert_eq!(done.partial, [of("holed.pdf", &[2])]);
     is_what_is_published(&dir, &done);
     assert_eq!(

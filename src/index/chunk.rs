@@ -194,11 +194,12 @@ pub fn repeats(name: &str, limits: Limits) -> bool {
 /// and with `headed` the first of the lines on the next, the
 /// headings of the columns, which is then in the range of the first
 /// chunk alone. The headings are a line as any other where the two
-/// lines would be half of the bytes of a chunk or more, and the name
-/// is left out where it alone would be; a name that is empty is no
-/// line. A line of more bytes than a chunk has left is cut into
-/// pieces at characters, each a chunk of that one line. A line has no
-/// line feed in it.
+/// lines, with their line feeds, would be more than half of the bytes
+/// of a chunk, and the name is left out where it alone would be: what
+/// is half to the byte is repeated. A name that is empty is no line.
+/// A line of more bytes than a chunk has left is cut into pieces at
+/// characters, each a chunk of that one line. A line has no line feed
+/// in it.
 pub fn under(
     name: &str,
     lines: &[(u32, String)],

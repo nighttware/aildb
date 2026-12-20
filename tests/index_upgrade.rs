@@ -10,10 +10,12 @@ mod common;
 
 use std::path::Path;
 
+use aildb::format::record::{Record, Value};
 use aildb::index::chunk::{Limits, cut};
+use aildb::index::source::{self, Place};
 use aildb::index::state::{MANIFEST, Manifest, Rules};
 use aildb::index::{Options, run, tree};
-use aildb::store::{Index, Writer};
+use aildb::store::{Index, NewSegment, Writer};
 use serde_json::{Value as Json, json};
 
 fn names(dir: &Path) -> Vec<String> {
@@ -320,4 +322,121 @@ fn a_pdf_file_without_records_is_read_again_for_why_it_has_none() {
         assert_eq!(done.skipped, fresh.skipped);
         assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), bytes);
     }
+}
+
+/// The file of each record of the index of `dir` that has a source,
+/// with the format and the place the source says.
+fn sources(dir: &Path) -> Vec<(String, &'static str, Place)> {
+    let index = Index::open(&dir.join(".aildb")).unwrap();
+    index.verify().unwrap();
+    let mut out = Vec::new();
+    for s in index.segments() {
+        let records = index.records(s).unwrap();
+        for i in 0..records.len() {
+            if !s.is_removed(i as u64) {
+                let said = source::of(&records.get(i).unwrap()).unwrap();
+                out.push((said.path, said.format, said.place));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// The index of `dir` written again as an aildb whose reader of texts
+/// had the number 1 made it: a text that has the name of a PDF file
+/// is said as `pdf` by its records, and the manifest names no reader
+/// of texts. The index has one segment without data.
+fn as_of_texts_said_as_pdf(dir: &Path, texts: &[&str]) {
+    let path = dir.join(".aildb");
+    let (header, vectors, records, mut sections) = {
+        let index = Index::open(&path).unwrap();
+        let [s] = index.segments() else {
+            panic!("the index has not one segment");
+        };
+        assert!(index.data(s).unwrap().is_none());
+        let read = index.records(s).unwrap();
+        let mut records: Vec<Record> = Vec::new();
+        for i in 0..read.len() {
+            let mut r = read.get(i).unwrap().to_owned();
+            if let Some(Value::Text(p)) = r.fields.get("path")
+                && texts.contains(&p.as_str())
+            {
+                r.fields
+                    .insert("language".into(), Value::Text("pdf".into()));
+            }
+            records.push(r);
+        }
+        (
+            index.header(),
+            index.vectors(s).to_vec(),
+            records,
+            index.root().sections.clone(),
+        )
+    };
+    let mut v: Json = serde_json::from_slice(&sections[MANIFEST]).unwrap();
+    v["readers"].as_object_mut().unwrap().remove("text");
+    sections.insert(MANIFEST.to_string(), v.to_string().into_bytes());
+    let mut w = Writer::create(&path, header).unwrap();
+    w.add(&NewSegment {
+        vectors: &[&vectors],
+        records: &records,
+        data: None,
+        integers: false,
+        groups: None,
+    })
+    .unwrap();
+    *w.sections() = sections;
+    w.publish().unwrap();
+}
+
+#[test]
+fn a_text_that_was_said_as_a_pdf_file_is_read_again_as_a_text() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), b"a zebra has stripes\n").unwrap();
+    std::fs::write(dir.join("notes.pdf"), b"first text\nsecond zebra\n").unwrap();
+    std::fs::write(dir.join("one.pdf"), b"a lonely giraffe\n").unwrap();
+    let pdf = common::pdf_file(&[&["The giraffe is tall."], &["A hammer drives a nail."]]);
+    std::fs::write(dir.join("manual.pdf"), &pdf).unwrap();
+    let options = Options {
+        model: Some("fake:8".into()),
+        store: Some(false),
+        ..Default::default()
+    };
+    run(&dir, &options, &mut |_| {}).unwrap();
+    let lines = |start, end| Place::Lines { start, end };
+    let now = [
+        ("a.txt".to_string(), "text", lines(1, 1)),
+        ("manual.pdf".to_string(), "pdf", Place::Page(1)),
+        ("manual.pdf".to_string(), "pdf", Place::Page(2)),
+        ("notes.pdf".to_string(), "text", lines(1, 2)),
+        ("one.pdf".to_string(), "text", lines(1, 1)),
+    ];
+    assert_eq!(sources(&dir), now);
+
+    as_of_texts_said_as_pdf(&dir, &["notes.pdf", "one.pdf"]);
+    let (_, rules) = manifest(&dir);
+    assert!(!rules.readers.contains_key("text"));
+    // a record of several lines is of a text whatever it says; one
+    // of a single line is as that of a page until the file is read
+    let before = sources(&dir);
+    assert_eq!(before[3], now[3]);
+    assert_eq!(before[4], ("one.pdf".to_string(), "pdf", Place::Page(1)));
+
+    // the files named as a PDF file are read, the two texts are
+    // embedded again, and the PDF file keeps its records
+    let done = run(&dir, &Options::default(), &mut |_| {}).unwrap();
+    assert_eq!((done.changed, done.unchanged, done.embedded), (2, 2, 2));
+    assert_eq!((done.files, done.records), (4, 5));
+    assert_eq!(sources(&dir), now);
+    let (_, rules) = manifest(&dir);
+    assert_eq!((rules.readers["text"], rules.stale.len()), (2, 0));
+
+    // and then every file is as the index has it
+    let bytes = std::fs::read(dir.join(".aildb")).unwrap();
+    let done = run(&dir, &Options::default(), &mut |_| {}).unwrap();
+    assert_eq!((done.unchanged, done.embedded), (4, 0));
+    assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), bytes);
 }

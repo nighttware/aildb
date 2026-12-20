@@ -407,3 +407,122 @@ fn originals_that_another_version_left_of_other_bytes_are_kept_again() {
     again(&dir);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
+
+/// The index of `dir` as a run of aildb 0.3.2 leaves it that found
+/// the file `path` gone or, with `blank`, written with the bytes it
+/// has now, which give no chunk: the records of the file are taken
+/// out, the list has the file no longer, or has it without a chunk,
+/// is of the rules 2 and names no reader, and the section of the
+/// originals is as that run found it.
+fn as_a_run_of_0_3_2_leaves(dir: &Path, path: &str, blank: bool) {
+    use aildb::format::record::Value;
+    use aildb::index::state::MANIFEST;
+    use aildb::index::tree;
+    let file = dir.join(".aildb");
+    let mut places = Vec::new();
+    {
+        let index = Index::open(&file).unwrap();
+        for (n, s) in index.segments().iter().enumerate() {
+            let records = index.records(s).unwrap();
+            for i in 0..records.len() {
+                let record = records.get(i).unwrap().to_owned();
+                if record.fields.get("path") == Some(&Value::Text(path.into()))
+                    && !s.is_removed(i as u64)
+                {
+                    places.push((n, i as u64));
+                }
+            }
+        }
+    }
+    assert!(!places.is_empty());
+    let mut w = Writer::append(&file).unwrap();
+    for (segment, record) in places {
+        w.remove(segment, record, 1).unwrap();
+    }
+    let mut v: serde_json::Value = serde_json::from_slice(&w.sections()[MANIFEST]).unwrap();
+    let files = v["files"].as_array_mut().unwrap();
+    files.retain(|f| f[0] != path);
+    if blank {
+        let meta = std::fs::metadata(dir.join(path)).unwrap();
+        files.push(serde_json::json!([
+            path,
+            meta.len(),
+            tree::modified(&meta).to_string(),
+            aildb::embed::file_sha256(&dir.join(path)).unwrap(),
+            0
+        ]));
+        files.sort_by(|a, b| a[0].as_str().cmp(&b[0].as_str()));
+    }
+    let o = v.as_object_mut().unwrap();
+    o.remove("readers");
+    o.remove("skipped");
+    o.remove("pictures");
+    v["rules"] = serde_json::json!(2);
+    w.sections()
+        .insert(MANIFEST.to_string(), v.to_string().into_bytes());
+    w.publish().unwrap();
+}
+
+#[test]
+fn an_original_that_another_version_left_of_a_file_without_records_is_kept_no_longer() {
+    // a file that went away, and one that was written with bytes
+    // that give no chunk
+    for blank in [false, true] {
+        let top = tempfile::tempdir().unwrap();
+        let dir = top.path().join("d");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"unique word pelican\n").unwrap();
+        std::fs::write(dir.join("b.txt"), b"a zebra has stripes\n").unwrap();
+        std::fs::write(dir.join("c.txt"), b"a hammer drives a nail\n").unwrap();
+        let done = run(&dir, &fake(), &mut |_| {}).unwrap();
+        assert_eq!((done.records, done.originals), (3, 3));
+        match blank {
+            true => std::fs::write(dir.join("a.txt"), b"").unwrap(),
+            false => std::fs::remove_file(dir.join("a.txt")).unwrap(),
+        }
+        as_a_run_of_0_3_2_leaves(&dir, "a.txt", blank);
+        // the root still names the bytes that the file had
+        assert_eq!(paths(&dir), ["a.txt", "b.txt", "c.txt"]);
+
+        let left = [
+            ("b.txt".to_string(), b"a zebra has stripes\n".to_vec()),
+            ("c.txt".to_string(), b"a hammer drives a nail\n".to_vec()),
+        ];
+        let done = again(&dir);
+        assert_eq!((done.removed, done.embedded), (0, 0), "{blank}");
+        assert_eq!(
+            (done.files, done.records, done.originals),
+            (2 + u64::from(blank), 2, 2),
+            "{blank}"
+        );
+        assert_eq!(originals(&dir), left, "{blank}");
+        // and the file written again has them nowhere
+        let path = dir.join(".aildb");
+        aildb::store::compact(&path).unwrap();
+        let report = Index::open(&path).unwrap().verify().unwrap();
+        assert_eq!(
+            (report.records, report.attachments, report.detached),
+            (2, 2, 0),
+            "{blank}"
+        );
+        assert_eq!(originals(&dir), left, "{blank}");
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.windows(7).any(|w| w == b"pelican"), "{blank}");
+        assert!(bytes.windows(5).any(|w| w == b"zebra"));
+        // the next run writes nothing
+        let same = again(&dir);
+        assert_eq!((same.embedded, same.originals), (0, 2));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        // bytes under a name that the list of this version has not
+        // leave the index as well, in a run that reads no file
+        let mut w = Writer::append(&path).unwrap();
+        w.attach("gone.txt", 8, &mut &b"an okapi"[..]).unwrap();
+        w.publish().unwrap();
+        drop(w);
+        assert_eq!(paths(&dir).len(), 3);
+        let done = again(&dir);
+        assert_eq!((done.embedded, done.originals), (0, 2));
+        assert_eq!(originals(&dir), left, "{blank}");
+    }
+}

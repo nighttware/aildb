@@ -301,10 +301,12 @@ kind 1 that no root names as a segment, and keeps the bytes of a
 section it does not know. So aildb 0.3 opens, checks and searches a
 file with attachments. It does not keep them: its `compact` writes
 the section as it was and none of the blocks, and a run of its
-`index` leaves the attachment of a file that changed as it was. So
-a writer of this version leaves out of its next root the attachments
-that the file has not where the root says, and `check` says the
-first of them.
+`index` leaves the attachment of a file that changed, or of one
+that went away, as it was. So a writer of this version leaves out
+of its next root the attachments that the file has not where the
+root says, and `check` says the first of them; and a run of
+`aildb index` leaves out those of the paths of which its list has
+no record ([index.md](index.md#an-index-of-another-version)).
 
 ## Which root a reader takes
 

@@ -87,7 +87,15 @@ pub fn of(record: &RecordRef) -> Option<Source> {
         };
         (extract::Docx.format(), place)
     } else if language == extract::Pdf.format() {
-        (extract::Pdf.format(), Place::Page(lines()?.0))
+        // a text that has the name of a PDF file was said as `pdf`
+        // before the reader of texts had the number 2. The record of
+        // a page has the number of the page twice, so one of several
+        // lines is of such a text; one of a single line cannot be
+        // told from a page until a run has read the file again
+        match lines()? {
+            (page, end) if page == end => (extract::Pdf.format(), Place::Page(page)),
+            (start, end) => (extract::Text.format(), Place::Lines { start, end }),
+        }
     } else {
         let (start, end) = lines()?;
         (extract::Text.format(), Place::Lines { start, end })
