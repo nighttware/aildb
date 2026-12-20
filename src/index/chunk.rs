@@ -163,6 +163,110 @@ pub fn cut(text: &str, limits: Limits) -> Vec<Chunk> {
     out
 }
 
+/// The longest beginning of `text` of at most `bytes` bytes that ends
+/// at a character, and of one character at least.
+fn beginning(text: &str, bytes: usize) -> &str {
+    let mut end = bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == 0 {
+        end = text.chars().next().map_or(0, char::len_utf8);
+    }
+    &text[..end]
+}
+
+/// Whether every chunk of the lines under `name` begins with it
+/// (`under`): a name that is with its line feed more than half of the
+/// bytes of a chunk is on no line, and neither is one that is empty.
+/// Who gives the lines says such a name in another way, if it is to
+/// be said.
+pub fn repeats(name: &str, limits: Limits) -> bool {
+    !name.is_empty() && name.len() < limits.bytes / 2
+}
+
+/// Lines that follow one another cut into chunks under what they are
+/// of: the rows of a sheet or of a table, the paragraphs of a
+/// section. Each line has its number, and a chunk is given as its
+/// text and the numbers of its first and its last line. A chunk has
+/// at most `limits.lines` lines and `limits.bytes` bytes with what
+/// every chunk begins with: `name` on a line, what the lines are of,
+/// and with `headed` the first of the lines on the next, the
+/// headings of the columns, which is then in the range of the first
+/// chunk alone. The headings are a line as any other where the two
+/// lines would be half of the bytes of a chunk or more, and the name
+/// is left out where it alone would be; a name that is empty is no
+/// line. A line of more bytes than a chunk has left is cut into
+/// pieces at characters, each a chunk of that one line. A line has no
+/// line feed in it.
+pub fn under(
+    name: &str,
+    lines: &[(u32, String)],
+    headed: bool,
+    limits: Limits,
+) -> Vec<(String, (u32, u32))> {
+    let mut out = Vec::new();
+    let Some((first, headings)) = lines.first() else {
+        return out;
+    };
+    let half = limits.bytes / 2;
+    let named = match name.is_empty() {
+        true => String::new(),
+        false => format!("{name}\n"),
+    };
+    let (begins, headed) = if headed && named.len() + headings.len() < half {
+        (format!("{named}{headings}\n"), true)
+    } else if repeats(name, limits) {
+        (named, false)
+    } else {
+        (String::new(), false)
+    };
+    let room = limits.bytes - begins.len();
+    // the lines of the chunk that is being made, and its text after
+    // what it begins with
+    let mut of: Option<(u32, u32)> = None;
+    let mut text = String::new();
+    let mut count = 0;
+    // the first line is in what the first chunk begins with, where
+    // the headings are repeated
+    if headed {
+        of = Some((*first, *first));
+    }
+    for (number, said) in &lines[usize::from(headed)..] {
+        if count == limits.lines || text.len() + said.len() + 1 > room {
+            if let Some(of) = of.take() {
+                out.push((format!("{begins}{text}"), of));
+            }
+            text.clear();
+            count = 0;
+        }
+        if said.len() + 1 > room {
+            // the line alone is more than a chunk: what was begun
+            // with the headings alone is of the first line
+            if let Some(of) = of.take() {
+                out.push((format!("{begins}{text}"), of));
+                text.clear();
+                count = 0;
+            }
+            let mut rest = said.as_str();
+            while !rest.is_empty() {
+                let part = beginning(rest, room.saturating_sub(1).max(1));
+                out.push((format!("{begins}{part}\n"), (*number, *number)));
+                rest = &rest[part.len()..];
+            }
+            continue;
+        }
+        text.push_str(said);
+        text.push('\n');
+        count += 1;
+        of = Some((of.map_or(*number, |r| r.0), *number));
+    }
+    if let Some(of) = of {
+        out.push((format!("{begins}{text}"), of));
+    }
+    out
+}
+
 /// What `stream` read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Streamed {
@@ -315,7 +419,7 @@ fn first_piece(rest: &[u8], most: usize) -> Option<&str> {
 }
 
 /// The bytes a PDF file begins with.
-const PDF: &[u8] = b"%PDF-";
+pub const PDF: &[u8] = b"%PDF-";
 
 /// Whether the file begins as a PDF file does. One that cannot be
 /// read does not: whoever reads it next finds why.

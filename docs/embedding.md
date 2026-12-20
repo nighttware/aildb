@@ -248,6 +248,17 @@ in words that loads the model for one query took 1.4 seconds on
 `igpu` and 9.7 on `gpu` the first time and about 0.2 seconds on
 each device after it, 0.18 to 0.48.
 
+A card holds the model it computes, and a small one does not. A
+person reported on 2026-12-15 that the variant of Vulkan ran no
+model on a notebook with a GeForce MX110, for the memory of the
+card. What `aildb devices` and the run printed there was not kept,
+so this page has no figure of it, and the run is to be made again
+(`docs/TODO.md`, step 5). Since that day the installer of
+aildb-desktop takes a variant for a card without a choice only for
+a card of 4 GiB or more (`docs/install.md` of aildb-desktop); the
+engine itself sets no limit, and on a card that is too small
+`--device cpu` computes on the processor with the same executable.
+
 The vectors of a device are not those of another bit for bit. The
 three indexes gave the same two best records for a query, with
 scores that differ in the fourth decimal place (0.6756, 0.6758 and

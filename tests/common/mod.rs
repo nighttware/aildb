@@ -200,3 +200,203 @@ pub fn pdf_without_page(mut bytes: Vec<u8>, number: usize) -> Vec<u8> {
     bytes[at..at + mark.len()].fill(b' ');
     bytes
 }
+
+/// A ZIP package of these parts, each a name and its bytes, as the
+/// files of Word and of Excel are.
+#[allow(dead_code)]
+pub fn zip_file(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in parts {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())
+            .expect("a part is started");
+        zip.write_all(bytes).expect("a part is written");
+    }
+    zip.finish().expect("the package is ended").into_inner()
+}
+
+/// What a text is in XML.
+#[allow(dead_code)]
+pub fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The name of a column of a sheet, from 0: `A`, `Z`, `AA`. It is
+/// computed here with no code of the engine.
+#[allow(dead_code)]
+pub fn column(mut n: usize) -> String {
+    let mut out = String::new();
+    loop {
+        out.insert(0, (b'A' + (n % 26) as u8) as char);
+        if n < 26 {
+            return out;
+        }
+        n = n / 26 - 1;
+    }
+}
+
+/// A cell of a sheet of `xlsx_file`: its row, from 1, its column, from
+/// 0, and what it says.
+#[allow(dead_code)]
+pub type SheetCell<'a> = (u32, usize, &'a str);
+
+/// A workbook of Excel of these sheets, each a name and the cells
+/// that have something, each with its row, from 1, its column, from
+/// 0, and what it says: a cell that says a number is a number, and
+/// any other is a text of its own. The file is the least that Excel
+/// reads: the types, the relations, the workbook and a part for each
+/// sheet.
+#[allow(dead_code)]
+pub fn xlsx_file(sheets: &[(&str, &[SheetCell])]) -> Vec<u8> {
+    let mut types = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#,
+    );
+    let mut book = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+    );
+    let mut relations = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+    for (i, (name, cells)) in sheets.iter().enumerate() {
+        let n = i + 1;
+        types.push_str(&format!(
+            r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+        ));
+        book.push_str(&format!(
+            r#"<sheet name="{}" sheetId="{n}" r:id="rId{n}"/>"#,
+            xml(name)
+        ));
+        relations.push_str(&format!(
+            r#"<Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{n}.xml"/>"#
+        ));
+        let mut sheet = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        );
+        let mut rows: Vec<u32> = cells.iter().map(|c| c.0).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        for row in rows {
+            sheet.push_str(&format!(r#"<row r="{row}">"#));
+            let mut of_row: Vec<&SheetCell> = cells.iter().filter(|c| c.0 == row).collect();
+            of_row.sort_by_key(|c| c.1);
+            for (_, col, said) in of_row {
+                let at = format!("{}{row}", column(*col));
+                match said.parse::<f64>() {
+                    Ok(_) => sheet.push_str(&format!(r#"<c r="{at}"><v>{said}</v></c>"#)),
+                    Err(_) => sheet.push_str(&format!(
+                        r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
+                        xml(said)
+                    )),
+                }
+            }
+            sheet.push_str("</row>");
+        }
+        sheet.push_str("</sheetData></worksheet>");
+        parts.push((format!("xl/worksheets/sheet{n}.xml"), sheet.into_bytes()));
+    }
+    types.push_str("</Types>");
+    book.push_str("</sheets></workbook>");
+    relations.push_str("</Relationships>");
+    let top = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let mut all: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", top.as_bytes()),
+        ("xl/workbook.xml", book.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", relations.as_bytes()),
+    ];
+    for (name, bytes) in &parts {
+        all.push((name, bytes));
+    }
+    zip_file(&all)
+}
+
+/// A paragraph of a document of Word, as the XML of its body.
+#[allow(dead_code)]
+pub fn docx_p(text: &str) -> String {
+    format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+        xml(text)
+    )
+}
+
+/// A heading, in the style that `docx_file` names `heading 1` and
+/// calls `Ttulo1`, as a Word in Portuguese does.
+#[allow(dead_code)]
+pub fn docx_h(text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Ttulo1"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        xml(text)
+    )
+}
+
+/// A table of these rows of cells.
+#[allow(dead_code)]
+pub fn docx_table(rows: &[&[&str]]) -> String {
+    let mut out = String::from("<w:tbl>");
+    for row in rows {
+        out.push_str("<w:tr>");
+        for cell in *row {
+            out.push_str(&format!("<w:tc>{}</w:tc>", docx_p(cell)));
+        }
+        out.push_str("</w:tr>");
+    }
+    out.push_str("</w:tbl>");
+    out
+}
+
+/// A document of Word whose body is this XML: the least that Word
+/// reads, the types, the relations, the styles and the document.
+#[allow(dead_code)]
+pub fn docx_file(body: &str) -> Vec<u8> {
+    let types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#;
+    let top = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let styles = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Ttulo1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/></w:style></w:styles>"#;
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    );
+    zip_file(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", top.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+        ("word/document.xml", document.as_bytes()),
+    ])
+}
+
+/// The beginning of a picture of PNG of this width and height: what
+/// a PNG file begins with and its first chunk, `IHDR`, for colours
+/// of three samples of 8 bits. The sum of the chunk is not computed
+/// and no point follows: it is what is read for the size of a
+/// picture.
+#[allow(dead_code)]
+pub fn png_head(width: u32, height: u32) -> Vec<u8> {
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend_from_slice(&13u32.to_be_bytes());
+    out.extend_from_slice(b"IHDR");
+    out.extend_from_slice(&width.to_be_bytes());
+    out.extend_from_slice(&height.to_be_bytes());
+    // 8 bits, colours of three samples, and the three bytes after
+    out.extend_from_slice(&[8, 2, 0, 0, 0]);
+    out.extend_from_slice(&[0; 4]);
+    out
+}
+
+/// The beginning of a picture of JPEG of this width and height: a
+/// segment of the application, one of a comment, and a frame of the
+/// kind `frame` (0xC0 is the usual one) with samples of `bits` bits.
+#[allow(dead_code)]
+pub fn jpeg_head(width: u16, height: u16, frame: u8, bits: u8) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8];
+    out.extend_from_slice(&[0xFF, 0xE0, 0, 16]);
+    out.extend_from_slice(b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+    out.extend_from_slice(&[0xFF, 0xFE, 0, 6]);
+    out.extend_from_slice(b"note");
+    out.extend_from_slice(&[0xFF, frame, 0, 17, bits]);
+    out.extend_from_slice(&height.to_be_bytes());
+    out.extend_from_slice(&width.to_be_bytes());
+    out.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    out
+}

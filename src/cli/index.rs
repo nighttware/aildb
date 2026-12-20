@@ -15,6 +15,11 @@ pub fn run(dir: &Path, options: &Options, out: &mut dyn Write) -> Result<()> {
         .iter()
         .map(|p| json!({"path": p.path, "pages": p.pages}))
         .collect();
+    let skipped: Vec<_> = s
+        .skipped
+        .iter()
+        .map(|f| json!({"path": f.path, "reason": f.reason}))
+        .collect();
     super::line(
         out,
         &json!({
@@ -31,6 +36,7 @@ pub fn run(dir: &Path, options: &Options, out: &mut dyn Write) -> Result<()> {
             "git": s.git,
             "bytes": s.bytes,
             "partial": partial,
+            "skipped": skipped,
         }),
     )
 }

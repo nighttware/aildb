@@ -1,6 +1,6 @@
 ---
 title: The embedding engine
-last-verified: 2026-12-14
+last-verified: 2026-12-15
 sources: docs/embedding.md, src/embed/, tests/cli_embed.rs
 status: current
 ---
@@ -143,6 +143,18 @@ feature `static-stdcxx` the first is linked in
   of 4 bits a text alone is 0.997 of what it is among others, on the
   processor as on the card, and the test with a model file, which
   asks for 0.9999, fails.
+- **The engine sets no least memory of a card** (2026-12-15). A
+  person reported that the variant of Vulkan ran no model on a
+  notebook with a GeForce MX110, for the memory of the card; what
+  was printed there was not kept, so nothing is measured of it. The
+  limit is in the installer of aildb-desktop, which takes a variant
+  for a card without a choice only for one of 4 GiB or more: which
+  executable and which model a machine gets is chosen there, and
+  the engine is given a model and a device and says why it cannot
+  load one. Rejected: the engine passing over a card by its memory,
+  since what fits depends on the model file, which a small card may
+  hold. The run is to be made again with its output kept
+  (`docs/TODO.md`). Waits for review.
 - **llama.cpp gives the embedding of an image in the space of the
   texts of a model** (2026-12-09). The experiment that step 5 began
   with was made on the development machine, with a program that is

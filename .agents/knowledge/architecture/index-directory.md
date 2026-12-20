@@ -1,6 +1,6 @@
 ---
 title: The index of a directory
-last-verified: 2026-12-14
+last-verified: 2026-12-15
 sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs
 status: current
 ---
@@ -137,6 +137,279 @@ refused by the command itself.
   executable is to need none, and a library of C++ under the GPL to
   link otherwise. Those three faults are to be mended in the crate.
   Waits for review.
+- **A format is a reader behind one trait** (2026-12-15).
+  `FileExtractor` of `src/index/extract.rs` says of a format what
+  names its files, what their bytes begin with, whether a file is
+  read whole and what its bytes give; the readers are a list in
+  the order they are asked, and the reader of a text is the one of
+  every file that none of them is chosen for, and of a file that
+  the chosen one cannot read at all. The run of `src/index/mod.rs`
+  names no format but for the rules of older manifests, which are
+  of PDF files. The text and the PDF file give what they gave: the
+  readers call `chunk::cut` and `chunk::pdf`, which stay public for
+  the programs that call them. Rejected: an enumeration of formats
+  matched in the run, which every new format would add a branch to
+  in each place that asks for one. Waits for review.
+- **A format is the name and the bytes both, and a package is
+  what its parts say** (2026-12-15). As for a PDF file since the
+  beginning, a picture is one of PNG or of JPEG if its name ends so
+  and its bytes begin so, and anything else is read as a text is.
+  A file named `.xlsx` or `.docx` that begins as a ZIP package is a
+  workbook if it has `xl/workbook.xml` and a document if it has
+  `word/document.xml`, whichever of the two names it has: a file
+  that was renamed is still what it is, and a ZIP package of another
+  kind under one of those names is none. The trait has `holds` for
+  it, which is given the whole bytes, since the first 8 say only
+  that it is a package. Rejected: the format by the bytes alone,
+  which would take a picture or a package that a repository keeps
+  under another name for a reason; and by the name alone, which is
+  what a text named `.pdf` showed to be wrong. The crate `zip` is
+  the one `calamine` asks for, in the same version, with the
+  feature for deflate by `zlib-rs`, which is Rust alone. Waits for
+  review.
+- **A reason names the format that the name of the file says**
+  (2026-12-15). The readers of a workbook and of a document both
+  name `.xlsx` and `.docx`, and the one of a workbook is asked
+  first: the two reasons that are given before the parts of a
+  package are looked at took their format from that reader, so a
+  file named `.docx` that was nothing, or too long, was said as
+  `xlsx`. A file that has the name alone is now said with the
+  format that the end of its name says (`extract::unlike`), and one
+  that begins as a package and has more bytes than are read as a
+  package of Word or of Excel (`extract::over`), since it is not
+  opened and may be either under either name. The order of the
+  readers and what each names are as they were. Rejected: to say a
+  long package by the end of its name too, which says a document
+  of what may be a workbook that was renamed; and readers that
+  each name one end, with which a package under the other name
+  would be read as a text. Waits for review.
+- **A workbook is rows under their headings** (2026-12-15). The
+  crate `calamine` 0.40 reads a workbook, and it is asked for the
+  cells one by one (`worksheet_cells_reader`) and not for the range
+  of a sheet, which is a rectangle of every cell between the first
+  and the last: a sheet with one cell far away would be a hundred
+  million of them before the crate refuses. A chunk is rows of one
+  sheet, a line each with ` | ` between the cells, under the name
+  of the sheet and its first row, which is taken for the headings
+  and repeated in every chunk, so that a row far down is embedded
+  with what its columns are. The record keeps what a text has
+  (`path`, `start`, `end`, `language`) and adds `sheet` and
+  `cells`; `start` and `end` are rows, so a filter by them works
+  as it does for lines, and the name is `PATH:SHEET!CELLS`. The
+  place of a chunk is beside it in what a reader gives (`Place`),
+  and `Chunk` is as it was for the programs that make one.
+  Rejected: a line of `heading: value` pairs for each row, which
+  repeats the headings in every row and leaves a third of a chunk
+  for the cells; the headings of a table found by the tables that
+  the workbook names, which few workbooks have. The date of a cell
+  is written without the crate `chrono`, from the numbers that
+  `calamine` gives. Waits for review.
+- **A cell far from the one before it is named by its column**
+  (2026-12-15). A row was written with ` | ` for every empty cell
+  up to its last, so that a cell is under its heading: a sheet of
+  the cells `A1` and `XFD2` was a line of three bytes of nothing
+  for each of 16383 columns before one word, cut into chunks
+  without a cell, each embedded and each a record that a search
+  may give. A cell after more than
+  8 empty ones (`xlsx::GAP`) is written as `XFD: Orange` and the
+  empty ones are left out; up to 8, which are 24 bytes, the line
+  is as it was, so the tables that people write, with a column or
+  two left empty, keep their cells under the headings. The range
+  of the record is that of the cells in the sheet, as before.
+  Rejected: to leave out the pieces of a line that have no cell
+  where the lines are cut (`chunk::under`), which keeps the bytes
+  of nothing in the pieces that do have one; and to name every
+  cell by its column, which is the line of pairs that was rejected
+  above. The number 8 was chosen and not measured. Waits for
+  review.
+- **A document of Word is blocks under their heading**
+  (2026-12-15). `word/document.xml` is read with `quick-xml` 0.42
+  as events, with no model of the document: a paragraph is the text
+  of its `w:t`, a heading is a paragraph whose style
+  `word/styles.xml` names `heading N` or `Title` (the name of a
+  style is in English in the file whatever the language of Word,
+  where its identifier is `Ttulo1` in Portuguese) or that has a
+  level of the outline, and a table is rows of cells. A chunk
+  begins with the nearest heading, as a chunk of a sheet begins
+  with its headings, since a paragraph of a section says little of
+  what it is about by itself; a table is cut apart from the
+  paragraphs, so that its record says its number and its rows and
+  a window can draw them. `chunk::under` cuts both, and the rows of
+  a sheet. In that version of the crate a name and the value of an
+  attribute are texts and a reference as `&amp;` is an event of
+  its own (`GeneralRef`), which the reader resolves for the five of
+  XML and for a character by its number. Rejected: a crate that
+  reads documents of Word into a model, which is more code than
+  the three elements that are asked of it; the path of the headings
+  above a block, which is long for what a chunk begins with. The
+  headers, the footers and the notes are other parts and are not
+  read. Waits for review.
+- **A cell of a table that was deleted is none of its row**
+  (2026-12-15). Word keeps the text of a cell that was deleted
+  while the changes are kept as that of any other, and says the
+  deletion in the properties of the cell (`w:cellDel`), apart from
+  that of a row (`w:del` in `w:trPr`): a column that was deleted is
+  that mark in one cell of every row. The reader keeps it for the
+  cell that is open in each table that is open and leaves the cell
+  out of its row before the table is a block, so no heading and no
+  chunk has it; the cells after it move under the headings that are
+  left, as they do in Word when the change is accepted. A row that
+  is left with no cell is no row, as one that was deleted is, so
+  the rows after it are numbered as they will be. Rejected: an
+  empty text in the place of the cell, which keeps the heading of
+  a column that is gone above nothing. A cell that was inserted or
+  merged while the changes are kept (`w:cellIns`, `w:cellMerge`) is
+  read as any other. Waits for review.
+- **A table within a paragraph is read apart from it**
+  (2026-12-15). A text box is within a run of a paragraph and may
+  have a table (`w:txbxContent`). The text of every run went to the
+  one text of the outermost paragraph while a paragraph was open,
+  so the words of a cell of such a table were in the paragraph
+  before the cell ended, and a cell or a row that was deleted while
+  the changes are kept left its words there: a search found them.
+  Where a table begins within a paragraph, the paragraph waits with
+  its text, its depth and whether it is a heading, and the table is
+  read as one of the body is, its paragraphs counted from none;
+  where it ends, the cells that are left are joined to the text of
+  the paragraph, with a blank between two and before and after
+  them, and the paragraph goes on. So the style of a paragraph of a
+  cell says nothing of the paragraph the box is in. The table is no
+  block of its own and the paragraph has its cells as words, not as
+  rows with ` | `: a box is of its paragraph, as before. Rejected:
+  to take the words of a cell out of the text of the paragraph where
+  the cell is found deleted, which needs the place of each cell in
+  that text; and a block of its own for the table of a box, which
+  would cut the paragraph in two. Waits for review.
+- **A heading is a style of one of ten names** (2026-12-15). The
+  name of a style was taken for that of a heading if it began with
+  `heading `, so `Heading Notes` and the `heading 1 Char` of the
+  characters of a heading were headings, and a note under a heading
+  took its place above what followed. The name is now compared
+  whole, in either case, with `heading 1` to `heading 9` and
+  `Title`. The identifier of a style was asked wherever the part of
+  the styles named no heading, also where it named the style
+  otherwise; it is asked only in a package that has no such part,
+  where nothing else says what a style is, and there as before: one
+  that begins with `Heading` or is `Title`. A part that is there
+  and cannot be read is as one that names no heading. A level of
+  the outline makes a heading as before, whatever the style.
+  Rejected: the identifiers `Heading1` to `Heading9` alone in a
+  package without the part, which no document was seen to need.
+  Waits for review.
+- **The words of a paragraph of Word are those of the document**
+  (2026-12-15). The text of a paragraph is that of its `w:t`, one
+  after another with nothing between, since a word may be in
+  several runs. Two things made other words of it: a hyphen at
+  which no line is broken is an element of its own
+  (`w:noBreakHyphen`) and was left out, so `AC-245` was `AC245`;
+  and a paragraph within a paragraph, as one of a text box, had a
+  blank before it and none after it, so its last word and the word
+  of the next run were one. The hyphen is written as `-`, the
+  character that a search for the word is typed with, and not as
+  U+2011; a blank is put where a paragraph within another ends. A
+  hyphen at which a line may be broken (`w:softHyphen`) stays out,
+  since it is drawn only where a line is broken. So that the hyphen
+  of a run that was deleted is not read, what is within `w:del`
+  that has something in it is not read at all; before, only its
+  text was not, by its name `w:delText`. A text that was moved
+  while the changes are kept is in `w:t` at the place it was moved
+  from too (`w:moveFrom`), and is read at both: that is as it was,
+  and is not done. Waits for review.
+- **A heading that is not repeated is said once** (2026-12-15). A
+  heading of more than half of the bytes of a chunk is left out of
+  what the chunks under it begin with, so that the chunks have room
+  for what is under it; it was then in no chunk at all, while the
+  record of the first chunk had its block in its range and its text
+  in the field `heading`, which no model is given: with `--bytes 64`
+  a search for a word of the heading found nothing. `docx::cut`
+  asks `chunk::repeats` whether a heading is repeated, and one that
+  is not is the first line of the paragraphs under it, or a chunk
+  alone before a table that follows it, since the lines of a table
+  are its rows and have their numbers. Rejected: to repeat a long
+  heading cut short, which is a rule for what a heading means; and
+  the heading as a line of the first chunk of a table, which would
+  make its first row another than the first of the table. The name
+  of a sheet of a workbook that is as long is still in no chunk
+  (`xlsx::cut`): it has at most 31 characters, so it is left out
+  only where `--bytes` is very small. Waits for review.
+- **A heading that is not repeated takes no room of the headings
+  of the columns** (2026-12-15). `chunk::under` repeats the first
+  row of a table where the name and that row are together less than
+  half of the bytes of a chunk, and it counted the name also where
+  the name was too long to be on any line: under a heading of 42
+  bytes, with `--bytes 64 --lines 1`, the chunks of a table were
+  `Baixa | 7` without `Hotel | Nights`, and a search for a heading
+  of a column found the first row alone. `docx::cut` gives `under`
+  nothing in the place of a heading that is not repeated
+  (`docx::begun`), above a table and above paragraphs, so the
+  chunks of a table are those of a table under no heading; the
+  place of a chunk says the whole heading as before. Rejected: the
+  same in `chunk::under` itself, for every caller: `docs/index.md`
+  says of a sheet that it begins with nothing where its name alone
+  would be half of a chunk, the name of a sheet has at most 31
+  characters, and the chunks of a workbook would be other than they
+  are; a sheet with such a name at a very small `--bytes` has
+  chunks without the headings of its columns still. Waits for
+  review.
+- **The manifest names its readers, each with a number**
+  (2026-12-15). Until the rules 2 a change of how a file is read
+  was a new number of the rules, with a branch in the run that knew
+  which files that number made stale. The rules 3 keep
+  `"readers"`, the format of each reader with its number
+  (`FileExtractor::version`): a run compares them with its own and
+  reads again the files that a new or changed reader names, by the
+  set `stale` that the rules 0 brought. So a format that gets a
+  reader, as the pictures will, and a reader that is mended need no
+  new number and no code in the run. An index of older rules is
+  taken to name the reader of PDF files as it is, since its files
+  are read again by the older rules where they need it. Rejected:
+  to read again every file that has no chunk, which reads every
+  binary file of a repository at each such change; and the number
+  of a reader kept with each file, which a manifest of 0.3.0 has no
+  place for. Waits for review.
+- **What a reader cannot read is said, and a run goes on**
+  (2026-12-15). A reader gives its chunks or a line that says why
+  not, and the run keeps the path and the line beside the manifest
+  (`"skipped"`), as it keeps the pages of a PDF file that were not
+  read: a person sees which files of a directory are not in its
+  index, also after a run that read none. Only a file that has the
+  name of a format is said; one that is no text and no format is
+  passed over as it was, since a repository has many. The limits:
+  256 MiB for a workbook or a document and 64 MiB for a picture,
+  by the length of the file and before it is read; 1 GiB for the
+  parts of a package when they are expanded; 2^28 points for a
+  picture. The parts are expanded once more than the reader needs,
+  into nothing, and counted: the crate `zip` reads what a part
+  holds and not what the package says its length is, and the
+  workbook reader keeps the texts of a workbook in memory, so the
+  sum is known before it is given a package. The size of a picture
+  is read from its head by code of this package, 150 lines, and not
+  by a crate that draws pictures: nothing in the engine draws one
+  yet, and the library that will (`mtmd`) is given only what passed
+  here. A frame of JPEG that is not baseline or progressive, and
+  samples of other than 8 bits, are refused because that library
+  does not read them. Rejected: a limit that an option sets, which
+  is one more thing to keep with an index, until someone has a file
+  the limits refuse. Waits for review.
+- **An index of older rules has its PDF files without a record
+  read again** (2026-12-15). A manifest of the rules below 3 says
+  of no file why the index has no record of it, and a PDF file that
+  aildb 0.3.2 could not read is there with a sum and no chunk, as
+  one whose pages have no text is: a run that took it for unchanged
+  never said it, where an index that is made now does. The run that
+  finds such a manifest puts every file named as a PDF file that
+  has no chunk in `stale`, so it is read once more and the manifest
+  then says what a new one says: a reason for a file that cannot be
+  read or has the name alone, the pages that were not read, and
+  nothing for pages without text. It is done by the step from the
+  rules below 3 and not by a greater number of the reader of PDF
+  files, which would read and embed again every PDF file of every
+  index, those of this version too, for a reader that gives the
+  chunks it gave. The files are counted in `changed`, as every file
+  of `stale` is, though nothing of them is embedded. Rejected: to
+  read them as the PDF files of the rules 1 are, counted in
+  `unchanged`, which is a second path that must say the same as the
+  first and is not kept by a run that is ended. Waits for review.
 - **A file is read page by page** (2026-12-13). The crate gives the
   pages by a loop that a panic at any page ends, so one page lost
   the file: a manual of 409 pages gave nothing. The file is opened

@@ -42,6 +42,11 @@ open for review.
   was built and its test passed on a runner of GitHub, whose virtual
   card took three times what its processor took
   (`docs/embedding.md`).
+- [ ] The variant of Vulkan on a card of less than 4 GiB, as the
+  GeForce MX110 on which a person reported on 2026-12-15 that no
+  model ran: `aildb devices` and the run of each model there, with
+  what they print kept, and whether the error names the memory
+  (`docs/embedding.md`).
 - [ ] **v0.4.0** Let `Embedder` and `aildb embed` take an image.
   Use one model for both text and images in a mixed index. Include
   the GGUF file and its projector in the model identity. Start with
@@ -51,29 +56,9 @@ open for review.
 
 ## 6. The index of a directory
 
-- [ ] **v0.4.0** Give each format a reader behind a common interface
-  such as `FileExtractor`. Have it yield text chunks or an image with
-  the path, format and location in the file. Preserve the existing
-  text and PDF results.
-- [ ] **v0.4.0** Choose a reader by extension and file signature.
-  For Word and Excel, inspect the contents of the ZIP package to
-  distinguish the two formats.
 - [ ] **v0.4.0** Make one record per PNG or JPEG image with the
   embedder of step 5. With a text-only model, report skipped images
   and continue indexing text.
-- [ ] **v0.4.0** Try `calamine` for Excel workbooks (`.xlsx`). Group
-  rows within the chunk limits, repeat column headings for context
-  and keep the sheet name and cell range with each chunk.
-- [ ] **v0.4.0** Try `zip` and `quick-xml` for Word documents (`.docx`).
-  Read headings, paragraphs and tables in document order. Keep the
-  section heading and paragraph or table position with each chunk.
-- [ ] **v0.4.0** Extend the manifest rules to revisit previously
-  skipped formats and files whose reader changed. Test that a second
-  run skips unchanged files and that editing or deleting a file
-  leaves no stale results.
-- [ ] **v0.4.0** Bound image decoding and archive expansion. Report
-  the path and reason for a corrupt, encrypted, unsupported or
-  oversized input and continue with the other files.
 
 ### After v0.4.0
 

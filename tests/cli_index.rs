@@ -521,6 +521,178 @@ fn a_pdf_file_is_indexed_by_its_pages() {
 }
 
 #[test]
+fn a_workbook_is_indexed_by_the_rows_of_its_sheets() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    let bytes = common::xlsx_file(&[
+        (
+            "Prices",
+            &[
+                (1, 0, "Fruit"),
+                (1, 1, "Price"),
+                (2, 0, "Apple"),
+                (2, 1, "1.5"),
+            ],
+        ),
+        ("Notes", &[(2, 1, "Who"), (3, 1, "Ana")]),
+    ]);
+    put(&dir, "books/prices.xlsx", &bytes);
+    // a file of that name that is a text is taken for what it is, and
+    // a package that is no workbook gives nothing
+    put(&dir, "notes.xlsx", b"only text\n");
+    put(
+        &dir,
+        "other.xlsx",
+        &common::zip_file(&[("a.txt", b"a text")]),
+    );
+    let r = line(&index(&dir, &["-m", "fake:16"]));
+    assert_eq!(r["files"], 3);
+    assert_eq!(r["records"], 3);
+    assert_eq!(r["passed_over"], 1);
+    assert_eq!(
+        names(&dir),
+        [
+            "books/prices.xlsx:Notes!B2:B3",
+            "books/prices.xlsx:Prices!A1:B2",
+            "notes.xlsx:1-1"
+        ]
+    );
+    let index_file = Index::open(&dir.join(".aildb")).unwrap();
+    let s = &index_file.segments()[0];
+    let records = index_file.records(s).unwrap();
+    let at = (0..records.len())
+        .find(|i| records.get(*i).unwrap().name == "books/prices.xlsx:Prices!A1:B2")
+        .unwrap();
+    let fields = format!("{:?}", records.get(at).unwrap().to_owned().fields);
+    for field in [
+        "\"path\": Text(\"books/prices.xlsx\")",
+        "\"start\": Integer(1)",
+        "\"end\": Integer(2)",
+        "\"language\": Text(\"xlsx\")",
+        "\"sheet\": Text(\"Prices\")",
+        "\"cells\": Text(\"A1:B2\")",
+    ] {
+        assert!(fields.contains(field), "{field} in {fields}");
+    }
+    let data = index_file.data(s).unwrap().unwrap();
+    assert_eq!(
+        data.get(at).unwrap(),
+        b"Prices\nFruit | Price\nApple | 1.5\n"
+    );
+
+    // a run that reads nothing again, and the file with a row more
+    let r = line(&index(&dir, &[]));
+    assert_eq!(r["unchanged"], 3);
+    assert_eq!(r["embedded"], 0);
+    let bytes = common::xlsx_file(&[(
+        "Prices",
+        &[
+            (1, 0, "Fruit"),
+            (1, 1, "Price"),
+            (2, 0, "Apple"),
+            (2, 1, "1.5"),
+            (3, 0, "Pear"),
+            (3, 1, "2"),
+        ],
+    )]);
+    put(&dir, "books/prices.xlsx", &bytes);
+    let r = line(&index(&dir, &[]));
+    assert_eq!(r["changed"], 1);
+    assert_eq!(r["records"], 2);
+    assert_eq!(
+        names(&dir),
+        ["books/prices.xlsx:Prices!A1:B3", "notes.xlsx:1-1"]
+    );
+}
+
+#[test]
+fn a_document_is_indexed_by_its_headings_and_its_tables() {
+    use common::{docx_h, docx_p, docx_table};
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    let body = [
+        docx_h("The tools"),
+        docx_p("A list of them:"),
+        docx_table(&[&["Tool", "Use"], &["Hammer", "Drives a nail"]]),
+    ]
+    .concat();
+    put(&dir, "letters/tools.docx", &common::docx_file(&body));
+    // a file of that name that is a text is taken for what it is
+    put(&dir, "notes.docx", b"only text\n");
+    let r = line(&index(&dir, &["-m", "fake:16"]));
+    assert_eq!(r["files"], 2);
+    assert_eq!(r["records"], 3);
+    assert_eq!(r["passed_over"], 0);
+    assert_eq!(
+        names(&dir),
+        [
+            "letters/tools.docx:1-2",
+            "letters/tools.docx:3-3:1-2",
+            "notes.docx:1-1"
+        ]
+    );
+    let index_file = Index::open(&dir.join(".aildb")).unwrap();
+    let s = &index_file.segments()[0];
+    let records = index_file.records(s).unwrap();
+    let at = |name: &str| {
+        (0..records.len())
+            .find(|i| records.get(*i).unwrap().name == name)
+            .unwrap()
+    };
+    let table = at("letters/tools.docx:3-3:1-2");
+    let fields = format!("{:?}", records.get(table).unwrap().to_owned().fields);
+    for field in [
+        "\"path\": Text(\"letters/tools.docx\")",
+        "\"start\": Integer(3)",
+        "\"end\": Integer(3)",
+        "\"language\": Text(\"docx\")",
+        "\"heading\": Text(\"The tools\")",
+        "\"table\": Integer(1)",
+        "\"first_row\": Integer(1)",
+        "\"last_row\": Integer(2)",
+    ] {
+        assert!(fields.contains(field), "{field} in {fields}");
+    }
+    let text = at("letters/tools.docx:1-2");
+    let fields = format!("{:?}", records.get(text).unwrap().to_owned().fields);
+    assert!(
+        fields.contains("\"heading\": Text(\"The tools\")"),
+        "{fields}"
+    );
+    assert!(!fields.contains("table"), "{fields}");
+    let data = index_file.data(s).unwrap().unwrap();
+    assert_eq!(data.get(text).unwrap(), b"The tools\nA list of them:\n");
+    assert_eq!(
+        data.get(table).unwrap(),
+        b"The tools\nTool | Use\nHammer | Drives a nail\n"
+    );
+}
+
+#[test]
+fn the_line_says_the_files_that_a_reader_could_not_read() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    put(&dir, "a.txt", b"a zebra has stripes\n");
+    let r = line(&index(&dir, &["-m", "fake:16"]));
+    assert_eq!(r["skipped"], serde_json::json!([]));
+    // a file of Word that is encrypted, or of the older format
+    put(&dir, "old.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\0\0");
+    put(&dir, "huge.png", &common::png_head(70000, 70000));
+    let said = serde_json::json!([
+        {"path": "huge.png", "reason": "it is a picture of 70000 by 70000 points, and one of at most 268435456 is read"},
+        {"path": "old.docx", "reason": "it is encrypted with a password, or of the format of Office before 2007"},
+    ]);
+    let r = line(&index(&dir, &[]));
+    assert_eq!(r["skipped"], said);
+    assert_eq!(r["passed_over"], 2);
+    assert_eq!(r["records"], 1);
+    // a run that reads no file says them still
+    let r = line(&index(&dir, &[]));
+    assert_eq!(r["unchanged"], 3);
+    assert_eq!(r["skipped"], said);
+}
+
+#[test]
 fn a_run_that_leaves_many_segments_compacts() {
     let top = tempfile::tempdir().unwrap();
     let dir = top.path().join("d");

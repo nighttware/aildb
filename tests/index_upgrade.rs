@@ -52,6 +52,7 @@ fn as_of_0_3_0(dir: &Path, change: impl FnOnce(&mut Json)) {
     o.remove("rules");
     o.remove("stale");
     o.remove("partial");
+    o.remove("readers");
     change(&mut v);
     w.sections()
         .insert(MANIFEST.to_string(), v.to_string().into_bytes());
@@ -107,7 +108,7 @@ fn what_another_version_passed_over_or_read_otherwise_is_read_again() {
     assert_eq!(got.len() as u64, 3 + chunks);
     assert_eq!(got.iter().filter(|n| n.starts_with("doc.pdf")).count(), 2);
     let (after, rules) = manifest(&dir);
-    assert_eq!((rules.number, rules.stale.len()), (2, 0));
+    assert_eq!((rules.number, rules.stale.len()), (3, 0));
     assert_eq!(after.files["long.txt"].chunks, chunks);
 
     // and then every file is as the index has it
@@ -165,7 +166,7 @@ fn a_run_that_is_ended_leaves_the_rest_to_be_read_again() {
     assert!(done.stopped);
     assert_eq!(done.records, 2);
     let (_, left) = manifest(&dir);
-    assert_eq!(left.number, 2);
+    assert_eq!(left.number, 3);
     assert_eq!(left.stale.iter().collect::<Vec<_>>(), ["long.txt"]);
 
     let chunks = cut(&long, Limits::default()).len() as u64;
@@ -185,7 +186,9 @@ fn as_of_0_3_1(dir: &Path, number: u64) {
     let mut w = Writer::append(&path).unwrap();
     let mut v: Json = serde_json::from_slice(&w.sections()[MANIFEST]).unwrap();
     v["rules"] = json!(number);
-    v.as_object_mut().unwrap().remove("partial");
+    let o = v.as_object_mut().unwrap();
+    o.remove("partial");
+    o.remove("readers");
     w.sections()
         .insert(MANIFEST.to_string(), v.to_string().into_bytes());
     w.publish().unwrap();
@@ -227,7 +230,7 @@ fn an_index_of_0_3_1_is_read_for_the_pages_it_has_not() {
         );
         assert_eq!(names(&dir), records);
         let (_, rules) = manifest(&dir);
-        assert_eq!(rules.number, 2);
+        assert_eq!(rules.number, 3);
         assert_eq!(rules.partial["holed.pdf"], [2]);
 
         // and then nothing is written
@@ -235,6 +238,86 @@ fn an_index_of_0_3_1_is_read_for_the_pages_it_has_not() {
         let done = run(&dir, &Options::default(), &mut |_| {}).unwrap();
         assert_eq!((done.unchanged, done.embedded), (3, 0));
         assert_eq!(done.partial.len(), 1);
+        assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), bytes);
+    }
+}
+
+/// The manifest of the index of `dir` written again as aildb 0.3.2
+/// wrote one, the rules 2 with the pages that were not read and
+/// neither the readers nor the files that could not be read; or, with
+/// `number` 1, as aildb 0.3.1 did, without those pages too.
+fn as_of_before_the_readers(dir: &Path, number: u64) {
+    let path = dir.join(".aildb");
+    let mut w = Writer::append(&path).unwrap();
+    let mut v: Json = serde_json::from_slice(&w.sections()[MANIFEST]).unwrap();
+    v["rules"] = json!(number);
+    let o = v.as_object_mut().unwrap();
+    o.remove("readers");
+    o.remove("skipped");
+    if number < 2 {
+        o.remove("partial");
+    }
+    w.sections()
+        .insert(MANIFEST.to_string(), v.to_string().into_bytes());
+    w.publish().unwrap();
+}
+
+#[test]
+fn a_pdf_file_without_records_is_read_again_for_why_it_has_none() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), b"a zebra has stripes\n").unwrap();
+    let read = common::pdf_file(&[&["The giraffe is tall."]]);
+    std::fs::write(dir.join("read.pdf"), &read).unwrap();
+    // a page that is read and has no text
+    std::fs::write(dir.join("blank.pdf"), common::pdf_file(&[&[]])).unwrap();
+    // a page without text and one that cannot be read
+    let holed = common::pdf_without_page(common::pdf_file(&[&[], &["second"]]), 2);
+    std::fs::write(dir.join("holed.pdf"), &holed).unwrap();
+    // a file that cannot be read as one, and one that has the name
+    // alone
+    std::fs::write(dir.join("broken.pdf"), b"%PDF-1.4\n\0\x01\x02 and no more").unwrap();
+    std::fs::write(dir.join("named.pdf"), b"\0\x01\x02 no PDF file").unwrap();
+    let options = Options {
+        model: Some("fake:8".into()),
+        ..Default::default()
+    };
+    let fresh = run(&dir, &options, &mut |_| {}).unwrap();
+    assert_eq!(fresh.records, 2);
+    let paths: Vec<&str> = fresh.skipped.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(paths, ["broken.pdf", "named.pdf"]);
+    assert_eq!(fresh.partial.len(), 1);
+    assert_eq!(
+        (fresh.partial[0].path.as_str(), &fresh.partial[0].pages[..]),
+        ("holed.pdf", &[2][..])
+    );
+    let (files, rules) = manifest(&dir);
+    let records = names(&dir);
+
+    // by the rules of aildb 0.3.2, and by those of 0.3.1
+    for number in [2, 1] {
+        as_of_before_the_readers(&dir, number);
+        let (_, old) = manifest(&dir);
+        assert_eq!((old.number, old.skipped.len()), (number, 0));
+        let done = run(&dir, &Options::default(), &mut |_| {}).unwrap();
+        // the four that have no record are read again, and nothing
+        // is embedded: the file that has records keeps them
+        assert_eq!((done.changed, done.unchanged, done.embedded), (4, 2, 0));
+        assert_eq!(done.passed_over, 4);
+        assert_eq!(done.skipped, fresh.skipped);
+        assert_eq!(done.partial, fresh.partial);
+        assert_eq!(names(&dir), records);
+        // the index says what one that is made now says
+        let (after, upgraded) = manifest(&dir);
+        assert_eq!(upgraded, rules);
+        assert_eq!(after.files, files.files);
+
+        // and then nothing is read and nothing is written
+        let bytes = std::fs::read(dir.join(".aildb")).unwrap();
+        let done = run(&dir, &Options::default(), &mut |_| {}).unwrap();
+        assert_eq!((done.changed, done.unchanged, done.embedded), (0, 6, 0));
+        assert_eq!(done.skipped, fresh.skipped);
         assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), bytes);
     }
 }
