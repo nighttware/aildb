@@ -654,7 +654,7 @@ directory of what is built that the configuration of cargo names is
 found as `target` is; `BIN` names a directory in which it is built
 already.
 
-On 2026-12-20, at the revision `23d6c75`, on an Intel Core
+On 2026-12-20, at the revision `934500f`, on an Intel Core
 i7-12700H with no graphics card asked, `make eval-media` with
 Qwen3-VL-Embedding-2B of 4 bits (`Q4_K_M`, SHA-256 `feec6d40...`)
 and its projector of 16 bits (`d35b24be...`) printed, for the 14
@@ -662,11 +662,11 @@ queries that something answers:
 
 | Window | Records | Bytes of the index | Indexed in | Most memory | Named within 1 | within 5 | Any answer within 1 | within 5 | Named first of its file | Of the first five, of a file before |
 |---|---|---|---|---|---|---|---|---|---|---|
-| none | 9 | 158,568 | 18.7 s | 2,802,172 kB | 4 | 6 | 8 | 8 | 6 | 0 |
-| 1 s | 25 | 291,544 | 46.4 s | 2,802,228 kB | 11 | 13 | 13 | 13 | 14 | 21 |
-| 2 s | 20 | 250,000 | 35.2 s | 2,802,328 kB | 11 | 14 | 13 | 14 | 14 | 21 |
-| 3 s | 18 | 233,376 | 30.7 s | 2,802,296 kB | 11 | 13 | 13 | 13 | 13 | 20 |
-| 5 s | 16 | 216,752 | 27.7 s | 2,802,232 kB | 9 | 12 | 11 | 12 | 12 | 17 |
+| none | 9 | 158,568 | 14.6 s | 2,802,692 kB | 4 | 6 | 8 | 8 | 6 | 0 |
+| 1 s | 25 | 291,544 | 36.7 s | 2,802,272 kB | 11 | 13 | 13 | 13 | 14 | 21 |
+| 2 s | 20 | 250,000 | 30.8 s | 2,802,216 kB | 11 | 14 | 13 | 14 | 14 | 21 |
+| 3 s | 18 | 233,376 | 33.0 s | 2,801,896 kB | 11 | 13 | 13 | 13 | 13 | 20 |
+| 5 s | 16 | 216,752 | 29.0 s | 2,802,464 kB | 9 | 12 | 11 | 12 | 12 | 17 |
 
 - Without a window the square that becomes blue, three of the four
   drawings and the diamond have no frame, and no score finds them:
@@ -692,7 +692,10 @@ queries that something answers:
   seconds had no frame of the diamond, which is shown for a second,
   nor of the bar, the last drawing of its video, 12 records and 9
   of the 14 within 5. Every window has a record more for it than
-  at `a348484`, and two with 5 seconds.
+  at `a348484`, and two with 5 seconds. The scene of what is shown
+  until a cut, of `993ae1b`, changes nothing here: the records and
+  the places are those that `23d6c75` gave, and no video of the
+  files has a cut.
 - Two seconds is the window of `aildb index`
   (`scene::WINDOW_MS`): the one at which every scene that a query
   names is within 5, with 20 records where a window of 1 second
