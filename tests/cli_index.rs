@@ -889,7 +889,7 @@ fn the_pictures_are_indexed_with_the_projector_of_a_model() {
     let mut zebra = common::png_head(640, 480);
     zebra.extend_from_slice(b" zebra stripes ");
     put(&dir, "zebra.png", &zebra);
-    let mut nail = common::jpeg_head(800, 600, 0xC2, 8);
+    let mut nail = common::jpeg_begun(800, 600, 0xC2, 8);
     nail.extend_from_slice(b" hammer nail ");
     put(&dir, "nail.jpg", &nail);
     // a model of texts: the pictures have no record, and are counted
@@ -942,6 +942,22 @@ fn the_pictures_are_indexed_with_the_projector_of_a_model() {
     std::fs::write(&projector, b"GGUF another").unwrap();
     let r = line(&index(&dir, &[]));
     assert_eq!((&r["rebuilt"], &r["embedded"]), (&true.into(), &3.into()));
+    // the most tokens of a picture are of the configuration: another
+    // number makes the index anew, a run that names none keeps the
+    // one the index has, and the same number changes nothing
+    let r = line(&index(&dir, &["--image-tokens", "256"]));
+    assert_eq!((&r["rebuilt"], &r["embedded"]), (&true.into(), &3.into()));
+    let r = line(&index(&dir, &[]));
+    assert_eq!((&r["rebuilt"], &r["unchanged"]), (&false.into(), &3.into()));
+    let r = line(&index(&dir, &["--image-tokens", "256"]));
+    assert_eq!((&r["rebuilt"], &r["unchanged"]), (&false.into(), &3.into()));
+    // a number that is not 64 to 4096 is no argument of the command
+    let before = std::fs::read(dir.join(".aildb")).unwrap();
+    for bad in ["63", "4097"] {
+        let r = index(&dir, &["--image-tokens", bad]);
+        assert_eq!(r.code, Some(2), "{}", r.err);
+    }
+    assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), before);
     // a projector that is not there is refused, and the index stays
     let before = std::fs::read(dir.join(".aildb")).unwrap();
     let missing = top.path().join("none.gguf");

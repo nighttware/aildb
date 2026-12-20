@@ -20,6 +20,12 @@ pub enum Error {
     Unconfirmed(String, io::Error),
     /// The embedding engine failed.
     Embedding(String),
+    /// The embedding engine could not read an image it was given:
+    /// its bytes are no picture that it makes one of. It is of the
+    /// image and not of the model, which embeds the next one, and
+    /// of the bytes alone: what the machine lacked at that moment,
+    /// as memory, is `Embedding`.
+    Image(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -42,6 +48,7 @@ impl Error {
             Error::Busy(_) => status::BUSY,
             Error::Unconfirmed(..) => status::UNCONFIRMED,
             Error::Embedding(_) => status::EMBEDDING,
+            Error::Image(_) => status::INVALID,
         }
     }
 }
@@ -49,9 +56,11 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Usage(t) | Error::Invalid(t) | Error::Busy(t) | Error::Embedding(t) => {
-                f.write_str(t)
-            }
+            Error::Usage(t)
+            | Error::Invalid(t)
+            | Error::Busy(t)
+            | Error::Embedding(t)
+            | Error::Image(t) => f.write_str(t),
             Error::Io(t, e) | Error::Unconfirmed(t, e) => write!(f, "{t}: {e}"),
         }
     }

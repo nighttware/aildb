@@ -3,7 +3,9 @@
 //! built for one, on a graphics card.
 
 use std::num::NonZeroU32;
+use std::os::raw::{c_char, c_int, c_void};
 use std::path::Path;
+use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -12,10 +14,13 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
+use llama_cpp_2::mtmd::{
+    MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputChunkType, MtmdInputChunks, MtmdInputText,
+};
 
-use super::{Embedder, Kind, Options, TOGETHER};
+use super::{Embedder, Kind, Options, TOGETHER, points};
 use crate::error::{Error, Result};
+use crate::index::extract::{JPEG, PNG};
 
 /// What llama.cpp logged as errors since the list was last emptied,
 /// a line each, and whether the line that is being written is one of
@@ -145,19 +150,201 @@ pub struct Llama {
     /// What a model of images has: its projector, and the form its
     /// inputs are put in.
     images: Option<Images>,
+    /// The most tokens of the model that an image is made.
+    image_tokens: u32,
 }
 
 /// The line of the system that a model of images was trained with
 /// for embeddings, before what is embedded.
 const REPRESENT: &str = "Represent the user's input.";
 
-/// The most tokens of the model that an image is made: a picture of
-/// more points is made smaller for it. The time and the memory of an
-/// image grow with its tokens (`docs/embedding.md`).
-const IMAGE_TOKENS: i32 = 576;
-
 /// What stands for the input while the form of a model is made.
 const INPUT: &str = "\u{1}aildb-input\u{1}";
+
+// stb_image, the reader of pictures that llama.cpp has in its
+// sources and compiles into its library `mtmd`
+// (`vendor/stb/stb_image.h`, in `tools/mtmd/mtmd-helper.cpp`). It
+// is called here and not through `mtmd_helper_bitmap_init_from_buf`,
+// which calls it too: that function goes on, for bytes that are no
+// picture, to start the programs `ffprobe` and `ffmpeg` if the
+// machine has them, and takes what they make of the bytes. The
+// three functions are of C and are in the library as the header
+// declares them.
+unsafe extern "C" {
+    fn stbi_load_from_memory(
+        buffer: *const u8,
+        len: c_int,
+        x: *mut c_int,
+        y: *mut c_int,
+        channels_in_file: *mut c_int,
+        desired_channels: c_int,
+    ) -> *mut u8;
+    fn stbi_failure_reason() -> *const c_char;
+    fn stbi_image_free(data: *mut c_void);
+}
+
+/// The points of a picture as stb_image gave them: three bytes
+/// each, red, green and blue, row by row, in memory that it frees.
+struct Points {
+    data: NonNull<u8>,
+    width: u32,
+    height: u32,
+}
+
+impl Points {
+    /// The points of the picture that `image` is the file of, of PNG
+    /// or of JPEG. Nothing is started and nothing but the bytes is
+    /// read, so the same bytes give the same points, or the same
+    /// reason, on every machine. `Error::Image` is for bytes that
+    /// are no picture whatever the machine has; memory that was not
+    /// given is a failure of the engine.
+    fn read(image: &[u8]) -> Result<Points> {
+        let unread = |why: &str| Error::Image(format!("llama.cpp could not read an image: {why}"));
+        // stb_image reads other formats too, and takes for one of
+        // them bytes that have no head at all
+        if !image.starts_with(PNG) && !image.starts_with(JPEG) {
+            return Err(unread("its bytes begin as no picture of PNG or of JPEG"));
+        }
+        let len = c_int::try_from(image.len())
+            .map_err(|_| unread("it has more bytes than a picture is read of"))?;
+        // stb_image ends a file of JPEG without a failure at a
+        // segment that it does not take after the frame, as tables
+        // that are not as long as their segment says, and gives the
+        // points it has: before the first scan they are of no scan.
+        // The bytes say that, and no points are made of such a file
+        if image.starts_with(JPEG)
+            && let Some(why) = super::check::unread(image)
+        {
+            return Err(unread(&format!(
+                "its bytes are no picture that it reads: {why}"
+            )));
+        }
+        let (mut x, mut y, mut channels): (c_int, c_int, c_int) = (0, 0, 0);
+        // stb_image keeps the reason of the last picture it did not
+        // read, and gives no picture without a reason when the
+        // system gives it no memory for what it unpacks
+        // (`stbi_zlib_decode_malloc_guesssize_headerflag`). So it is
+        // first given a byte that is no picture, whose reason is
+        // that it is of no kind it knows: no file that begins as
+        // one of PNG or of JPEG has that reason but one for which
+        // the memory to look at it was not given, and the reason
+        // that is still that one after the picture was said by
+        // nothing that failed
+        let none = [0u8];
+        // SAFETY: the buffer is one byte that lives through the
+        // call, and the three numbers are written to places that do
+        let unsaid = unsafe {
+            let no = stbi_load_from_memory(none.as_ptr(), 1, &mut x, &mut y, &mut channels, 3);
+            if !no.is_null() {
+                stbi_image_free(no.cast());
+            }
+            stbi_failure_reason()
+        };
+        // SAFETY: the buffer is `len` bytes that live through the
+        // call, and the three numbers are written to places that do
+        let data =
+            unsafe { stbi_load_from_memory(image.as_ptr(), len, &mut x, &mut y, &mut channels, 3) };
+        let Some(data) = NonNull::new(data) else {
+            // SAFETY: the reason is nothing or a text of the library
+            // that ends with a zero and is never freed; it is the one
+            // of this thread, or of the last picture that was not
+            // read where the compiler has no such variable
+            let (reason, said) = unsafe {
+                let reason = stbi_failure_reason();
+                match reason.is_null() {
+                    true => (None, false),
+                    false => (
+                        Some(std::ffi::CStr::from_ptr(reason).to_string_lossy()),
+                        reason != unsaid,
+                    ),
+                }
+            };
+            // what stb_image says when the system gave it no memory
+            // for the points, and what it leaves unsaid: nothing
+            // that the bytes alone say. The same file may be a
+            // picture when there is memory, so it is no image that
+            // cannot be read, and whoever asked is not to take it
+            // for one
+            if reason.as_deref() == Some("outofmem") {
+                // also what it says of a size that it does not
+                // compute, which is of the bytes
+                return Err(match super::check::unread(image) {
+                    Some(why) => unread(&format!("its bytes are no picture that it reads: {why}")),
+                    None => Error::Embedding(
+                        "llama.cpp could not read an image: there was no memory for its points"
+                            .into(),
+                    ),
+                });
+            }
+            // a file of JPEG is first tried as one of PNG, which
+            // leaves `bad png sig`, and the reader of JPEG says
+            // `outofmem` for all the memory it is not given: that
+            // reason, still there, is of a file that it gave up
+            // without a word, as one whose scan names a part that
+            // its frame has not. It is of the bytes
+            if image.starts_with(JPEG) && said && reason.as_deref() == Some("bad png sig") {
+                return Err(unread(&match super::check::unread(image) {
+                    Some(why) => format!("its bytes are no picture that it reads: {why}"),
+                    None => "its bytes are no picture that it reads".to_string(),
+                }));
+            }
+            if !said {
+                // nothing was said: no memory for what is unpacked,
+                // or one of the few files that stb_image gives up
+                // without a word, as a stream with a block of a kind
+                // that there is not. The bytes say which
+                return Err(match super::check::unread(image) {
+                    Some(why) => unread(&format!("its bytes are no picture that it reads: {why}")),
+                    None => Error::Embedding(
+                        "llama.cpp could not read an image: its reader gave no picture and no reason, as it does without memory"
+                            .into(),
+                    ),
+                });
+            }
+            // a few words of stb_image, as `bad png sig`. The reason
+            // of a chunk of PNG that it does not know begins with the
+            // four bytes of its name, which are of the file: one
+            // that is not letters, digits, blanks and `'` is not said,
+            // and neither is the empty one of a file that ends where
+            // a chunk would begin, whose name is read as zeros
+            let said = |r: &std::borrow::Cow<str>| {
+                !r.trim().is_empty()
+                    && r.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '\'')
+            };
+            return Err(unread(&match reason.filter(said) {
+                Some(reason) => format!("its bytes are no picture that it reads ({reason})"),
+                None => "its bytes are no picture that it reads".to_string(),
+            }));
+        };
+        let points = Points {
+            data,
+            width: u32::try_from(x).unwrap_or(0),
+            height: u32::try_from(y).unwrap_or(0),
+        };
+        // what the library of the projector takes the length of
+        let bytes = u64::from(points.width) * u64::from(points.height) * 3;
+        if bytes == 0 || bytes > u64::from(u32::MAX) {
+            return Err(unread("it has no point, or more than a picture is read of"));
+        }
+        Ok(points)
+    }
+
+    fn bytes(&self) -> &[u8] {
+        let len = self.width as usize * self.height as usize * 3;
+        // SAFETY: stb_image gave `width * height * 3` bytes at
+        // `data`, three for each point as it was asked, which are
+        // freed only when this is dropped
+        unsafe { std::slice::from_raw_parts(self.data.as_ptr(), len) }
+    }
+}
+
+impl Drop for Points {
+    fn drop(&mut self) {
+        // SAFETY: the memory is what stb_image gave, freed once
+        unsafe { stbi_image_free(self.data.as_ptr().cast()) }
+    }
+}
 
 struct Images {
     projector: MtmdContext,
@@ -169,7 +356,126 @@ struct Images {
     after: String,
 }
 
+/// A picture as a model is given it: the bitmap, the tokens of the
+/// form of the chat with the picture in the place of the input, and
+/// how many of them are of the picture.
+struct Tokenized {
+    /// Kept until the tokens are evaluated.
+    _bitmap: MtmdBitmap,
+    chunks: MtmdInputChunks,
+    of_picture: usize,
+}
+
+/// The most times that a picture is made shorter along its longer
+/// side for the tokens a model makes it.
+const SHORTER: usize = 8;
+
+impl Images {
+    /// The points of a picture made the tokens of the model, in the
+    /// place the form of the chat has for an input.
+    fn tokens(&self, width: u32, height: u32, points: &[u8]) -> Result<Tokenized> {
+        let failed = |what: &str, e: &dyn std::fmt::Display| {
+            Error::Embedding(format!("llama.cpp could not {what}: {e}"))
+        };
+        let bitmap = MtmdBitmap::from_image_data(width, height, points)
+            .map_err(|e| failed("take the points of an image", &e))?;
+        let text = MtmdInputText {
+            text: format!(
+                "{}{}{}",
+                self.before,
+                llama_cpp_2::mtmd::mtmd_default_marker(),
+                self.after
+            ),
+            add_special: true,
+            parse_special: true,
+        };
+        let chunks = self
+            .projector
+            .tokenize(text, &[&bitmap])
+            .map_err(|e| failed("make an image the tokens of the model", &e))?;
+        let of_picture = (0..chunks.len())
+            .filter_map(|i| chunks.get(i))
+            .filter(|chunk| chunk.chunk_type() == MtmdInputChunkType::Image)
+            .map(|chunk| chunk.n_tokens())
+            .sum();
+        Ok(Tokenized {
+            _bitmap: bitmap,
+            chunks,
+            of_picture,
+        })
+    }
+
+    /// The picture that `image` is the file of, made at most `most`
+    /// tokens of the model. llama.cpp is told the number when the
+    /// projector is loaded and makes a picture of more points
+    /// smaller for it, with its sides in the ratio they had; it
+    /// keeps each side at one row of patches at least, so a picture
+    /// that is much longer than it is high, or the other way, is
+    /// more tokens than the number (`calc_size_preserved_ratio` of
+    /// `tools/mtmd/mtmd-image.cpp`). The tokens are counted before
+    /// the model is asked, and such a picture is made shorter along
+    /// its longer side alone and counted again, until it is within
+    /// the number. One that is not within it after `SHORTER` times
+    /// is not embedded: the model is given no picture of more
+    /// tokens than were asked for.
+    fn fitted(&self, image: &[u8], most: u32) -> Result<Tokenized> {
+        let read = Points::read(image)?;
+        let limit = most as usize;
+        let mut made = self.tokens(read.width, read.height, read.bytes())?;
+        let (mut width, mut height) = (read.width, read.height);
+        for _ in 0..SHORTER {
+            if made.of_picture <= limit {
+                return Ok(made);
+            }
+            let wide = width >= height;
+            let side = if wide { width } else { height };
+            let Some(side) = points::shorter(side, made.of_picture, most) else {
+                break;
+            };
+            if wide {
+                width = side;
+            } else {
+                height = side;
+            }
+            // from the picture as it was read, so that its points
+            // are made fewer once
+            let fewer = points::shrink(
+                read.bytes(),
+                read.width as usize,
+                read.height as usize,
+                width as usize,
+                height as usize,
+            )
+            .ok_or_else(|| Error::Embedding("an image was not made shorter".into()))?;
+            made = self.tokens(width, height, &fewer)?;
+        }
+        if made.of_picture <= limit {
+            return Ok(made);
+        }
+        Err(Error::Image(format!(
+            "llama.cpp could not make an image at most {most} tokens of the model: it is {} by {} points, and {} tokens when it is made {width} by {height}",
+            read.width, read.height, made.of_picture
+        )))
+    }
+}
+
 impl Llama {
+    /// How many tokens of the model the picture that `image` is the
+    /// file of is made, as `embed_images` gives it to the model:
+    /// those of the picture alone, without the form of the chat
+    /// around it, and at most the number the engine was loaded
+    /// with (`Options::image_tokens`). The model is not asked. It
+    /// is public for the test of that limit, which needs a model of
+    /// images.
+    pub fn tokens_of_image(&mut self, image: &[u8]) -> Result<usize> {
+        let Some(with) = &self.images else {
+            return Err(Error::Embedding(
+                "the model embeds no image: one that does is a model with its projector".into(),
+            ));
+        };
+        Ok(with.fitted(image, self.image_tokens)?.of_picture)
+    }
+
     pub fn load(path: &Path, options: &Options) -> Result<Llama> {
         let name = path.display();
         // llama.cpp ends the process for some files it cannot read:
@@ -232,8 +538,15 @@ impl Llama {
         };
         let context = model.n_ctx_train().clamp(1, 8192);
         let threads = i32::try_from(threads).unwrap_or(i32::MAX);
+        let image_tokens = super::image_tokens(options.image_tokens)?;
         let images = match &options.projector {
-            Some(file) => Some(Llama::projector(&model, file, threads, layers == Some(0))?),
+            Some(file) => Some(Llama::projector(
+                &model,
+                file,
+                threads,
+                layers == Some(0),
+                image_tokens,
+            )?),
             None => None,
         };
         Ok(Llama {
@@ -243,11 +556,19 @@ impl Llama {
             context,
             most: context as usize,
             images,
+            image_tokens,
         })
     }
 
-    /// The projector of `model` in `file`, and the form of its chat.
-    fn projector(model: &LlamaModel, file: &Path, threads: i32, processor: bool) -> Result<Images> {
+    /// The projector of `model` in `file`, which makes an image at
+    /// most `tokens` tokens of the model, and the form of its chat.
+    fn projector(
+        model: &LlamaModel,
+        file: &Path,
+        threads: i32,
+        processor: bool,
+        tokens: u32,
+    ) -> Result<Images> {
         let name = file.display();
         let failed = |why: &dyn std::fmt::Display| {
             Error::Embedding(format!("cannot load the projector {name}: {why}"))
@@ -266,7 +587,8 @@ impl Llama {
             use_gpu: !processor,
             print_timings: false,
             n_threads: threads,
-            image_max_tokens: IMAGE_TOKENS,
+            // within `IMAGE_TOKENS_MOST`, which an `i32` holds
+            image_max_tokens: i32::try_from(tokens).unwrap_or(i32::MAX),
             ..MtmdContextParams::default()
         };
         let loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
@@ -459,6 +781,10 @@ impl Embedder for Llama {
         self.images.is_some()
     }
 
+    fn image_tokens(&self) -> u32 {
+        self.image_tokens
+    }
+
     fn embed_images(&mut self, images: &[&[u8]]) -> Result<Vec<Vec<f32>>> {
         let failed = |what: &str, e: &dyn std::fmt::Display| {
             Error::Embedding(format!("llama.cpp could not {what}: {e}"))
@@ -472,23 +798,14 @@ impl Embedder for Llama {
         let mut out = Vec::with_capacity(images.len());
         for image in images {
             // the picture is read and made the tokens of the model,
-            // in the place the form of the chat has for an input
-            let bitmap = MtmdBitmap::from_buffer(&with.projector, image, false)
-                .map_err(|e| failed("read an image", &e))?;
-            let text = MtmdInputText {
-                text: format!(
-                    "{}{}{}",
-                    with.before,
-                    llama_cpp_2::mtmd::mtmd_default_marker(),
-                    with.after
-                ),
-                add_special: true,
-                parse_special: true,
-            };
-            let chunks = with
-                .projector
-                .tokenize(text, &[&bitmap])
-                .map_err(|e| failed("make an image the tokens of the model", &e))?;
+            // in the place the form of the chat has for an input, at
+            // most as many as were asked for. The reader gives
+            // nothing for bytes that it cannot make the points of a
+            // picture of: the model is not asked before it has
+            // them, so this is of the image and no failure of the
+            // model
+            let made = with.fitted(image, self.image_tokens)?;
+            let chunks = &made.chunks;
             let size = chunks.total_tokens().max(1);
             // an image is a run of its own, in a context of its tokens
             let mut context =

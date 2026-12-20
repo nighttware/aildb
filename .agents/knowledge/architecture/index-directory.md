@@ -367,6 +367,98 @@ refused by the command itself.
   binary file of a repository at each such change; and the number
   of a reader kept with each file, which a manifest of 0.3.0 has no
   place for. Waits for review.
+- **The readers of pictures have the number 2, and every picture
+  of an older index is embedded once** (2026-12-16). The number of
+  a reader said how a file is cut into chunks. The engine now makes
+  a picture smaller that the model would make more tokens than the
+  index asks for, and reads its points with stb_image itself
+  (`embedding.md`), so the same bytes may have another vector, and
+  a picture that was skipped may be read, or the other way. An
+  index that a build of before made kept the vector of before for
+  a picture whose file did not change, while a file of the same
+  bytes that was new got the other: with the model
+  Qwen3-VL-Embedding-2B a picture of 24000 by 32 points had the
+  score 0.310062 for a query and its copy 0.33345157. No number of
+  the rules and no key of the manifest is new: the readers `png`
+  and `jpeg` are 2, the number says since then what is done with
+  the chunks of a reader too, and the run names stale every file
+  that the two formats name, as for any reader of a greater
+  number. Every picture is embedded again, not only those the rule
+  changed: which those are is the number of tokens that the model
+  makes of each, which costs the points of every picture and the
+  model loaded to know, and the rule of the sides that holds for
+  one model (`embedding.md`) is not one to keep in a run; a picture
+  that was skipped, for memory or for a program of the machine, is
+  to be tried again as well. Only builds of the version 0.4.0
+  before this day wrote such an index: one of 0.3.2 names no
+  reader of pictures, and its pictures are read for that already.
+  Rejected: a number of the rule in the configuration, which is a
+  version of it that older builds refuse, for what one run mends.
+  `tests/index_upgrade.rs` writes the index of before with another
+  vector for a picture. Waits for review.
+- **A file that waits for its batch in a run of newer rules is
+  said to be read again** (2026-12-16). The first batch of a run
+  publishes the list with the rules and readers of now for every
+  file. A file whose bytes were others than the index had was
+  compared with nothing of before, went to its batch, and when
+  the run ended before that batch, by an engine that failed or a
+  process that was ended, and the file was written back, its sum
+  said that nothing changed: the records of the reader of before
+  stayed, as a text cut at a blank line after a few words. Every
+  file that the index knows and that waits for a batch in such a
+  run is in the list of the files to read again until its batch
+  is published. A run of the same rules and readers does not do
+  it, since the records of a file that is as the index has it are
+  then of this reader. Rejected: to compare the two cuts of the
+  bytes that the file has now, which says nothing of the records.
+  Waits for review.
+- **The reader of texts has the number 4** (2026-12-16). The list
+  of the files to read again keeps a file that waits for its batch
+  only since the decision above. A run of a revision before it,
+  whose reader of texts had the number 3 already, published the
+  list as of that number with its first batch, and when it ended
+  before the batch of a text that was then written back, the index
+  has the number 3, the text as the number 2 cut it and nothing
+  that says so: the two cuts were compared only for a number below
+  3. No release has that number, only revisions of the branch that
+  the desktop named. With the number 4 the texts of an index of
+  the number 3 are read for the two cuts as those of an older one
+  are, once, and one whose cuts differ is embedded again. Such an
+  index does not say by which cut the records of a text are, so
+  the texts it has cut as they are cut now are embedded once more
+  too if their cuts differ; one whose cuts are the same is not.
+  Rejected: to say in the documents that an index of those
+  revisions is made anew, which leaves a wrong passage in an index
+  with no word of it; to compare the number of the records of a
+  file with the chunks of each cut, which two cuts of the same
+  number of chunks defeat. `tests/index_upgrade.rs` writes such an
+  index. Waits for review.
+- **The reader of JPEG has the number 4** (2026-12-16). The walk
+  of `embed::check` took a file that ends in its frame for one the
+  reader refuses, and the reader reads a byte after the last one
+  as 0: without the last byte of its frame alone such a file gave
+  the points of no scan, and a vector. The walk says it now, and
+  a file that ends in the head of its first scan, and an index of
+  the number 3 has its files of JPEG tried again once, for the
+  reason of the number 3 below. Waits for review.
+- **The reader of JPEG has the number 3** (2026-12-16). Since the
+  same day the engine makes no points of a file of JPEG that has a
+  segment which cannot be read before its first scan, or no scan
+  (`embedding.md`); before, stb_image gave points of such a file
+  when the segment was after the frame, and a vector was made of
+  them. An index that a build of the number 2 made has the record
+  of such a file, and the file is as the index has it, so no run
+  read it again. With the number 3 every file that the format
+  names in such an index is read and every picture of JPEG
+  embedded again, once; the file that is none has no record and
+  is said among `skipped`. The reader of PNG stays 2: nothing of
+  what is made of a file of PNG changed. Only the files that the
+  walk refuses could be tried again, which costs no model; that
+  is not done, since the number of a reader is what a run has to
+  know of an older index, and the builds of the number 2 are
+  those of one day of a version that is not released.
+  `tests/index_upgrade.rs` writes the index of the number 2 with
+  the record of such a file.
 - **The original of a file is copied from the file, and only if it
   is what was read** (2026-12-15). The bytes are read once more
   from the directory when the records of the file are written, in
@@ -714,11 +806,122 @@ refused by the command itself.
   and a directory of photographs would make the line of the command
   thousands of paths. The count is made from the manifest, which
   names them (the decision below on the set `pictures`). A file
-  the engine cannot make a picture of ends the run, as an engine
-  that fails on a text does: the engine does not yet tell the two
-  apart (`docs/TODO.md`). Rejected: a second index or a second
+  the engine cannot make a picture of ended the run, as an engine
+  that fails on a text does, until the engine told the two apart
+  (the decision below, 2026-12-16). Rejected: a second index or a second
   model for the pictures, which is two files or two spaces. Waits
   for review.
+- **A blank line ends no chunk of a text of fewer than 16 words**
+  (2026-12-16). With `--lines 6` the two headings a note begins
+  with were half of a chunk at the blank line under them, and a
+  chunk of their nine words was first for seven of the 24 queries
+  of `make eval-files`. Of the two things that were to be tried,
+  the least number of words is the one that needs no reading of a
+  format: a heading of Markdown is known by its sign, and a text is
+  of any language or none; a chunk of a few words goes on with the
+  lines under it, which keeps a heading with them whatever marks
+  it. A word has a letter or a digit, so a rule of dashes and the
+  signs of a heading count for nothing. The limits end such a
+  chunk as any other, so no chunk is longer than it could be
+  before. With it 19 queries were first where 14 were, and none
+  had a worse place; `make eval-pt` had the same 24 of 56 first
+  (`docs/evaluation.md`). The number 16 is a guess: 10 to 18 cut
+  that directory the same, and it is a sentence or so. It is a
+  constant, `chunk::LEAST_WORDS`, and no option and no part of the
+  configuration: an option would be one more thing that makes an
+  index anew, for a number nobody has a reason to change yet. It
+  is of the reader of texts alone: a page of a PDF file is cut as
+  before (`cut_with` with 0), since a greater number of the reader
+  of PDF files embeds every PDF file of an index again, and the
+  chunks of a workbook and of a document begin with what they are
+  under already. The reader of texts had the number 3 for it, and
+  has the number 4 since (above). It names
+  every file, so a run that finds a smaller number does not read
+  again the files it names, which would embed the whole index: it
+  reads each file that has records, but one that is named as a
+  workbook, a document or a picture and begins as one, cuts a text
+  both ways and embeds again only one whose chunks are others,
+  which with the limits of an index that names none is few of
+  them. A text that is read in parts is read twice more for it,
+  and the lines and lengths of the chunks of the two cuts are
+  summed, not held. A file that is named as a PDF file and begins
+  as one is read too, since 2026-12-16: `%PDF-` is what a text may
+  begin with, and `extract` gives such a file to the reader of
+  texts when it is not read as a PDF file, so its chunks were cut
+  as those of a text and it kept the cut of before while the list
+  named the number 3; the records of an index then were others for
+  how it was made. It is embedded again only if its bytes are a
+  text, the two cuts differ and the reader of texts is the one
+  that gives its chunks, so a PDF file is read once, for its sum,
+  and keeps its records (`tests/index_upgrade.rs`). The first
+  bytes of a workbook, a document and a picture have a byte that
+  no text has, so none of them is such a file. Rejected: the
+  `language` of the records of a file asked for which reader gave
+  them, which reads the records of the index where the file is
+  read anyway for the two cuts. Rejected: the heading kept with the lines under it by
+  the sign of a heading, which is of one format of text; a chunk
+  of a few words joined to the one before it, which makes a chunk
+  of more than the limits or moves every cut after it. Waits for
+  review.
+- **The most tokens of a picture are of the configuration**
+  (2026-12-16). A picture of more points than the number has
+  another vector for another number, so an index of pictures
+  embedded with two numbers would be two spaces in part. The
+  configuration has `image_tokens`; `same_records` compares it for
+  a model that embeds images, so a run that names another number
+  makes the index anew, as for another model, and a model of texts
+  keeps the number and no record is made again. It is written only
+  when it is not 576: the configuration of an index of 576 is byte
+  for byte what it was, and an index made before the option reads
+  as 576 without a run. Another number with a model that embeds
+  images is the version 3 of the configuration, since 2026-12-16:
+  it was written as the version 2, which a build of 0.4.0 from
+  before the option reads (the revision `341a76c`, which a branch
+  of the desktop client names as its engine): that build took the
+  index, embedded
+  its next picture as 576 tokens and wrote the configuration
+  without the number, so the index had pictures of two kinds and
+  said 576. Its `Config::decode` refuses every version but 1 and 2,
+  so the version 3 is refused there with status 3. The version 2
+  with the number, which the builds of that one day wrote, is read
+  with it: such a build wrote the number in every root, so an
+  index that has it has no picture of another kind. A model of
+  texts has the version 1 whatever the number, which every aildb
+  reads: the number is of none of its records. The engine of the
+  tests that embeds images without a projector has the version 3
+  with a projector of no name (`tests/index_state.rs`).
+  A run that names no number has the one of the index
+  (`Options::engine.image_tokens` is `None`), a refresh of `Texts`
+  never asks for one, and an engine that was loaded with another
+  number than the index has by now is not used for the run
+  (`Embedder::image_tokens`). Rejected: to embed again the pictures
+  alone, which needs the records of the pictures told from the
+  others and a state between two numbers that a run which is ended
+  leaves; and to leave the number out of the configuration, which
+  lets two runs give one index pictures of two kinds. Waits for
+  review.
+- **A picture that the engine cannot read is one of `skipped`**
+  (2026-12-16). The head of a file says a picture and its size, and
+  only the engine finds that the rest is none: the run then has the
+  file among those it embeds. It takes `Error::Image` of the engine
+  for the file and anything else for the model: the picture has no
+  record, its entry has the sum of its bytes and no chunk, and its
+  path and what the engine said are in the set `skipped` of the
+  rules, as for a file that a reader could not read, so every run
+  says it and no number of the rules or of a reader
+  changes. It is counted in `passed_over` by the run that finds it
+  so, as the others of `skipped` are. Unlike a picture that went
+  away at its turn it is not in `stale`: the same bytes give the
+  same failure, and the model is asked again when the file is
+  another. Since the same day the engine gives `Error::Image` only
+  for what the bytes say: a picture that it did not read for
+  memory is `Error::Embedding`, which ends the run before anything
+  of the file is published, so its record and its bytes of before
+  stay and the next run reads it
+  ([embedding](embedding.md)). Rejected: to draw the picture in the
+  reader, before the run embeds, which needs a crate that draws
+  pictures and would say of a file what the reader of llama.cpp may
+  still read otherwise. Waits for review.
 - **A picture that was not embedded is read by the next run whatever
   its sum says** (2026-12-15). A picture is read twice, at the
   listing and at its turn, and one that went away or had other bytes

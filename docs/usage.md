@@ -9,7 +9,7 @@ aildb search FILE (-q QUERY | -x NUMBERS) [-k N] [-f FILTER]... [-p N | -r SHARE
 aildb index DIRECTORY [-m MODEL] [OPTIONS]
 aildb search DIRECTORY --text WORDS [--stale] [OPTIONS]
 aildb mcp (-d DIRECTORY | -s FILE [-m MODEL]) [OPTIONS]
-aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [--projector FILE] [--image FILE]... [TEXT]...
+aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [--projector FILE] [--image-tokens N] [--image FILE]... [TEXT]...
 aildb devices
 aildb check FILE
 aildb compact FILE
@@ -227,7 +227,8 @@ or the file of an index: [mcp.md](mcp.md).
 `aildb embed -m MODEL` prints the embedding of each text, and with
 the projector of a model of images that of each image, computed by
 the engine in the executable from a model file. Its options, its lines
-and its failures, which are status 7, are in
+and its failures, which are status 7, and status 3 for an image that
+the engine cannot read as a picture, are in
 [embedding.md](embedding.md#aildb-embed).
 
 ## check

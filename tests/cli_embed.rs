@@ -174,6 +174,27 @@ fn the_devices_of_the_engine() {
     assert_eq!(listed.out.lines().count(), devices.len());
 }
 
+/// A file of JPEG that ends after its frame, and one that ends a
+/// byte before, are no pictures: the command has status 3 and
+/// prints no vector of either.
+#[cfg(feature = "fake-embedder")]
+#[test]
+fn a_file_of_jpeg_that_ends_in_its_frame_is_status_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let frame = common::jpeg_head(64, 48, 0xC0, 8);
+    let mut cut = frame.clone();
+    cut.pop();
+    for (name, bytes, why) in [
+        ("frame.jpg", &frame, "before a scan of it begins"),
+        ("cut.jpg", &cut, "it ends in its frame"),
+    ] {
+        let at = common::write(dir.path(), name, bytes);
+        let r = embed(&["-m", "fake-images:16", "--image", at.to_str().unwrap()]);
+        assert_eq!((r.code, r.out.as_str()), (Some(3), ""), "{name}: {}", r.err);
+        assert!(r.err.contains(why), "{}", r.err);
+    }
+}
+
 #[cfg(feature = "fake-embedder")]
 #[test]
 fn a_line_for_each_image_after_the_texts() {
@@ -219,6 +240,67 @@ fn a_line_for_each_image_after_the_texts() {
     assert_eq!(r.code, Some(4), "{}", r.err);
     assert!(r.err.contains("none.png"), "{}", r.err);
     assert_eq!(r.out, "");
+    // the most tokens of an image: the engine of the tests embeds
+    // that many of the words of an image, so one of more words has
+    // another vector for a smaller number, and one of fewer has not
+    let mut long = common::png_head(8, 8);
+    for i in 0..80 {
+        long.extend_from_slice(format!(" word{i} ").as_bytes());
+    }
+    let long_at = common::write(dir.path(), "long.png", &long);
+    let long_at = long_at.to_str().unwrap();
+    let with = |tokens: &[&str], file: &str| {
+        let mut args = vec!["-m", "fake-images:64"];
+        args.extend(tokens);
+        args.extend(["--image", file]);
+        let r = embed(&args);
+        assert_eq!((r.err.as_str(), r.code), ("", Some(0)));
+        r.out
+    };
+    assert_eq!(
+        with(&[], long_at),
+        with(&["--image-tokens", "576"], long_at)
+    );
+    assert_ne!(with(&[], long_at), with(&["--image-tokens", "64"], long_at));
+    assert_eq!(
+        with(&[], zebra_at),
+        with(&["--image-tokens", "64"], zebra_at)
+    );
+    // a number that is not 64 to 4096 is no argument of the command
+    for bad in ["63", "4097", "0", "many"] {
+        let r = embed(&["-m", "fake-images:64", "--image-tokens", bad, "a text"]);
+        assert_eq!((r.code, r.out.as_str()), (Some(2), ""), "{bad}");
+    }
+    // an image that the engine cannot read is an input that is not
+    // valid, said by its file after the lines of what was embedded
+    // before it; one that the model fails on is of the engine
+    let mut bad = common::png_head(8, 8);
+    bad.extend_from_slice(b" unreadable-picture ");
+    let bad_at = common::write(dir.path(), "bad.png", &bad);
+    let r = embed(&[
+        "-m",
+        "fake-images:16",
+        "--image",
+        zebra_at,
+        "--image",
+        bad_at.to_str().unwrap(),
+        "--image",
+        nail_at,
+    ]);
+    assert_eq!(r.code, Some(3), "{}", r.err);
+    assert_eq!(r.out.lines().count(), 1);
+    assert!(r.err.contains("bad.png: "), "{}", r.err);
+    assert!(r.err.contains("cannot read the image"), "{}", r.err);
+    let mut failing = common::png_head(8, 8);
+    failing.extend_from_slice(b" fail-embedding ");
+    let failing_at = common::write(dir.path(), "failing.png", &failing);
+    let r = embed(&[
+        "-m",
+        "fake-images:16",
+        "--image",
+        failing_at.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, Some(7), "{}", r.err);
 }
 
 /// With a model of images and its projector:
@@ -320,6 +402,43 @@ fn a_model_of_images() {
             }
         }
     }
+    // a picture of 448 by 448 points is 256 tokens of this model:
+    // made 64 at most it has another vector, which is still near the
+    // one of the picture as it is
+    let large = common::png_file(448, 448, |x, y| {
+        let (dx, dy) = (i64::from(x) - 224, i64::from(y) - 224);
+        if dx * dx + dy * dy < 160 * 160 {
+            [220, 20, 20]
+        } else {
+            WHITE
+        }
+    });
+    let large = common::write(dir.path(), "large.png", &large);
+    let large = large.to_str().unwrap();
+    let of = |tokens: &[&str]| {
+        let mut args = vec!["-m", &model, "--projector", &projector, "--device", "cpu"];
+        args.extend(tokens);
+        args.extend(["--image", large]);
+        let r = embed(&args);
+        assert_eq!((r.err.as_str(), r.code), ("", Some(0)));
+        let v: serde_json::Value = serde_json::from_str(r.out.trim()).unwrap();
+        let v: Vec<f64> = v["vector"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect();
+        let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        v.iter().map(|x| x / length).collect::<Vec<f64>>()
+    };
+    let (whole, asked, fewer) = (
+        of(&[]),
+        of(&["--image-tokens", "576"]),
+        of(&["--image-tokens", "64"]),
+    );
+    assert_eq!(whole, asked);
+    let cosine: f64 = whole.iter().zip(&fewer).map(|(a, b)| a * b).sum();
+    assert!(cosine < 0.9999 && cosine > 0.5, "{cosine}");
     // a file that is no picture, and a model without its projector
     let bad = common::write(dir.path(), "bad.png", b"no picture");
     let r = embed(&[
@@ -332,7 +451,24 @@ fn a_model_of_images() {
         "--image",
         bad.to_str().unwrap(),
     ]);
-    assert_eq!(r.code, Some(7));
+    // which is an input that is not valid, and no failure of the model
+    assert_eq!(r.code, Some(3));
+    assert!(r.err.contains("bad.png: "), "{}", r.err);
+    assert!(r.err.contains("could not read an image"), "{}", r.err);
+    // nor is a file that has the head of a picture and none of its
+    // points
+    let cut = common::write(dir.path(), "cut.png", &common::png_head(224, 224));
+    let r = embed(&[
+        "-m",
+        &model,
+        "--projector",
+        &projector,
+        "--device",
+        "cpu",
+        "--image",
+        cut.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, Some(3));
     assert!(r.err.contains("could not read an image"), "{}", r.err);
     let r = embed(&["-m", &model, "--device", "cpu", "--image", &files[0]]);
     assert_eq!(r.code, Some(7));
@@ -475,4 +611,287 @@ fn a_model_file_and_texts_of_many_runs() {
             "the text {i} alone and with the others: {near}"
         );
     }
+}
+
+/// A picture is read by the engine alone, whatever the machine has:
+/// the reader of pictures of llama.cpp went on, for bytes that it
+/// made no picture of, to start `ffprobe` and `ffmpeg` if the `PATH`
+/// had them, and took what they made of the bytes, so a picture
+/// that ends before its last chunk was embedded on a machine with
+/// FFmpeg and refused on one without. Here the `PATH` has two
+/// programs of those names that write a line when they are started,
+/// and then it has none: the same bytes end the command the same
+/// way, and no program was started. It needs the two files of a
+/// model of images, as `a_model_of_images`, and the scripts are of
+/// Unix.
+#[cfg(all(feature = "llama", unix))]
+#[test]
+#[ignore = "needs a model of images and its projector, named by AILDB_TEST_MODEL and AILDB_TEST_PROJECTOR"]
+fn a_picture_is_read_without_the_programs_of_the_machine() {
+    use std::os::unix::fs::PermissionsExt;
+    let model = std::env::var("AILDB_TEST_MODEL").expect("AILDB_TEST_MODEL names no model file");
+    let Ok(projector) = std::env::var("AILDB_TEST_PROJECTOR") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let whole = common::png_file(256, 256, |x, y| [x as u8, y as u8, (x ^ y) as u8]);
+    // without its last chunk, `IEND`, of 12 bytes
+    let cut = &whole[..whole.len() - 12];
+    let whole = common::write(dir.path(), "whole.png", &whole);
+    let cut = common::write(dir.path(), "cut.png", cut);
+    // the programs, which say that they were started
+    let tools = dir.path().join("tools");
+    let none = dir.path().join("none");
+    std::fs::create_dir(&tools).unwrap();
+    std::fs::create_dir(&none).unwrap();
+    let started = dir.path().join("started");
+    for name in ["ffmpeg", "ffprobe"] {
+        let file = tools.join(name);
+        let script = format!(
+            "#!/bin/sh\necho {name} >> '{}'\nexit 1\n",
+            started.display()
+        );
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = |path: &std::path::Path, image: &std::path::Path| {
+        let args: Vec<&std::ffi::OsStr> = [
+            "embed".as_ref(),
+            "-m".as_ref(),
+            model.as_ref(),
+            "--projector".as_ref(),
+            projector.as_ref(),
+            "--device".as_ref(),
+            "cpu".as_ref(),
+            "--image".as_ref(),
+            image.as_os_str(),
+        ]
+        .to_vec();
+        common::aildb_env(&args, &[("PATH", path.to_str().unwrap())])
+    };
+    // the picture that is cut is none on either machine
+    let (with, without) = (run(&tools, &cut), run(&none, &cut));
+    assert_eq!(with.code, Some(3), "{}", with.err);
+    assert!(with.err.contains("cut.png: "), "{}", with.err);
+    assert!(with.err.contains("could not read an image"), "{}", with.err);
+    assert_eq!((&with.out, &with.err), (&without.out, &without.err));
+    assert_eq!(without.code, Some(3));
+    // and the whole one has the same vector on both
+    let (with, without) = (run(&tools, &whole), run(&none, &whole));
+    assert_eq!((with.err.as_str(), with.code), ("", Some(0)));
+    assert_eq!((&with.out, without.code), (&without.out, Some(0)));
+    assert!(with.out.starts_with("{\"vector\":["), "{}", with.out);
+    assert!(!started.exists(), "{:?}", std::fs::read_to_string(&started));
+}
+
+/// A picture of PNG whose packed points begin with a block of a kind
+/// that there is not: the reader of pictures of llama.cpp gives no
+/// picture and no reason for it, as it does when it has no memory,
+/// and the engine asks the bytes which it was. The command ends with
+/// status 3, as for any image that cannot be read, and a run of the
+/// index says the file among `skipped` and has the record of the
+/// text beside it; the picture as it was before is embedded. It
+/// needs the two files of a model of images, as `a_model_of_images`.
+#[cfg(feature = "llama")]
+#[test]
+#[ignore = "needs a model of images and its projector, named by AILDB_TEST_MODEL and AILDB_TEST_PROJECTOR"]
+fn a_picture_that_the_reader_gives_up_without_a_reason_is_no_failure_of_the_engine() {
+    let model = std::env::var("AILDB_TEST_MODEL").expect("AILDB_TEST_MODEL names no model file");
+    let Ok(projector) = std::env::var("AILDB_TEST_PROJECTOR") else {
+        return;
+    };
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir(&dir).unwrap();
+    let whole = common::png_file(64, 48, |x, y| [x as u8 * 4, y as u8 * 5, 90]);
+    let whole = common::write(top.path(), "whole.png", &whole);
+    let bad = common::png_of_no_block(&std::fs::read(&whole).unwrap());
+    let card = common::write(&dir, "card.png", &bad);
+    common::write(&dir, "notes.txt", b"a giraffe is tall\n");
+    let with = ["-m", &model, "--projector", &projector, "--device", "cpu"];
+    let image = |file: &std::path::Path| {
+        let mut args = with.to_vec();
+        args.extend(["--image", file.to_str().unwrap()]);
+        embed(&args)
+    };
+    let r = image(&whole);
+    assert_eq!((r.err.as_str(), r.code), ("", Some(0)));
+    let r = image(&card);
+    assert_eq!(r.code, Some(3), "{}", r.err);
+    assert!(r.err.contains("card.png: "), "{}", r.err);
+    assert!(r.err.contains("no stream of DEFLATE"), "{}", r.err);
+    // a run of the index, and the one after it
+    for _ in 0..2 {
+        let mut args: Vec<&std::ffi::OsStr> = vec!["index".as_ref(), dir.as_os_str()];
+        args.extend(with.iter().map(std::ffi::OsStr::new));
+        let ceiling = top.path().to_str().unwrap();
+        let r = common::aildb_env(&args, &[("GIT_CEILING_DIRECTORIES", ceiling)]);
+        assert_eq!(r.code, Some(0), "{}", r.err);
+        let line: serde_json::Value = serde_json::from_str(r.out.lines().last().unwrap()).unwrap();
+        assert_eq!((&line["records"], &line["files"]), (&1.into(), &2.into()));
+        assert_eq!(line["skipped"][0]["path"], "card.png");
+        assert_eq!(line["skipped"].as_array().unwrap().len(), 1);
+    }
+}
+
+/// A picture of JPEG whose tables say a length of one byte less than
+/// they have, with the tables before the frame and between the
+/// frame and the scan. For the second the reader of pictures of
+/// llama.cpp ends at the table without a failure and gives the
+/// points of no scan, of which a vector was made: the engine asks
+/// the bytes first. The pictures of the two orders have one vector,
+/// as have those with other segments that a reader takes; each of
+/// the four files ends the command with status 3, and a run of the
+/// index has a record of the two pictures and of the text and says
+/// the four among `skipped`, as the run after it does. It needs the
+/// two files of a model of images, as `a_model_of_images`.
+#[cfg(feature = "llama")]
+#[test]
+#[ignore = "needs a model of images and its projector, named by AILDB_TEST_MODEL and AILDB_TEST_PROJECTOR"]
+fn a_picture_of_jpeg_with_tables_of_another_length_is_no_picture_in_either_order() {
+    let model = std::env::var("AILDB_TEST_MODEL").expect("AILDB_TEST_MODEL names no model file");
+    let Ok(projector) = std::env::var("AILDB_TEST_PROJECTOR") else {
+        return;
+    };
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir(&dir).unwrap();
+    let p = common::jpeg_parts();
+    let orders = |quantization: &[u8], huffman: &[u8]| {
+        [
+            common::jpeg_of(&[&p.application, quantization, huffman, &p.frame, &p.scan]),
+            common::jpeg_of(&[&p.application, &p.frame, quantization, huffman, &p.scan]),
+        ]
+    };
+    let with = ["-m", &model, "--projector", &projector, "--device", "cpu"];
+    let image = |file: &std::path::Path| {
+        let mut args = with.to_vec();
+        args.extend(["--image", file.to_str().unwrap()]);
+        embed(&args)
+    };
+    let [before, after] = orders(&p.quantization, &p.huffman);
+    // segments that a reader takes between the frame and the scan:
+    // an interval of no block, a comment, bytes of 0xFF before a
+    // marker, and each table of Huffman codes in a segment of its own
+    let segment = |marker: u8, body: &[u8]| {
+        let mut out = vec![0xFF, marker];
+        out.extend_from_slice(&(body.len() as u16 + 2).to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    };
+    let mut filled = vec![0xFF, 0xFF];
+    filled.extend_from_slice(&segment(0xC4, &p.huffman[4..23]));
+    let others = common::jpeg_of(&[
+        &p.application,
+        &p.frame,
+        &segment(0xDD, &[0, 0]),
+        &p.quantization,
+        &segment(0xFE, b"a comment"),
+        &filled,
+        &segment(0xC4, &p.huffman[23..]),
+        &p.scan,
+    ]);
+    let mut vectors = Vec::new();
+    for (name, bytes) in [
+        ("before.jpg", &before),
+        ("after.jpg", &after),
+        ("others.jpg", &others),
+    ] {
+        let r = image(&common::write(&dir, name, bytes));
+        assert_eq!((r.err.as_str(), r.code), ("", Some(0)), "{name}");
+        vectors.push(r.out);
+    }
+    assert_eq!(vectors[0], vectors[1]);
+    assert_eq!(vectors[0], vectors[2]);
+    std::fs::remove_file(dir.join("others.jpg")).unwrap();
+    let less = [
+        (
+            "quantization",
+            orders(&common::jpeg_shorter(&p.quantization, 1), &p.huffman),
+        ),
+        (
+            "huffman",
+            orders(&p.quantization, &common::jpeg_shorter(&p.huffman, 1)),
+        ),
+    ];
+    for (table, [before, after]) in &less {
+        for (order, bytes) in [("before", before), ("after", after)] {
+            let name = format!("{order}-{table}.jpg");
+            let r = image(&common::write(&dir, &name, bytes));
+            assert_eq!(r.code, Some(3), "{name}: {}", r.err);
+            assert_eq!(r.out, "", "{name}");
+            assert!(
+                r.err.contains("another length than its segment says"),
+                "{}",
+                r.err
+            );
+        }
+    }
+    // a file that ends after its frame, and one that ends a byte
+    // before: the reader reads the byte that is not there as 0 and
+    // gives the points of no scan for both
+    let frame = common::jpeg_head(64, 48, 0xC0, 8);
+    let mut cut = frame.clone();
+    cut.pop();
+    for (name, bytes, why) in [
+        ("frame.jpg", &frame, "before a scan of it begins"),
+        ("cut.jpg", &cut, "it ends in its frame"),
+    ] {
+        let r = image(&common::write(top.path(), name, bytes));
+        assert_eq!(r.code, Some(3), "{name}: {}", r.err);
+        assert_eq!(r.out, "", "{name}");
+        assert!(r.err.contains(why), "{}", r.err);
+    }
+    common::write(&dir, "notes.txt", b"a giraffe is tall\n");
+    for run in 0..2 {
+        let mut args: Vec<&std::ffi::OsStr> = vec!["index".as_ref(), dir.as_os_str()];
+        args.extend(with.iter().map(std::ffi::OsStr::new));
+        let ceiling = top.path().to_str().unwrap();
+        let r = common::aildb_env(&args, &[("GIT_CEILING_DIRECTORIES", ceiling)]);
+        assert_eq!(r.code, Some(0), "{}", r.err);
+        let line: serde_json::Value = serde_json::from_str(r.out.lines().last().unwrap()).unwrap();
+        assert_eq!((&line["records"], &line["files"]), (&3.into(), &7.into()));
+        assert_eq!(line["embedded"], if run == 0 { 3 } else { 0 });
+        let said: Vec<&str> = line["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "after-huffman.jpg",
+                "after-quantization.jpg",
+                "before-huffman.jpg",
+                "before-quantization.jpg"
+            ]
+        );
+    }
+    // the records that are published
+    let words: [&std::ffi::OsStr; 8] = [
+        "search".as_ref(),
+        dir.as_os_str(),
+        "--text".as_ref(),
+        "a grey board of squares".as_ref(),
+        "--device".as_ref(),
+        "cpu".as_ref(),
+        "-k".as_ref(),
+        "10".as_ref(),
+    ];
+    let ceiling = top.path().to_str().unwrap();
+    let r = common::aildb_env(&words, &[("GIT_CEILING_DIRECTORIES", ceiling)]);
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    let mut names: Vec<String> = r
+        .out
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["after.jpg", "before.jpg", "notes.txt:1-1"]);
 }

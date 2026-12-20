@@ -401,6 +401,124 @@ pub fn jpeg_head(width: u16, height: u16, frame: u8, bits: u8) -> Vec<u8> {
     out
 }
 
+/// The beginning of a picture of JPEG as `jpeg_head` gives it, with
+/// the head of a scan of its three parts after the frame: what a
+/// test puts after it is where the scan would be, which the engine
+/// of the tests embeds the words of. Without the scan the bytes are
+/// those of a file that ends before one, which is no picture
+/// (`embed::check`).
+#[allow(dead_code)]
+pub fn jpeg_begun(width: u16, height: u16, frame: u8, bits: u8) -> Vec<u8> {
+    let mut out = jpeg_head(width, height, frame, bits);
+    out.extend_from_slice(&[0xFF, 0xDA, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0]);
+    out
+}
+
+/// The segments of a small picture of JPEG that a reader makes
+/// points of: 64 by 48 points of one part, grey, in blocks of 8 by
+/// 8 that are dark and light in turn. Each is whole, with its
+/// marker and its length, and `jpeg_of` puts them in a file in the
+/// order a test gives them.
+#[allow(dead_code)]
+pub struct JpegParts {
+    /// What an application wrote: the segment of JFIF.
+    pub application: Vec<u8>,
+    /// One table of quantization of 64 numbers of a byte, a segment
+    /// whose length is 67.
+    pub quantization: Vec<u8>,
+    /// Two tables of Huffman codes in one segment, of two codes and
+    /// of one: its length is 39.
+    pub huffman: Vec<u8>,
+    /// The frame, of the usual kind.
+    pub frame: Vec<u8>,
+    /// The head of the one scan and the bytes of it.
+    pub scan: Vec<u8>,
+}
+
+#[allow(dead_code)]
+pub fn jpeg_parts() -> JpegParts {
+    let segment = |marker: u8, body: &[u8]| {
+        let mut out = vec![0xFF, marker];
+        out.extend_from_slice(&(body.len() as u16 + 2).to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    };
+    let mut quantization = vec![0u8];
+    quantization.extend_from_slice(&[8; 64]);
+    // the table 0 of the first numbers of a block: the code `0` for
+    // no change and `10` for a change of 7 bits. And the table 0 of
+    // the others: the code `0` for the end of the block
+    let mut huffman = vec![0x00, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
+    huffman.extend_from_slice(&[0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // 8 bits, 48 lines of 64 points, one part: its name 1, one
+    // sample for a point, the table of quantization 0
+    let frame = [8, 0, 48, 0, 64, 1, 1, 0x11, 0];
+    // the bits of the 48 blocks: the first number of a block is 0
+    // or 100, which is the change from the block before, and no
+    // other number follows it
+    let mut bits: Vec<bool> = Vec::new();
+    let mut before = 0i32;
+    for block in 0..48 {
+        let now = if (block / 8 + block % 8) % 2 == 0 {
+            0
+        } else {
+            100
+        };
+        let change = now - before;
+        before = now;
+        if change == 0 {
+            bits.push(false);
+        } else {
+            bits.extend_from_slice(&[true, false]);
+            // a change below zero is written as one less, in 7 bits
+            let written = if change < 0 { change + 127 } else { change };
+            bits.extend((0..7).rev().map(|bit| written >> bit & 1 == 1));
+        }
+        bits.push(false);
+    }
+    while !bits.len().is_multiple_of(8) {
+        bits.push(true);
+    }
+    let mut scan = segment(0xDA, &[1, 1, 0x00, 0, 63, 0]);
+    for byte in bits.chunks(8) {
+        let byte = byte.iter().fold(0u8, |all, bit| all << 1 | u8::from(*bit));
+        scan.push(byte);
+        // a byte of 0xFF in a scan is followed by one of zero
+        if byte == 0xFF {
+            scan.push(0);
+        }
+    }
+    JpegParts {
+        application: segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"),
+        quantization: segment(0xDB, &quantization),
+        huffman: segment(0xC4, &huffman),
+        frame: segment(0xC0, &frame),
+        scan,
+    }
+}
+
+/// A file of JPEG of these segments, between the marker that begins
+/// a picture and the one that ends it.
+#[allow(dead_code)]
+pub fn jpeg_of(segments: &[&[u8]]) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8];
+    for segment in segments {
+        out.extend_from_slice(segment);
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+/// The segment with the length it says made less by `less`, and
+/// every byte of it as it was.
+#[allow(dead_code)]
+pub fn jpeg_shorter(segment: &[u8], less: u16) -> Vec<u8> {
+    let mut out = segment.to_vec();
+    let length = u16::from_be_bytes([out[2], out[3]]) - less;
+    out[2..4].copy_from_slice(&length.to_be_bytes());
+    out
+}
+
 /// A picture of PNG of this width and height whose points are what
 /// `point` gives, red, green and blue, for the column and the row of
 /// each. Its bytes are not packed to fewer, so no code packs them.
@@ -444,5 +562,24 @@ pub fn png_file(width: u32, height: u32, point: impl Fn(u32, u32) -> [u8; 3]) ->
     chunk(&mut out, b"IHDR", &head);
     chunk(&mut out, b"IDAT", &packed);
     chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// A picture of PNG that is none: `png`, a file as `png_file` makes
+/// it, whose packed points begin with a block of the kind 3, which
+/// no stream of DEFLATE has. The byte after the two that begin the
+/// stream of zlib says the kind of the first block, and the sum of
+/// the chunk is computed again, so nothing but the stream is wrong.
+#[allow(dead_code)]
+pub fn png_of_no_block(png: &[u8]) -> Vec<u8> {
+    let mut out = png.to_vec();
+    // the head of 8 bytes, the chunk `IHDR` of 25, and the length
+    // and the name of the chunk `IDAT`
+    let at = 8 + 25;
+    assert_eq!(&out[at + 4..at + 8], b"IDAT");
+    let length = u32::from_be_bytes([out[at], out[at + 1], out[at + 2], out[at + 3]]) as usize;
+    out[at + 8 + 2] |= 6;
+    let sum = aildb::format::bytes::crc(&out[at + 4..at + 8 + length]);
+    out[at + 8 + length..at + 12 + length].copy_from_slice(&sum.to_be_bytes());
     out
 }

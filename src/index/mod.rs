@@ -67,6 +67,9 @@ pub struct Options {
     pub store: Option<bool>,
     pub groups: Option<bool>,
     pub integers: Option<bool>,
+    /// How the engine is asked to run, which is not kept, but for
+    /// `image_tokens`, the most tokens of a picture: it is of the
+    /// configuration, and `None` is what the index has, or 576.
     pub engine: embed::Options,
     /// Set by whoever wants the run to end: it then ends before its
     /// next part, with what it published kept.
@@ -111,7 +114,8 @@ pub struct Summary {
     /// The files of the index of a format that has a reader of which
     /// the reader could read nothing, by their path, whichever run
     /// read them: the index has no record of them, and they are
-    /// counted in `passed_over` by the run that reads them.
+    /// counted in `passed_over` by the run that reads them. A
+    /// picture that the engine could not read is one of them.
     pub skipped: Vec<Skipped>,
 }
 
@@ -472,6 +476,8 @@ fn configure(old: Option<&Config>, options: &Options) -> Result<Config> {
             .clone()
             .unwrap_or_else(|| old.map(|c| kept(c).clone()).unwrap_or_default())
     };
+    let image_tokens =
+        embed::image_tokens(options.engine.image_tokens.or(old.map(|c| c.image_tokens)))?;
     Ok(Config {
         model,
         model_sha256,
@@ -480,6 +486,7 @@ fn configure(old: Option<&Config>, options: &Options) -> Result<Config> {
         projector,
         projector_bytes,
         projector_modified,
+        image_tokens,
         document_prefix: text(&options.document_prefix, |c| &c.document_prefix),
         query_prefix: text(&options.query_prefix, |c| &c.query_prefix),
         limits,
@@ -606,6 +613,42 @@ fn without_image(manifest: &Manifest, rules: &Rules, config: &Config) -> u64 {
         .count() as u64
 }
 
+/// Why a file is said among those that were not read when the
+/// engine could not read it as a picture: what the engine said, as
+/// a line for a person that follows the path.
+fn unread_picture(why: &str) -> String {
+    format!("it begins as a picture and is not read as one: {why}")
+}
+
+/// Whether a text that is read in parts, and that was read with the
+/// sum `sha256`, is cut otherwise than the reader of texts cut it
+/// before its number 3: the file is read for the chunks of each of
+/// the two cuts, of which none is held, and their lines and lengths
+/// are summed and compared. A file that is another by then is said to be cut
+/// otherwise, and is read again by the run that embeds it.
+fn recut_long(file: &Path, limits: Limits, sha256: &str) -> Result<bool> {
+    let lines = |least: usize| -> Result<Option<(chunk::Streamed, String)>> {
+        let from = match std::fs::File::open(file) {
+            Ok(from) => from,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(Error::io(format!("cannot read {}", file.display()), e)),
+        };
+        let mut sum = Sha256::new();
+        let read = chunk::stream_with(from, file, limits, least, &mut |c| {
+            sum.update((c.start as u64).to_le_bytes());
+            sum.update((c.end as u64).to_le_bytes());
+            sum.update((c.text.len() as u64).to_le_bytes());
+            Ok(true)
+        })?;
+        let sum = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Some((read, sum)))
+    };
+    let (Some(now), Some(before)) = (lines(chunk::LEAST_WORDS)?, lines(0)?) else {
+        return Ok(true);
+    };
+    Ok(now.0.sha256 != sha256 || before.0.sha256 != sha256 || now.1 != before.1)
+}
+
 /// What a picture counts as among the chunks of a batch: a run
 /// publishes after 16 pictures or so, since a picture takes a model
 /// as long as many chunks of text.
@@ -648,6 +691,10 @@ struct Part<'a, 'e> {
     /// bytes the run had read, which have no record.
     dir: &'a Path,
     missed: Vec<String>,
+    /// The paths of the pictures that the engine could not read,
+    /// each with why: they have no record, and the model was not
+    /// asked for them.
+    unread: Vec<(String, String)>,
 }
 
 impl Part<'_, '_> {
@@ -760,11 +807,20 @@ impl Part<'_, '_> {
                         }
                     };
                     at += 1;
-                    match bytes {
-                        Some(bytes) => engine.embed_images(&[&bytes]).map_err(|e| match e {
-                            Error::Embedding(why) => Error::Embedding(format!("{path}: {why}")),
-                            other => other,
-                        })?,
+                    match bytes.map(|bytes| engine.embed_images(&[&bytes])) {
+                        Some(Ok(got)) => got,
+                        // the head of the file said a picture, and
+                        // the engine makes none of its bytes: the
+                        // file is said and the run goes on
+                        Some(Err(Error::Image(why))) => {
+                            kept[at - 1] = false;
+                            self.unread.push((path.to_string(), unread_picture(&why)));
+                            continue;
+                        }
+                        Some(Err(Error::Embedding(why))) => {
+                            return Err(Error::Embedding(format!("{path}: {why}")));
+                        }
+                        Some(Err(other)) => return Err(other),
                         None => {
                             kept[at - 1] = false;
                             self.missed.push(path.to_string());
@@ -1016,9 +1072,24 @@ pub fn run_with(
             .collect(),
         false => BTreeSet::new(),
     };
+    // a text was cut at every blank line that found a chunk half
+    // full by the reader of texts before its number 3, and is cut
+    // there now only if the chunk has a least number of words: every
+    // file that has records and that may be one the reader of texts
+    // gave the chunks of is read, and one that is cut otherwise than
+    // it was is embedded again, the others keep their records. An
+    // index of the number 3 is read so too: a run of that number
+    // that ended before its last batch may have left a text as it
+    // was cut before with nothing that says so, and the texts it has
+    // cut already are embedded once more if the two cuts differ
+    let recut = rules.readers.get(extract::Text.format()).copied() < Some(4);
     let readers = extract::versions();
     touched |= old.is_some() && rules.readers != readers;
     rules.readers = readers;
+    // whether the list is written as of other rules or readers than
+    // it had: the first batch of the run publishes it so, for every
+    // file, also those whose turn has not come
+    let upgraded = touched;
 
     let listed = tree::list(dir)?;
     summary.git = listed.git;
@@ -1072,10 +1143,26 @@ pub fn run_with(
         let mut stale = rules.stale.contains(&entry.path);
         let look = look.contains(&entry.path);
         let as_text = texts.contains(&entry.path);
+        let file = dir.join(&entry.path);
+        // whether it is read for how the reader of texts cuts it
+        // now: not one that begins as a file of another reader does,
+        // which is not read whole to find that it is none. But one
+        // that begins as a PDF file: what it begins with is a text
+        // too, and the reader of texts gave its chunks if it could
+        // not be read as a PDF file, so it is read, and embedded
+        // again only if that reader gives its chunks now
+        let recut = recut
+            && !stale
+            && known.is_some_and(|k| k.chunks > 0)
+            && (!extract::named(&entry.path) || {
+                let format = extract::reader(&entry.path, &extract::first(&file)).format();
+                format == extract::Text.format() || format == extract::Pdf.format()
+            });
         if let Some(k) = known
             && !stale
             && !look
             && !as_text
+            && !recut
             && !lacks(&entry.path, k)
             && k.bytes == entry.bytes
             && k.modified == entry.modified
@@ -1095,7 +1182,6 @@ pub fn run_with(
         let mut places = Vec::new();
         let mut unread = Vec::new();
         let mut format = extract::Text.format();
-        let file = dir.join(&entry.path);
         // a text of more bytes than are read at once is read in
         // parts, here for its sum and the number of its chunks, and
         // once more when its turn to be embedded comes
@@ -1137,7 +1223,11 @@ pub fn run_with(
                 filed.bytes = read.bytes;
                 filed.sha256 = read.sha256;
                 counted = read.chunks;
-                if as_text {
+                // read once more as it was cut before, if the first
+                // reading does not say already that it is embedded
+                // again: the chunks of the two are compared by their
+                // lines, of which none is held
+                if as_text || (recut && recut_long(&file, config.limits, &filed.sha256)?) {
                     // until its records are published again
                     stale = true;
                     rules.stale.insert(entry.path.clone());
@@ -1167,7 +1257,14 @@ pub fn run_with(
             // a file that the reader of texts gives the chunks of:
             // the bytes alone do not say it, since a PDF file may
             // have no byte that a text has not
-            if as_text
+            // and a text that is cut otherwise than it was: the two
+            // cuts are compared before the reader is asked, which
+            // for a file of another format is its whole reading
+            let cut_again = recut
+                && chunk::text(&bytes).is_some_and(|text| {
+                    chunk::cut_with(text, config.limits, 0) != chunk::cut(text, config.limits)
+                });
+            if (as_text || cut_again)
                 && !stale
                 && extract::extract(&entry.path, &bytes, config.limits)
                     .is_ok_and(|read| read.is_some_and(|r| r.format == extract::Text.format()))
@@ -1243,6 +1340,17 @@ pub fn run_with(
             None => summary.added += 1,
         }
         summary.passed_over += u64::from(counted == 0);
+        // a file that is another than the index has it is not
+        // looked at for what the older rules and readers left of
+        // it: the two cuts above are of the bytes it has now, not
+        // of those its records are of. If the run ends before the
+        // batch of the file is published and the file is then
+        // again as the index has it, nothing else would say that
+        // its records are of before, so it is read again until
+        // they are published
+        if upgraded && known.is_some() {
+            rules.stale.insert(entry.path.clone());
+        }
         todo.push(Todo {
             path: entry.path.clone(),
             filed,
@@ -1294,7 +1402,12 @@ pub fn run_with(
     // new file needs the dimension
     let embeds = todo.iter().any(|t| t.filed.chunks > 0);
     let mut owned: Box<dyn Embedder>;
-    let given = given.filter(|g| g.model_sha256 == config.model_sha256);
+    // an engine that makes a picture another number of tokens than
+    // the index has is not one of this configuration
+    let given = given.filter(|g| {
+        g.model_sha256 == config.model_sha256
+            && (!config.images() || g.engine.image_tokens() == config.image_tokens)
+    });
     let mut engine: Option<&mut dyn Embedder> =
         match (given, embeds || matches!(held, Held::New(_))) {
             (Some(g), _) => Some(g.engine),
@@ -1438,6 +1551,7 @@ pub fn run_with(
             files,
             dir,
             missed: Vec::new(),
+            unread: Vec::new(),
         };
         let mut read_again = None;
         if end == at && at < todo.len() {
@@ -1522,6 +1636,8 @@ pub fn run_with(
             }
         }
         let lost = std::mem::take(&mut part.missed);
+        let unread: BTreeMap<String, String> =
+            std::mem::take(&mut part.unread).into_iter().collect();
         let batch = &todo[at..end];
         // the records these files had leave the index in the root that
         // gives it their new ones
@@ -1536,8 +1652,16 @@ pub fn run_with(
             // whatever its length, its time and its sum say, since it
             // may have those bytes again
             let missed = lost.contains(&t.path);
-            if missed {
+            // a picture that the engine could not read has no record
+            // either, and is said with the files that a reader could
+            // not read: its entry has the sum of its bytes, so it is
+            // read again when it is another file
+            let unread = unread.get(&t.path);
+            if missed || unread.is_some() {
                 filed.chunks = 0;
+            }
+            if unread.is_some() {
+                summary.passed_over += 1;
             }
             // the bytes of a file that has records are kept with
             // them, in the place of those the index kept of it
@@ -1554,7 +1678,7 @@ pub fn run_with(
                 true => rules.partial.remove(&t.path),
                 false => rules.partial.insert(t.path.clone(), t.unread.clone()),
             };
-            match &t.skipped {
+            match t.skipped.as_ref().or(unread) {
                 None => rules.skipped.remove(&t.path),
                 Some(why) => rules.skipped.insert(t.path.clone(), why.clone()),
             };
@@ -1679,8 +1803,13 @@ impl Texts {
     /// another model, the run loads that one, and it is then loaded
     /// here in the place of the one that was.
     pub fn refresh(&mut self, dir: &Path, engine: &embed::Options) -> Result<Summary> {
+        // a refresh asks for no other configuration than the index
+        // has, whatever the options of the engine say of a picture
         let options = Options {
-            engine: engine.clone(),
+            engine: embed::Options {
+                image_tokens: None,
+                ..engine.clone()
+            },
             ..Default::default()
         };
         let loaded = Loaded {
@@ -1700,7 +1829,9 @@ impl Texts {
             let index = Index::open(&path)?;
             state(&index.root().sections, &path)?.0
         };
-        if config.model_sha256 != self.config.model_sha256 {
+        if config.model_sha256 != self.config.model_sha256
+            || (config.images() && config.image_tokens != self.config.image_tokens)
+        {
             *self = Texts::open(dir, engine)?;
         } else {
             self.config = config;

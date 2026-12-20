@@ -542,8 +542,7 @@ the record `notes/handover.md:1-4`, the two headings the note begins
 with and no sentence, at scores of 0.28 to 0.60: three queries of a
 picture, two of a sheet and two of the note itself. A chunk of a
 few words that says nothing is near to much with this model; a
-least number of words for a chunk, or the heading kept with the
-lines under it, is to be tried (`docs/TODO.md`). `a yellow star on a
+least number of words for a chunk was tried next, and is below. `a yellow star on a
 black background` had its picture tenth, and `what to do with a
 leaking drum` its paragraph sixth, after a page of the manual. Each
 of the eight pictures was the first of the pictures for its words
@@ -552,6 +551,59 @@ but for the star.
 The originals are nearly all of that index: the pictures are not
 packed, 602 KiB each, and the index keeps them as they are. The run
 with `--store off` embeds the same records, and takes as long.
+
+### A least number of words for a chunk
+
+Since 2026-12-16 a blank line ends no chunk of a text of fewer than
+16 words ([index.md](index.md#how-a-file-is-cut)), so the two
+headings of the note are in the chunk of its first paragraph,
+`notes/handover.md:1-6`, and the directory has 29 records. On that
+day, on the same machine, processor and two files, `make eval-files`
+was run once at `341a76c`, before the change, and once with the
+sources of the commit that has this paragraph, whose report names
+the commit before it, `dc9d57d`, since the script asks git for the
+revision. The run before printed the places of the run of
+2026-12-15, every one of them:
+
+| Kind | Queries | First, before | First, after | Within 3, before | Within 3, after | Mean of 1/place, before | Mean of 1/place, after |
+|---|---|---|---|---|---|---|---|
+| a line of the text | 3 | 1 | 3 | 3 | 3 | 0.667 | 1.000 |
+| a page of the PDF file | 4 | 4 | 4 | 4 | 4 | 1.000 | 1.000 |
+| a row of a sheet | 4 | 1 | 3 | 4 | 4 | 0.625 | 0.875 |
+| a paragraph of the document | 3 | 2 | 2 | 2 | 2 | 0.722 | 0.733 |
+| a row of its table | 2 | 1 | 1 | 2 | 2 | 0.667 | 0.750 |
+| a picture | 8 | 5 | 6 | 7 | 7 | 0.762 | 0.826 |
+| all | 24 | 14 | 19 | 22 | 22 | 0.754 | 0.867 |
+
+Of the seven queries that had the two headings first, five have
+their place first now: the two of the note, two of a sheet and `an
+orange ring`. `black and white stripes` has the chunk of the
+headings and the first paragraph first still, at 0.236 where the
+headings alone were at 0.280, and its picture second; `a yellow
+star on a black background` has its picture ninth, where it was
+tenth, and a page of the manual first at 0.370. No query has a worse place than before. The
+run after made the index in 34.76 s with at most 4409044 KiB of
+memory, 5078144 bytes with the originals and 243216 with `--store
+off`, and embedded a query in 206.2 ms and searched it in 0.044 ms
+at the median; other programs ran on the machine during both runs,
+and the times of the run before are not said for that.
+
+The number 16 is not measured: the two headings are nine words, and
+every number from 10 to 18 cuts the note of this directory the same,
+which `chunk::cut_with` was asked for each number from 0 to 79; from
+19 on a paragraph of 18 words is no chunk of its own either. The
+texts in Portuguese were asked for a
+text that gets worse: `make eval-pt` with nomic-embed-text v1.5
+(`970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6`),
+chunks of 12 lines, at the same two revisions on the same day. It
+had 94 records before and 93 after, 24 of 56 queries first and 44
+in the first ten in both, 41 and then 42 in the first five, and a
+mean reciprocal rank of 0.5641 and then 0.5647: 0.8542 for the
+queries in the words of their text in both, 0.2162 and then 0.2107
+for those in other words, 0.7375 and then 0.7583 for those that are
+a code. The place of seven queries moved, by one each, up for five
+and down for two. `make eval`, on chunks of 40 lines of sources,
+was not run for it.
 
 Thirty records and 24 queries say that the path works from each
 format to its place, and are no measure of the model: the corpus was

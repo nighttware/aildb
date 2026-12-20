@@ -114,7 +114,7 @@ fn from_the_files_of_six_formats_to_a_result_and_back_to_a_file() {
     let document = docx_file(&body);
     let mut png = common::png_head(640, 480);
     png.extend_from_slice(b" sunset beach waves ");
-    let mut jpeg = common::jpeg_head(800, 600, 0xC0, 8);
+    let mut jpeg = common::jpeg_begun(800, 600, 0xC0, 8);
     jpeg.extend_from_slice(b" mountain snow summit ");
     let files: [(&str, &[u8]); 6] = [
         ("notes/warehouse.txt", &text),

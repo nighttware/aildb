@@ -77,6 +77,10 @@ enum Command {
         /// The projector of a model that embeds images, a file of GGUF
         #[arg(long, value_name = "FILE")]
         projector: Option<PathBuf>,
+        /// The most tokens of the model that an image is made, 64 to
+        /// 4096; 576 without it
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(64..=4096))]
+        image_tokens: Option<u32>,
         /// An image to embed, a file of PNG or of JPEG; the option
         /// may be given more than once, and no text is then read
         /// from the standard input
@@ -160,6 +164,10 @@ enum Command {
         /// GGUF: the pictures of the directory are then indexed
         #[arg(long, value_name = "FILE")]
         projector: Option<String>,
+        /// The most tokens of the model that a picture is made, 64 to
+        /// 4096; 576 in a new index
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(64..=4096))]
+        image_tokens: Option<u32>,
         /// What is put before the text of a chunk, as the model asks
         #[arg(long, value_name = "TEXT")]
         document_prefix: Option<String>,
@@ -305,6 +313,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             gpu_layers,
             device,
             projector,
+            image_tokens,
             image,
             texts,
         } => embed::run(
@@ -317,6 +326,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     gpu_layers,
                     device,
                     projector,
+                    image_tokens,
                 },
                 images: &image,
                 texts: &texts,
@@ -353,6 +363,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     gpu_layers,
                     device,
                     projector: None,
+                    image_tokens: None,
                 },
                 limit,
                 filters: &filter,
@@ -369,6 +380,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             directory,
             model,
             projector,
+            image_tokens,
             document_prefix,
             query_prefix,
             lines,
@@ -396,6 +408,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     gpu_layers,
                     device,
                     projector: None,
+                    image_tokens,
                 },
                 stop: None,
             },
@@ -417,6 +430,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                 gpu_layers,
                 device,
                 projector,
+                image_tokens: None,
             };
             let target = match (directory, snapshot) {
                 (Some(dir), None) => Ok(aildb::mcp::Target::Directory { dir, stale }),

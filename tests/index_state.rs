@@ -13,6 +13,7 @@ fn config() -> Config {
         projector: String::new(),
         projector_bytes: 0,
         projector_modified: 0,
+        image_tokens: 576,
         document_prefix: "search_document: ".into(),
         query_prefix: "search_query: ".into(),
         limits: Limits {
@@ -53,6 +54,37 @@ fn a_configuration_reads_back() {
         Some("models/projector é.gguf".into())
     );
     assert_eq!(c.engine(&Default::default()).projector, None);
+    // the most tokens of a picture: 576 is not written, so that an
+    // index made before the number could be asked for reads as one
+    // of 576, and another number reads back and is given to the
+    // engine
+    assert!(v.get("image_tokens").is_none());
+    assert_eq!(with.engine(&Default::default()).image_tokens, Some(576));
+    let fewer = Config {
+        image_tokens: 256,
+        ..with.clone()
+    };
+    assert_eq!(Config::decode(&fewer.encode()).unwrap(), fewer);
+    let said: serde_json::Value = serde_json::from_slice(&fewer.encode()).unwrap();
+    assert_eq!(said["image_tokens"], 256);
+    assert_eq!(said["version"], 3);
+    assert_eq!(fewer.engine(&Default::default()).image_tokens, Some(256));
+    // a number that no run may ask for is of no configuration
+    for bad in [
+        serde_json::json!(63),
+        4097.into(),
+        "256".into(),
+        (-1).into(),
+    ] {
+        let mut other = said.clone();
+        other["image_tokens"] = bad;
+        assert_eq!(
+            Config::decode(other.to_string().as_bytes())
+                .unwrap_err()
+                .status(),
+            3
+        );
+    }
     // the version 2 without its projector, and a version that is
     // not known
     let mut cut = v.clone();
@@ -64,7 +96,7 @@ fn a_configuration_reads_back() {
         3
     );
     let mut other = v;
-    other["version"] = 3.into();
+    other["version"] = 4.into();
     assert_eq!(
         Config::decode(other.to_string().as_bytes())
             .unwrap_err()
@@ -77,6 +109,92 @@ fn a_configuration_reads_back() {
         .unwrap()
         .replace("\"version\":1", "\"version\":2");
     assert_eq!(Config::decode(other.as_bytes()).unwrap_err().status(), 3);
+}
+
+/// A build of 0.4.0 from before the most tokens of a picture could
+/// be asked for, as the revision 341a76c, reads a configuration only
+/// if its member `version` is 1 or 2 (`Config::decode` there: `let
+/// with = v["version"] == json!(2); if v["version"] != json!(1) &&
+/// !with { return Err(bad()); }`), reads no member `image_tokens`
+/// and writes none. One of the version 2 with a number that is not
+/// 576 it would take, embed a picture as 576 tokens into, and write
+/// again without the number: the index would have pictures of two
+/// kinds and say 576. So the version of such a configuration is one
+/// that build refuses, and no writer of it appends to the index.
+#[test]
+fn a_build_that_knows_no_number_of_tokens_refuses_an_index_of_another() {
+    // what that build takes: the two versions it compares with
+    let taken_before = |bytes: &[u8]| {
+        let v: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        v["version"] == serde_json::json!(1) || v["version"] == serde_json::json!(2)
+    };
+    let with = Config {
+        model_sha256: format!("{}+{}", "ab".repeat(32), "cd".repeat(32)),
+        projector: "projector.gguf".into(),
+        projector_bytes: 7,
+        projector_modified: 9,
+        ..config()
+    };
+    // 576, with and without a projector, is what it reads, byte for
+    // byte what it wrote
+    assert!(taken_before(&with.encode()));
+    assert!(taken_before(&config().encode()));
+    assert!(
+        !String::from_utf8(with.encode())
+            .unwrap()
+            .contains("image_tokens")
+    );
+    // every other number of a model with its projector is refused
+    for tokens in [64, 575, 577, 4096] {
+        let other = Config {
+            image_tokens: tokens,
+            ..with.clone()
+        };
+        let bytes = other.encode();
+        assert!(!taken_before(&bytes), "{tokens}");
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            (&v["version"], &v["image_tokens"]),
+            (&3.into(), &tokens.into())
+        );
+        assert_eq!(Config::decode(&bytes).unwrap(), other);
+    }
+    // a model of texts embeds no picture, so its number is of no
+    // record: its configuration stays one that every aildb reads
+    let texts = Config {
+        image_tokens: 64,
+        ..config()
+    };
+    let v: serde_json::Value = serde_json::from_slice(&texts.encode()).unwrap();
+    assert_eq!(v["version"], 1);
+    assert_eq!(Config::decode(&texts.encode()).unwrap(), texts);
+    // the version 2 with a number, which a build of 2026-12-16
+    // wrote before the version 3 was, reads as that number, and is
+    // written as the version 3
+    let mut v: serde_json::Value = serde_json::from_slice(&with.encode()).unwrap();
+    v["image_tokens"] = 64.into();
+    let read = Config::decode(v.to_string().as_bytes()).unwrap();
+    assert_eq!(read.image_tokens, 64);
+    assert!(!taken_before(&read.encode()));
+    // and the version 2 without one reads as 576
+    assert_eq!(Config::decode(&with.encode()).unwrap().image_tokens, 576);
+}
+
+/// The engine of the tests that embeds images without a projector
+/// has the version 3 for another number too, with a projector of no
+/// name.
+#[cfg(feature = "fake-embedder")]
+#[test]
+fn the_engine_of_the_tests_has_the_version_of_its_number() {
+    let c = Config {
+        model: "fake-images:8".into(),
+        image_tokens: 64,
+        ..config()
+    };
+    assert!(c.images());
+    let v: serde_json::Value = serde_json::from_slice(&c.encode()).unwrap();
+    assert_eq!((&v["version"], &v["projector"]), (&3.into(), &"".into()));
+    assert_eq!(Config::decode(&c.encode()).unwrap(), c);
 }
 
 #[test]
@@ -99,6 +217,21 @@ fn what_makes_the_records_of_an_index_others() {
     assert!(!same(|c| c.limits.lines = 10));
     assert!(!same(|c| c.limits.bytes = 500));
     assert!(!same(|c| c.store = false));
+    // the most tokens of a picture make another vector of a picture,
+    // and nothing of a model that embeds none
+    assert!(same(|c| c.image_tokens = 256));
+    let with = Config {
+        model_sha256: format!("{}+{}", "ab".repeat(32), "cd".repeat(32)),
+        projector: "projector.gguf".into(),
+        ..config()
+    };
+    let fewer = Config {
+        image_tokens: 256,
+        ..with.clone()
+    };
+    assert!(with.same_records(&with.clone()));
+    assert!(!with.same_records(&fewer));
+    assert!(!fewer.same_records(&with));
 }
 
 #[test]

@@ -482,7 +482,7 @@ fn the_source_of_a_result_is_what_the_command_says() {
     let mut picture = common::png_head(640, 480);
     picture.extend_from_slice(b" sunset beach ");
     put(&dir, "photos/sunset.png", &picture);
-    let mut other = common::jpeg_head(800, 600, 0xC0, 8);
+    let mut other = common::jpeg_begun(800, 600, 0xC0, 8);
     other.extend_from_slice(b" mountain snow ");
     put(&dir, "photos/peak.jpg", &other);
     let given = dir.to_str().unwrap();

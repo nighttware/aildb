@@ -30,6 +30,16 @@ fn the_engine_of_texts_and_the_one_that_embeds_images_too() {
         images.embed(&["PNG zebra"], Kind::Document).unwrap()
     );
 
+    // of the words of an image it embeds the first, as many as the
+    // most tokens of an image, which are 576 if nothing else is said
+    assert_eq!(images.image_tokens(), 576);
+    let mut one = Fake::new("32", true).unwrap().with_image_tokens(1);
+    assert_eq!(one.image_tokens(), 1);
+    assert_eq!(
+        one.embed_images(&[picture]).unwrap(),
+        one.embed(&["PNG"], Kind::Document).unwrap()
+    );
+
     // what is no dimension is refused by both
     for images in [false, true] {
         assert_eq!(Fake::new("0", images).err().map(|e| e.status()), Some(7));

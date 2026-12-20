@@ -62,7 +62,8 @@ pub trait FileExtractor: Sync {
     fn format(&self) -> &'static str;
 
     /// The number of what the reader gives: a reader that gives other
-    /// chunks of the same bytes than it did has a greater one, and a
+    /// chunks of the same bytes than it did, or whose chunks the
+    /// engine embeds otherwise than it did, has a greater one, and a
     /// run then reads again the files that the format names, once
     /// (`docs/index.md`, "An index of another version").
     fn version(&self) -> u64 {
@@ -117,9 +118,17 @@ impl FileExtractor for Text {
     /// 2 since a text that has the name of a PDF file is said as a
     /// text (`language`), where it was said as `pdf`: only the files
     /// named so are read again for it, and only those that are texts
-    /// are embedded again.
+    /// are embedded again. 3 since a chunk that a blank line ends has
+    /// a least number of words (`chunk::LEAST_WORDS`): the texts are
+    /// read again for it, and only those that are cut otherwise than
+    /// they were are embedded again. 4 since a run that reads an
+    /// index of older readers keeps a file that waits for its batch
+    /// among those that are read again: a run of the number 3 that
+    /// ended before the batch of a text may have left its records as
+    /// they were cut before, which nothing in its index says, so the
+    /// texts of such an index are read for the two cuts once more.
     fn version(&self) -> u64 {
-        2
+        4
     }
 
     fn names(&self, _: &str) -> bool {
@@ -258,6 +267,17 @@ impl FileExtractor for Png {
         "png"
     }
 
+    /// 2 since the engine gives a model no picture of more tokens
+    /// than were asked for and reads the points of one itself
+    /// (`docs/embedding.md`, "A model of images"): the reader says
+    /// of a file what it said, and the vector of the same bytes may
+    /// be another, or the file one that is read now or is not. Which
+    /// pictures those are only the model says, so every file that
+    /// the format names is given to it again, once.
+    fn version(&self) -> u64 {
+        2
+    }
+
     fn names(&self, path: &str) -> bool {
         ends(path, &[".png"])
     }
@@ -291,6 +311,20 @@ pub struct Jpeg;
 impl FileExtractor for Jpeg {
     fn format(&self) -> &'static str {
         "jpeg"
+    }
+
+    /// 2 since the same day and for the same as the reader of PNG.
+    /// 3 since the engine makes no points of a file that has a
+    /// segment which cannot be read before its first scan, or no
+    /// scan (`embed::check`): an index of the number 2 may have the
+    /// record of such a file, with a vector of points that were not
+    /// read, so every file that the format names is tried again,
+    /// once. 4 since it makes none of a file that ends in its frame
+    /// or in the head of its first scan, of which an index of the
+    /// number 3 may have such a record: every file is tried again,
+    /// once.
+    fn version(&self) -> u64 {
+        4
     }
 
     fn names(&self, path: &str) -> bool {

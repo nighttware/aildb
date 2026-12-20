@@ -70,7 +70,7 @@ fn directory(dir: &Path) {
     std::fs::write(dir.join("d.docx"), document()).unwrap();
     // pictures, of which no record is made yet
     std::fs::write(dir.join("e.png"), common::png_head(640, 480)).unwrap();
-    std::fs::write(dir.join("f.jpg"), common::jpeg_head(640, 480, 0xC0, 8)).unwrap();
+    std::fs::write(dir.join("f.jpg"), common::jpeg_begun(640, 480, 0xC0, 8)).unwrap();
 }
 
 const ALL: [&str; 5] = [

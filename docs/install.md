@@ -113,12 +113,14 @@ written for 0.3.2 is changed in these places for 0.4.0:
 | A program for 0.3.2 | For 0.4.0 |
 |---|---|
 | makes an `index::Options` with every member | it has the member `projector` too, the projector of a model that embeds images: `projector: None` for a model of texts |
-| makes an `embed::Options` with every member | it has `projector` too, a path: `None`, or `..Default::default()` |
-| makes an `index::state::Config` | it has `projector`, `projector_bytes` and `projector_modified`: an empty text and zeros for a model of texts |
+| makes an `embed::Options` with every member | it has `projector` too, a path, and `image_tokens`, the most tokens of a picture: `None` for both, or `..Default::default()` |
+| makes an `index::state::Config` | it has `projector`, `projector_bytes` and `projector_modified`: an empty text and zeros for a model of texts; and `image_tokens`, which is 576 (`embed::IMAGE_TOKENS`) in an index that says nothing of it |
 | makes an `index::state::Rules` | it has `readers`, the number of each reader the files were read by, and `skipped`, the files a reader could not read with the reason, and `pictures`, the pictures that a model of texts left out |
 | makes an `index::Summary` or a `store::Report` | the first has `skipped`, `originals` and `images_skipped`, the second `attachments`, `attached` and `detached` |
 | takes every record of the index of a directory to have `start` and `end` | the record of a picture has neither: it has `width` and `height`, and `index::source::of` says the place of any record |
-| reads the member `"version"` of the section `config` as 1 | it is 2 in an index whose model has a projector |
+| reads the member `"version"` of the section `config` as 1 | it is 2 in an index whose model has a projector, and 3 if the most tokens of a picture are another number than 576 too |
+| names every kind of `error::Error`, as in a `match` without `_` | it has the kind `Image` too, an image that the engine could not read as a picture, whose status is 3 |
+| cuts a text with `index::chunk::cut`, `Cutter::new` or `stream` | nothing, and the chunks are others where a blank line found a chunk of fewer than 16 words (`LEAST_WORDS`): `cut_with`, `Cutter::with_least` and `stream_with` take the least number, and 0 is the cut of before |
 | implements `embed::Embedder` | nothing: `images` and `embed_images` have bodies, which say that the model embeds no image |
 | makes the engine of the tests for tests of its own, `embed::fake::Fake::new("32")`, with the feature `fake-embedder` | the constructor has a second argument, whether the engine embeds images: `Fake::new("32", false)` is the engine of texts that it was, and `Fake::new("32", true)` embeds a picture too, as the model `fake-images:32` does. Only a build of tests has that feature, and a program that names the model, as `embed::open("fake:32", ..)`, is changed in nothing |
 
@@ -140,6 +142,27 @@ members. What is new and changes no program:
   `attachment_bytes`, and `store::Writer` has `attach` and `detach`;
   `format::attachment` is their codec.
 - `embed::Embedder::embed_images` embeds the bytes of pictures.
+- The most tokens of a picture are asked for by
+  `embed::Options::image_tokens`, 64 to 4096 (`embed::image_tokens`
+  says whether a number may be asked for). A run of the index takes
+  the member of `index::Options::engine` for what the run asks, and
+  `None` for what the index has: `index::Options` has no member
+  more for it. `embed::Embedder::image_tokens` says the number an
+  engine was opened with, and has a body, and the engine of the
+  tests is given another number by `Fake::with_image_tokens`.
+  `embed::llama::Llama::tokens_of_image` says how many tokens a
+  picture is made, and `embed::points` has what the engine does to
+  the points of one that would be more than were asked for.
+  `embed::check::unread` says why the bytes of a file of PNG or of
+  JPEG are no picture, for the files that the reader of llama.cpp
+  gives up without a reason and for a file of JPEG of which it
+  gives points that it read of no scan.
+- `index::extract::versions` gives 2 for `png` and 3 for `jpeg`,
+  where a build of this version before 2026-12-16 gave 1 for both
+  and builds of that day gave 2 for `jpeg`: a run on an index of
+  such a build embeds again, once, every picture of it whose reader
+  had a smaller number
+  ([index.md](index.md#an-index-of-another-version)).
 
 aildb-desktop at its branch `card-memory-limit`, which was written
 for 0.3.2, was compiled against this version on 2026-12-15 (`cargo

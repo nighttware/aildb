@@ -44,6 +44,7 @@ dependencies = [
  "calamine",
  "clap",
  "crc32fast",
+ "flate2",
  "libc",
  "llama-cpp-2",
  "llama-cpp-sys-2",

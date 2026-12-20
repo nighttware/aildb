@@ -174,6 +174,7 @@ files (`"skipped"`). What is said:
 | is a package with a part that is encrypted, or whose bytes are not those its sum is of | have a part that is encrypted, or that cannot be expanded |
 | is a package whose parts are more than 1073741824 bytes together when they are expanded | have parts of more than that |
 | is a picture that ends before its head does, has no point, or more than 268435456 points, its width by its height | end before its head, or be a picture of that width by that height |
+| has the head of a picture that is read, in an index whose model embeds images, and the engine cannot make a picture of its bytes | begin as a picture and not be read as one, with what the engine said |
 | is a PNG file whose colours and bits are none that PNG has together, or a JPEG file whose frame is not the usual or the progressive one coded by Huffman, or has other samples than 8 bits | be of a kind that is not read |
 | is named `.xlsx` or `.docx`, begins as a ZIP package and has more than 268435456 bytes, or is a picture of more than 67108864 | have that many bytes, where at most so many are read of a package of Word or of Excel, or of a file of `png` or of `jpeg`. Such a package is not opened, so it is not said which of the two it is |
 
@@ -200,6 +201,23 @@ has half of either limit it ends at a line that is blank, so a
 paragraph or a function is seldom cut. A line of more bytes than the
 limit is cut into pieces at characters, each a chunk of that one
 line. A chunk of nothing but blank lines is not kept.
+
+A blank line ends no chunk of fewer than 16 words: the chunk goes
+on with the lines under it, up to the limits, which end it as they
+end any other. So the headings that a text begins with are in the
+chunk of the first paragraph, and no chunk of their own: a chunk of
+a few words that says nothing is near to much, and came before the
+passage that answers a query
+([evaluation.md](evaluation.md#a-directory-of-several-formats)). A
+word is what stands between blanks and has a letter or a digit, so
+the signs of a heading and a rule of dashes are none. The number is
+not an option, and it is of a text alone: a page of a PDF file is
+cut as before, and the chunks of a workbook and of a document of
+Word begin with what they are under. With the limits that an index
+has if none are named, a chunk is half full at 20 lines or 750
+bytes, which seldom have fewer words, so few texts are cut
+otherwise for it; with limits of a few lines, as `--lines 6`, the
+first chunk of a text that has headings is.
 
 The record of a chunk:
 
@@ -330,10 +348,37 @@ embedded then, and one that stayed away leaves the index. A run
 publishes after 16 pictures, as after 1024 chunks of text, a
 picture counting as 64 of them: a part of pictures and texts takes
 files for as long as the chunks of its texts and 64 for each of its
-pictures are within 1024. A file
-that has the head of a picture and that llama.cpp cannot make one
-of ends the run with status 7 and the path, as a text the engine
-fails on does; what was published before it stays.
+pictures are within 1024.
+
+A picture is made at most 576 tokens of the model, and one of more
+points is made smaller for it
+([embedding.md](embedding.md#a-model-of-images)).
+`--image-tokens N` asks for another number, 64 to 4096, which the
+index keeps: a picture has another vector for another number, so
+the number is of the configuration, and a run that names another
+than the index has makes the index anew
+([another configuration](#another-configuration)). A search by text
+and the MCP server load the model with the number of the index, and
+take no option for it.
+
+A file that has the head of a picture and that the engine cannot
+make one of, as one that ends after its head or whose points are
+not those of a picture, stops no run: the engine says that it could
+not read the image, which is another thing than a failure of the
+model ([embedding.md](embedding.md#a-model-of-images)), the file
+gives no record, and the run goes on with the files after it. It is
+said among the files that were not read (`"skipped"`), with what the
+engine said of it, for as long as the index has it so, and the model
+is not asked for it again until the file is another. A failure of
+the model on a picture ends the run with status 7 and the path, as
+one on a text does; what was published before it stays. So does a
+picture that was not read for what the machine lacked and not for
+its bytes, as memory that the system did not give for its points:
+the engine says it as a failure of its own and not as an image that
+it cannot read, the run ends with status 7, and the index keeps the
+record and the bytes it had of the file, which the next run reads
+again. Such a picture was said among `"skipped"` before 2026-12-16,
+without its record, and found unchanged by every run after it.
 
 In an index whose model embeds no image the pictures have no record
 and the run goes on with the texts: the line of the command counts
@@ -402,16 +447,17 @@ wrote and whose bytes the next run keeps.
 ## The command
 
 ```
-aildb index DIRECTORY [-m MODEL [--projector FILE]] [--document-prefix TEXT]
-                      [--query-prefix TEXT] [--lines N] [--bytes N] [--store on|off]
-                      [--groups on|off] [--int8 on|off] [-t N] [--gpu-layers N]
-                      [--device NAME]
+aildb index DIRECTORY [-m MODEL [--projector FILE]] [--image-tokens N]
+                      [--document-prefix TEXT] [--query-prefix TEXT] [--lines N]
+                      [--bytes N] [--store on|off] [--groups on|off] [--int8 on|off]
+                      [-t N] [--gpu-layers N] [--device NAME]
 ```
 
 | Option | Is |
 |---|---|
 | `-m`, `--model FILE` | the model, a file of GGUF. It is needed for a directory that has no index |
 | `--projector FILE` | the projector of a model that embeds images, a file of GGUF: with it [the pictures](#a-picture) of the directory are indexed. It is of the model: a run that names a model and no projector has none, and a run that names neither has those of the index |
+| `--image-tokens N` | the most tokens of the model that [a picture](#a-picture) is made, 64 to 4096; 576 in a new index. It says nothing to a model that embeds no image, which keeps it |
 | `--document-prefix TEXT` | what is put before the text of a chunk; nothing if it was never given |
 | `--query-prefix TEXT` | what is put before the words of a query |
 | `--lines N`, `--bytes N` | the most lines and the most bytes of a chunk, 1 or more and 64 to 65536 |
@@ -500,8 +546,9 @@ that is ended leaves the rest for the next.
 
 Since the rules 3 the list names the readers its files were read
 by, each by its format with a number (`"readers"`, as
-`{"docx":1,"jpeg":1,"pdf":1,"png":1,"text":2,"xlsx":1}`). A reader that gives
-other chunks of the same bytes than it did has a greater number
+`{"docx":1,"jpeg":3,"pdf":1,"png":2,"text":3,"xlsx":1}`). A reader that gives
+other chunks of the same bytes than it did, or whose chunks the
+engine embeds otherwise than it did, has a greater number
 (`FileExtractor::version`), and a format that the list does not name
 had no reader. A run that finds a format without its reader, or with
 one of a smaller number, reads again every file whose name ends as
@@ -519,6 +566,100 @@ Such a file is counted in `changed` by that run, and nothing of it
 is embedded. The two readers of a ZIP package each name both of its ends, so
 a file named `.docx` is read again with the workbooks.
 
+The reader of texts is chosen for every file that no other reader
+takes, so it is not asked which files it names. Its number is 4:
+it was 3 since a blank line ends no chunk of a few words
+([how a file is cut](#how-a-file-is-cut)), and a list that names
+the number 3 may be of a run that ended before the batch of a text
+and left it as it was cut before, with nothing that says so, which
+a run did until the files that wait for a batch were kept among
+those to read again (below). A run that finds a list
+with a smaller number for it, or none, reads once every file that
+has records, but one that is named as a workbook, a document or a
+picture and begins as one: a text is cut as it was and as it is now,
+and only one whose chunks are others is embedded again and counted
+in `changed`; the others keep their records and are counted in
+`unchanged`. A file that is named as a PDF file and begins as one is
+read too, since it is a text all the same if it is not read as a PDF
+file: such a text is cut again as any other, and a PDF file keeps
+its records. A text of more than 1048576 bytes is read in parts
+for each of the two cuts, and their chunks are compared by their
+lines and lengths, of which none is held. In an index of the number
+3 the texts whose two cuts differ are embedded once more, also
+those that it has cut as they are cut now: its records do not say
+by which cut they are.
+
+The readers of `png` and of `jpeg` have the number 2 since
+2026-12-16, and the one of `jpeg` the number 4 since later changes
+of that day, which are said after this. What they say of a file is what they said; what the
+engine does with a picture is not: it gives the model no picture of
+more tokens than the index asks for, where a picture much longer
+than it is high was given whole, and it reads the points itself
+([embedding.md](embedding.md#a-model-of-images)). So the vector of
+a picture in an index of the number 1 may be another than a file of
+the same bytes gets now, and a picture that was said among
+`"skipped"` may be read now. A run that finds the number 1 for a
+reader of pictures reads again every file that its format names and
+embeds again every picture that the engine reads, once, counted in
+`changed`: which pictures have another vector only the model says,
+by the tokens it makes of each, so none is left as it was. In an
+index whose model embeds no image the pictures are read for their
+size and nothing is asked of the engine. An index has the number 1
+only if a build of this version before that day made it, since
+aildb 0.3.2 had no reader of pictures. On 2026-12-16, on the
+machine of [embedding.md](embedding.md#a-model-of-images) with the
+model and the projector named there, a picture of PNG of 24000 by
+32 points, stripes of red and of blue 100 points wide, was indexed
+with the executable of `cargo build` of the commit `341a76c`
+(`--device cpu -t 6`), the file was copied beside it under another
+name, and `aildb index` of the commit that has this paragraph
+embedded both; `aildb search --text 'red and blue stripes' --stale`
+then gave the two the score 0.33345157, which is what an index of
+the two files made anew gave of each, and the next run embedded
+nothing and left the file of the index byte for byte. With the
+executable of the commit before this one the same run embedded the
+copy alone, and the search gave it 0.33345157 and the picture of
+before 0.310062.
+
+The reader of `jpeg` has the number 3 since the engine makes no
+points of a file of JPEG that has, before its first scan, a segment
+which cannot be read, or that has no scan
+([embedding.md](embedding.md#a-model-of-images)): it made a vector
+of such a file when the segment was after the frame, and an index
+of the number 2 has that record of a file that is as the index has
+it. A run that finds a smaller number than 3 reads again every file
+that the format names and embeds again every picture of JPEG, once;
+a file that is none loses its record and is said among `"skipped"`.
+The reader of `png` has the number 2 still, and a picture of PNG in
+an index of the number 2 is not read. Only builds of 2026-12-16
+wrote the number 2. On that day, on the same machine and with the
+same model, the executable of `cargo build` of the commit `81cea9b`
+indexed (`--device cpu -t 4`) a picture of JPEG of 64 by 48 points
+that FFmpeg made, written with its tables after the frame, the same
+with the length of its table of quantization said as 66 where it is
+67, and a picture of PNG: three records. `aildb index` of the
+commit that has this paragraph then counted the two files of JPEG
+in `changed` and the picture of PNG in `unchanged`, embedded one,
+left two records and said the file of the shorter length among
+`"skipped"`; a search found the two pictures and no other record,
+and the next run embedded nothing and left the file of the index
+byte for byte.
+
+The reader of `jpeg` has the number 4 since the engine makes no
+points of a file of JPEG that ends in its frame or in the head of
+its first scan: the reader of pictures reads a byte after the last
+one as 0, which the last byte of a frame may be, and gave the
+points of no scan. An index of the number 3 may have the record of
+such a file, and a run that finds a smaller number than 4 does as
+is said of the number 3: every file of JPEG is tried again, once.
+On 2026-12-16, on the same machine and with the same model, the
+executable of `cargo build` of the commit that has this paragraph
+(`--device cpu -t 4`) ended `aildb embed --image` with status 3 and
+no vector for a file of 50 bytes that ends after a frame of 64 by 48
+points and for the same file without its last byte, and `aildb
+index` of the two made no record and said both among `"skipped"`,
+as the next run did.
+
 The reader of texts has a number too, and names every file, so its
 number has a rule of its own. It is 2 since a text that has the name
 of a PDF file is said as a text in the `language` of its records,
@@ -529,6 +670,17 @@ file named as a PDF file of which the index has records, once: one
 that the reader of texts gives the chunks of is embedded again and
 counted in `changed`, and one that the reader of PDF files reads
 keeps its records and is counted in `unchanged`.
+
+A run that finds older rules or readers writes the list as of
+those of now with the first batch that it publishes, for every file
+of the index. A file that is another than the index has it is not
+looked at for what the older ones left of it, since it is read and
+embedded anyway. Until the batch of such a file is published the
+list says that it is to be read again: if the run ends before, as
+when the engine fails, and the file is then again as the index has
+it, the next run reads it all the same and its records are those of
+an index that is made now, where its sum alone would say that
+nothing changed.
 
 aildb 0.3.0 reads an index that this version wrote, and searches it.
 A run of it writes the list without the rules, and the next run of
@@ -548,6 +700,21 @@ the version 2, which an aildb before 0.4.0 refuses with status 3:
 it would embed a text without the projector, in another space than
 the records are in. An index of a model of texts has the
 configuration that such an aildb reads.
+
+The most tokens of a picture are in the configuration only when
+they are another number than 576 (`"image_tokens"`): an index that
+says nothing of them, as every index that was made before the
+number could be asked for, is one of 576, which is what its pictures
+were embedded with, and no run makes it again for that. With a model
+that embeds images such a configuration is of the version 3, and one
+of 576 is of the version 2 as before: a build of 0.4.0 from before
+2026-12-16, which knows no such number, reads the versions 1 and 2
+alone and refuses the index with status 3, where it would embed its
+next picture as 576 tokens and write the configuration without the
+number. A configuration of the version 2 that has the number, which
+a build of that day wrote, is read with it and written as the
+version 3 at the next root. A model of texts has the version 1
+whatever the number is, which is of none of its records.
 
 An index that an aildb before 0.4.0 made has the original of no
 file. The first run of this version reads each file that has
@@ -588,7 +755,8 @@ that the next run keeps it.
 The vectors and the records of an index are of its model, by the
 SHA-256 of the file and, for a model of images, that of its
 projector, of the prefix of a document, of the limits of a
-chunk and of `--store`. A run that names another of those makes the
+chunk and of `--store`, and with a model that embeds images of the
+most tokens of a picture, `--image-tokens`. A run that names another of those makes the
 index anew: every file is embedded, and the new file takes the place
 of the old one at the first part that is published. The model file
 or the projector moved elsewhere or written again with the same
@@ -780,13 +948,30 @@ goes away then and is there again with the same bytes, which the
 next run embeds and keeps the bytes of, with `--store off` too, and
 one that stays away, which leaves the index; and 40
 pictures of which a run that is told to end after 20 has published
-16. `tests/cli_index.rs` gives the command `--projector`: the
+16; a picture that the engine cannot read between a text and a
+picture that it reads, which is said with its reason while the two
+have their records, said again by a run that reads no file and asks
+the engine for nothing, embedded when it is written as a picture
+that is read, and out of the index when it is written as before;
+and a picture that the model fails on, which ends the run with
+status 7 and its path. `tests/cli_index.rs` gives the command `--projector`: the
 records of the pictures and what `search --text` prints of one, the
 projector kept for a run that names nothing, other bytes in its
 file and the model named without it as another model, and a
 projector that is not there, status 7 with the index as it was.
 `tests/index_state.rs` has the configuration of the two versions
-and the pictures that a list of the files names.
+and the pictures that a list of the files names. For the most
+tokens of a picture, the engine of the tests embeds that many of
+the words of a picture: `tests/index_image.rs` indexes a picture of
+81 words whose last word finds it at 576 and not at 64, has the run
+that asks for 64 make the index anew and the runs after it, and a
+refresh whose engine was opened with another number, keep 64 for a
+picture that is new, has an engine that was loaded before another
+run made the index anew for 576 not embed for it, 63 and 4097
+refused with status 2, and an index of a model of texts keep
+another number without a record made again. `tests/index_state.rs`
+has a configuration of 576 written without the number and read as
+one, and `tests/cli_index.rs` the option of the command.
 
 On 2026-12-15, on an Intel Core i7-12700H with 20 threads and
 `--device cpu`, the executable of `cargo build --release` of the
@@ -798,6 +983,23 @@ and its projector in 15.18 seconds and at most 3610700 KiB
 of 2000 by 1500 points with the bytes of the file. A run that named
 the model without its projector made the index anew with the
 records of the two texts and `"images_skipped":4`.
+
+On 2026-12-16, on the same machine and with the same two files and
+`--device cpu`, the executable of `cargo build` of the commit that
+has this paragraph indexed a directory of a text of one line, a
+picture of PNG of 224 by 224 points, the first 33 bytes of that
+picture, its head, and the first half of its bytes: the run ended
+with status 0 and two records, said the two files that are cut in
+`skipped`, each as `it begins as a picture and is not read as one:
+llama.cpp could not read an image: its bytes are no picture that it
+reads`, and counted them in `passed_over`; a second run read no
+file, embedded nothing and said the same two. Later on that day,
+with the executable of `cargo build` of the commit by which the
+engine reads the points of a picture itself
+([embedding.md](embedding.md#a-model-of-images)), such a directory
+gave the same counts and the same two files in both runs, and the
+reason of the picture that is cut at half its bytes ended with the
+words of the reader, `(outofdata)`.
 
 `tests/index_extract.rs` asks which reader is chosen for a name and
 the bytes a file begins with, and compares what the readers of a
@@ -1012,6 +1214,29 @@ of the texts say `pdf`, the source of the first is its lines and
 that of the second a page, and the run embeds the two again, keeps
 the records of the PDF file, and leaves the three sources as an
 index that is made now has them.
+`tests/index_chunk.rs` has two headings kept with the paragraph
+under them where six lines are a chunk, the same text cut as before
+with no least number, 15 words and signs that are not enough and 16
+that are, and a text of single words that the limits cut.
+`tests/index_upgrade.rs` writes an index again as the reader of
+texts of the number 2 left it, of a text with headings, two texts
+without, a text of more than 1 MiB with headings at its beginning,
+one without, and a PDF file: the run embeds again the two texts
+that are cut otherwise and nothing else, leaves the records that an
+index made now has, and the run after it reads nothing. It also
+writes an index again as the readers of pictures of the number 1
+left it, with another vector for a picture, and puts a file of the
+same bytes beside it: the run embeds every picture that the engine
+reads, the two have the score that an index made now gives them,
+and the run after it does nothing; and in an index whose model
+embeds no image the picture is read and the engine is asked for
+nothing. And it writes an index again as the reader of JPEG of the
+number 2 left it, with the record of a file whose table after the
+frame says a length of one byte less than it has: the run reads the
+two files of JPEG, embeds the one that is a picture, takes the
+record of the other out and says it among `"skipped"`, reads
+neither the picture of PNG nor the text, and the run after it does
+nothing.
 `tests/index_chunk.rs` cuts texts that are read 1, 7 and 64 bytes at
 a time and compares the chunks with those of the whole text, lines of
 more bytes than the limit and characters of several bytes among

@@ -46,8 +46,10 @@ fn whole_lines_up_to_the_limits() {
 
 #[test]
 fn a_blank_line_ends_a_chunk_that_is_half_full() {
-    let file = "a\n\nb\nc\n\nd\ne\nf\n";
-    let chunks = cut(file, limits(8, 1500));
+    // lines of six words, so that a chunk has its least words soon
+    let (a, b, c) = ("a a a a a a\n", "b b b b b b\n", "c c c c c c\n");
+    let file = format!("{a}\n{b}{c}\n{a}{b}{c}");
+    let chunks = cut(&file, limits(8, 1500));
     // the first blank line comes too early; the second ends a chunk
     assert_eq!(
         chunks,
@@ -55,14 +57,56 @@ fn a_blank_line_ends_a_chunk_that_is_half_full() {
             Chunk {
                 start: 1,
                 end: 5,
-                text: "a\n\nb\nc\n\n".into()
+                text: format!("{a}\n{b}{c}\n")
             },
             Chunk {
                 start: 6,
                 end: 8,
-                text: "d\ne\nf\n".into()
+                text: format!("{a}{b}{c}")
             }
         ]
+    );
+}
+
+#[test]
+fn a_blank_line_ends_no_chunk_of_a_few_words() {
+    use aildb::index::chunk::{LEAST_WORDS, cut_with};
+    assert_eq!(LEAST_WORDS, 16);
+    let places = |chunks: &[Chunk]| -> Vec<(usize, usize)> {
+        chunks.iter().map(|c| (c.start, c.end)).collect()
+    };
+    // two headings and a paragraph: the headings are half of a chunk
+    // of six lines and nine words, and are kept with the lines under
+    // them, up to the limit
+    let file = "# Shift handover, packing hall\n\n## Night shift to morning shift\n\n\
+        The shrink wrapper on line 2 stopped twice with a film break. The\n\
+        roll was changed at 03:40 and the tension set back to 4.\n\n\
+        Conveyor C7 runs with the guard of its tail drum removed.\n";
+    let chunks = cut(file, limits(6, 400));
+    assert_eq!(places(&chunks), [(1, 6), (7, 8)]);
+    assert!(chunks[0].text.starts_with("# Shift"));
+    assert!(chunks[0].text.ends_with("set back to 4.\n"));
+    // every byte of the file is in one chunk, in order
+    let all: String = chunks.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(all, file);
+    // as it was cut before, and as a page of a PDF file is
+    assert_eq!(
+        places(&cut_with(file, limits(6, 400), 0)),
+        [(1, 4), (5, 7), (8, 8)]
+    );
+    // what has neither a letter nor a digit is no word: 15 words and
+    // signs are fewer than 16, and one word more is enough
+    let few = format!("{}# --- *** |\n\nnext\n", "word ".repeat(15));
+    assert_eq!(places(&cut(&few, limits(2, 1500))), [(1, 2), (3, 3)]);
+    assert_eq!(places(&cut(&few, limits(4, 1500))), [(1, 3)]);
+    let enough = format!("{}\n\nnext\n", "word ".repeat(16));
+    assert_eq!(places(&cut(&enough, limits(4, 1500))), [(1, 2), (3, 3)]);
+    // the limits end a chunk of a few words as they end any other
+    let sparse = "a\n\nb\n\nc\n\nd\n";
+    assert_eq!(places(&cut(sparse, limits(4, 1500))), [(1, 4), (5, 7)]);
+    assert_eq!(
+        places(&cut_with(sparse, limits(4, 1500), 0)),
+        [(1, 2), (3, 4), (5, 6), (7, 7)]
     );
 }
 

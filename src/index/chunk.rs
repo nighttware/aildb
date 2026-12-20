@@ -57,10 +57,28 @@ fn blank(line: &str) -> bool {
     line.trim().is_empty()
 }
 
+/// The least words of a chunk of a text that a blank line ends: one
+/// of fewer goes on to the lines under it, so that the headings a
+/// text begins with are no chunk of their own, which says nothing
+/// and is near to much (`docs/index.md`, "How a file is cut").
+pub const LEAST_WORDS: usize = 16;
+
+/// The words of a text: what is between blanks and has a letter or
+/// a digit, so the signs of a heading and a rule of dashes are none.
+fn words(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
 /// A text cut line by line: `cut` for one that is given part by
 /// part. A chunk goes to `out` when it is whole.
 pub struct Cutter {
     limits: Limits,
+    /// The least words of a chunk that a blank line ends.
+    least: usize,
+    /// The words of the lines of the chunk that is being made.
+    words: usize,
     current: String,
     first: usize,
     count: usize,
@@ -69,9 +87,20 @@ pub struct Cutter {
 }
 
 impl Cutter {
+    /// The cutter of a text, whose chunks have `LEAST_WORDS` words
+    /// where a blank line ends them.
     pub fn new(limits: Limits) -> Cutter {
+        Cutter::with_least(limits, LEAST_WORDS)
+    }
+
+    /// A cutter whose chunks have `least` words where a blank line
+    /// ends them: 0 is the cut of the reader of texts before its
+    /// number 3, and of the pages of a PDF file.
+    pub fn with_least(limits: Limits, least: usize) -> Cutter {
         Cutter {
             limits,
+            least,
+            words: 0,
             current: String::new(),
             first: 0,
             count: 0,
@@ -89,6 +118,7 @@ impl Cutter {
         }
         self.current.clear();
         self.count = 0;
+        self.words = 0;
     }
 
     /// The next line, with the line feed that ends it if it has one.
@@ -118,8 +148,12 @@ impl Cutter {
         }
         self.current.push_str(line);
         self.count += 1;
+        // the words are counted only where they are asked for
+        if self.least > 0 && self.words < self.least {
+            self.words += words(line);
+        }
         let half = self.count * 2 >= limits.lines || self.current.len() * 2 >= limits.bytes;
-        if half && blank(line) {
+        if half && blank(line) && self.words >= self.least {
             self.push(out);
         }
     }
@@ -150,12 +184,19 @@ impl Cutter {
 
 /// The chunks of a text. A chunk is whole lines, as many as the limits
 /// allow; once it has half of either limit it ends at a line that is
-/// blank, so that a paragraph or a function is seldom cut. A line of
-/// more bytes than the limit is cut into pieces, each a chunk of that
-/// one line. A chunk of nothing but blank lines is not kept.
+/// blank, so that a paragraph or a function is seldom cut, unless it
+/// has fewer words than `LEAST_WORDS` by then. A line of more bytes
+/// than the limit is cut into pieces, each a chunk of that one line.
+/// A chunk of nothing but blank lines is not kept.
 pub fn cut(text: &str, limits: Limits) -> Vec<Chunk> {
+    cut_with(text, limits, LEAST_WORDS)
+}
+
+/// `cut` with another least number of words for a chunk that a blank
+/// line ends (`Cutter::with_least`).
+pub fn cut_with(text: &str, limits: Limits, least: usize) -> Vec<Chunk> {
     let mut out = Vec::new();
-    let mut cutter = Cutter::new(limits);
+    let mut cutter = Cutter::with_least(limits, least);
     for line in text.split_inclusive('\n') {
         cutter.line(line, &mut out);
     }
@@ -292,9 +333,21 @@ const PART: usize = 1 << 16;
 /// the reading by returning `false`. `name` is what an error says
 /// could not be read.
 pub fn stream(
+    from: impl std::io::Read,
+    name: &std::path::Path,
+    limits: Limits,
+    each: &mut dyn FnMut(Chunk) -> crate::error::Result<bool>,
+) -> crate::error::Result<Streamed> {
+    stream_with(from, name, limits, LEAST_WORDS, each)
+}
+
+/// `stream` with another least number of words for a chunk that a
+/// blank line ends: the chunks that `cut_with` would give.
+pub fn stream_with(
     mut from: impl std::io::Read,
     name: &std::path::Path,
     limits: Limits,
+    least: usize,
     each: &mut dyn FnMut(Chunk) -> crate::error::Result<bool>,
 ) -> crate::error::Result<Streamed> {
     use sha2::Digest;
@@ -306,7 +359,7 @@ pub fn stream(
         sha256: String::new(),
         chunks: 0,
     };
-    let mut cutter = Cutter::new(limits);
+    let mut cutter = Cutter::with_least(limits, least);
     let mut out = Vec::new();
     // the bytes of the line that has not ended, and whether pieces of
     // it were cut already
@@ -496,7 +549,9 @@ pub fn pdf(bytes: &[u8], limits: Limits) -> Option<Pdf> {
             .chars()
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
             .collect();
-        for piece in cut(&clean, limits) {
+        // a page is cut as it was: the least words of a chunk are of
+        // the reader of texts
+        for piece in cut_with(&clean, limits, 0) {
             out.chunks.push(Chunk {
                 start: number as usize,
                 end: number as usize,

@@ -54,8 +54,13 @@ pub fn run(args: &Args, out: &mut dyn Write) -> Result<()> {
         }
     }
     // the images after the texts, each a line when it is embedded
-    for image in &images {
-        for vector in engine.embed_images(&[image])? {
+    for (image, file) in images.iter().zip(args.images) {
+        // an image that the engine cannot read is said by its file
+        let vectors = engine.embed_images(&[image]).map_err(|e| match e {
+            Error::Image(why) => Error::Image(format!("{}: {why}", file.display())),
+            other => other,
+        })?;
+        for vector in vectors {
             let numbers: Vec<String> = vector.iter().map(f32::to_string).collect();
             writeln!(out, "{{\"vector\":[{}]}}", numbers.join(","))
                 .map_err(|e| Error::io("cannot write the output", e))?;
