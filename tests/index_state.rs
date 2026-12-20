@@ -13,6 +13,10 @@ fn config() -> Config {
         projector: String::new(),
         projector_bytes: 0,
         projector_modified: 0,
+        speech_model: String::new(),
+        speech_sha256: String::new(),
+        speech_bytes: 0,
+        speech_modified: 0,
         image_tokens: 576,
         document_prefix: "search_document: ".into(),
         query_prefix: "search_query: ".into(),
@@ -95,14 +99,44 @@ fn a_configuration_reads_back() {
             .status(),
         3
     );
-    let mut other = v;
-    other["version"] = 4.into();
-    assert_eq!(
-        Config::decode(other.to_string().as_bytes())
-            .unwrap_err()
-            .status(),
-        3
-    );
+    // a model of speech is the version 4, which an aildb that
+    // knows none refuses, with a projector or without one, and with
+    // another number of tokens for a picture, which reads back too
+    for base in [config(), with.clone(), fewer.clone()] {
+        let heard = Config {
+            speech_model: "models/ggml é.bin".into(),
+            speech_sha256: "ef".repeat(32),
+            speech_bytes: 77_691_713,
+            speech_modified: 1_800_000_000_000_000_001,
+            ..base
+        };
+        assert_eq!(Config::decode(&heard.encode()).unwrap(), heard);
+        let h: serde_json::Value = serde_json::from_slice(&heard.encode()).unwrap();
+        assert_eq!(h["version"], 4);
+        assert_eq!(h.get("image_tokens").is_some(), heard.image_tokens != 576);
+        assert_eq!(h.get("projector").is_some(), heard.images());
+        assert!(heard.speech() && !c.speech() && !with.speech());
+        let mut cut = h.clone();
+        cut.as_object_mut().unwrap().remove("speech_sha256");
+        assert_eq!(
+            Config::decode(cut.to_string().as_bytes())
+                .unwrap_err()
+                .status(),
+            3
+        );
+    }
+    // the version 4 without a model of speech, and a version that
+    // is not known
+    for version in [4, 5] {
+        let mut other = v.clone();
+        other["version"] = version.into();
+        assert_eq!(
+            Config::decode(other.to_string().as_bytes())
+                .unwrap_err()
+                .status(),
+            3
+        );
+    }
     assert_eq!(Config::decode(b"{}").unwrap_err().status(), 3);
     assert_eq!(Config::decode(b"not json").unwrap_err().status(), 3);
     let other = String::from_utf8(c.encode())
@@ -211,6 +245,9 @@ fn what_makes_the_records_of_an_index_others() {
     assert!(same(|c| c.query_prefix = "q: ".into()));
     assert!(same(|c| c.groups = false));
     assert!(same(|c| c.integers = true));
+    // the model of speech, which is of the recordings alone
+    assert!(same(|c| c.speech_model = "ggml-base.bin".into()));
+    assert!(same(|c| c.speech_sha256 = "ef".repeat(32)));
     // what the vectors and the records are made of
     assert!(!same(|c| c.model_sha256 = "cd".repeat(32)));
     assert!(!same(|c| c.document_prefix = "d: ".into()));
@@ -366,6 +403,19 @@ fn the_pictures_that_a_model_of_texts_left_out() {
     );
     assert_eq!(Rules::decode(written.as_bytes()).unwrap(), rules);
     assert_eq!(Manifest::decode(written.as_bytes()).unwrap(), m);
+    // and the recordings that an index without a model of speech
+    // left out, as the pictures are
+    assert!(!written.contains("recordings"), "{written}");
+    rules.recordings.insert("talks/ç.mp3".into());
+    rules.recordings.insert("a.webm".into());
+    let written = String::from_utf8(m.encode_with(&rules)).unwrap();
+    assert!(
+        written.contains(r#""recordings":["a.webm","talks/ç.mp3"]"#),
+        "{written}"
+    );
+    assert_eq!(Rules::decode(written.as_bytes()).unwrap(), rules);
+    let bad = br#"{"version":1,"run":"5","rules":3,"partial":[],"readers":{},"recordings":[1],"files":[]}"#;
+    assert_eq!(Rules::decode(bad).unwrap_err().status(), 3);
     for bad in [
         &br#"{"version":1,"run":"5","rules":3,"partial":[],"readers":{},"pictures":"a","files":[]}"#[..],
         br#"{"version":1,"run":"5","rules":3,"partial":[],"readers":{},"pictures":[1],"files":[]}"#,

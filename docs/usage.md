@@ -213,7 +213,8 @@ pass.
 `aildb index DIRECTORY` makes or refreshes the index of a directory,
 the file `.aildb` in it, with the embedding engine in the executable;
 with `--projector FILE`, of a model that embeds images, its pictures
-too. Its options, its line and what a run does again are in
+too, and with `--speech-model FILE`, a model of whisper.cpp, what is
+said in its recordings and videos. Its options, its line and what a run does again are in
 [index.md](index.md).
 
 ## mcp

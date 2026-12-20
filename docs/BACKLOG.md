@@ -302,6 +302,16 @@ What is done, under the step of `TODO.md` it was an item of.
   2, which an aildb before 0.4.0 refuses (`docs/index.md`,
   2026-12-15).
 
+- [x] The engine of speech, `src/transcribe/`: the trait
+  `Transcriber`, which is given samples of 16 kHz and gives the
+  passages that are said with their times in milliseconds;
+  whisper.cpp 1.8.3 as its engine, three files in
+  `vendor/whisper.cpp` that `build.rs` compiles with the headers of
+  the ggml of llama.cpp and links with it, so that the executable
+  has one ggml (the feature `whisper`, on by default); and the
+  engine of the tests, `fake-speech:`, in which a tone is a word.
+  `docs/speech.md` (2026-12-18).
+
 ## 6. The index of a directory
 
 - [x] The files of a directory, `src/index/tree.rs`: those git lists
@@ -451,6 +461,74 @@ What is done, under the step of `TODO.md` it was an item of.
   none has the one of the index, and an index that says nothing of
   it is one of 576 (`docs/index.md`, `docs/embedding.md`,
   2026-12-16).
+
+- [x] The place of a record that is an interval of a recording or
+  of a video: `Place::Interval`, with the modality `speech` or
+  `visual`, `start_ms`, which is of it, `end_ms`, the first
+  millisecond that is not, from where the file begins to play, and
+  for a scene `frame_ms`; the fields of those names in the place of
+  `start` and `end`, the name `<path>:<modality>:<start>-<end>`, and
+  the object and the line of `source` (2026-12-18). No reader gives
+  such a record yet.
+
+- [x] The sound of a recording or of a video, `src/index/audio.rs`:
+  the format of a file by its name and its first bytes, for WAV,
+  MP3, FLAC, M4A, Ogg, MP4, MOV, MKV and WebM; the containers and the
+  codecs of the crate `symphonia`, Opus not among them; the first
+  track that has a decoder as samples of one channel at 16 kHz, a
+  part at a time, on the time of the playing, with silence where a
+  packet could not be decoded; the tracks listed with their codec;
+  and what a file that is cut gives. `docs/media.md` (2026-12-18).
+
+- [x] What is said in the recordings and the videos of a directory,
+  `aildb index --speech-model FILE`: a file that is one by its name
+  and its first bytes is heard a minute at a time
+  (`src/index/speech.rs`), the last passage of a part heard again
+  with the next; the passages that follow one another are a chunk,
+  within the bytes of a chunk and until a silence of two seconds,
+  and each chunk is a record with its interval on the time of the
+  playing, embedded as a text. The model of speech is kept in the
+  configuration, of the version 4, and is of the recordings alone:
+  another one, or none, changes their records and no other. Without
+  one a recording is counted (`speech_skipped`); one that cannot be
+  read or is of Opus is among `skipped`. The file is summed and not
+  held, its bytes are its original with `--store on`, a run says
+  `transcribed_ms` as it goes and ends between two parts when it is
+  told to, and the library, the command and the MCP server give the
+  same `source` (2026-12-18).
+
+- [x] No record of speech for sound without a voice: a model of
+  Whisper wrote `Thank you.`, `The` and full stops for the wind,
+  for music and for silence, and those records were above every
+  picture and every scene for a query in words. The engine of
+  speech asks a detector of a voice first, Silero VAD 5.1.2, which
+  whisper.cpp computes and whose model of 885,098 bytes is a part
+  of the executable (`vendor/silero-vad`): samples without a voice
+  are not given to the model, and a passage is kept that is within
+  an interval of a voice and has a letter or a digit. The reader
+  `media` has the number 2, so a run hears the recordings of an
+  older index again (`docs/speech.md`, `docs/media.md`,
+  2026-12-19).
+
+- [x] The frames of a video, `src/index/video.rs` (the feature
+  `video`): the first track of pictures that has a decoder, H.264 by
+  OpenH264 and VP9 by the decoder of libvpx, each compiled into the
+  executable by its crate; the frames in the order they are shown,
+  each with its time of the playing, from a time that is asked for;
+  a picture as its three planes and as red, green and blue; a track
+  of VP8 or of another codec listed and said. `docs/media.md`
+  (2026-12-18).
+
+- [x] The scenes of a video as records, `src/index/scene.rs`: in an
+  index whose model embeds an image, a frame of a video is looked
+  at each half second, a scene ends at a cut, where the picture has
+  become another, or each half minute if it is no longer the one
+  the scene began with, and each scene is a record `visual` with
+  its interval and the time of the frame that was embedded, a file
+  of PNG of at most 768 points a side. The records of what is said
+  in the same video are beside them, and either is found alone; a
+  video without a sound has its scenes, and one of which neither is
+  read is said with why of each (2026-12-18).
 
 ## 7. The MCP server
 
@@ -714,3 +792,53 @@ What is done, under the step of `TODO.md` it was an item of.
   archives that the workflow built for the tag, each with its
   `.sha256`, in the release of that tag (2026-12-15).
   aildb-desktop 0.1.2 names the engine by that tag.
+- [x] A video read for its frames from the bytes that an index
+  keeps of it, from a file that is open, and up to where it is told
+  to end (2026-12-19): `Video::kept`, `Video::of`,
+  `Video::next_until`, `index::sum_until` and
+  `index::original_until`, for the preview of a scene in
+  aildb-desktop (`docs/media.md`, `tests/index_video_kept.rs`).
+- [x] A frame of a video as it is shown (2026-12-19): the turn
+  that a file of MP4 or of QuickTime says of a track, by a quarter
+  or a half, is read from its boxes and every frame is turned by
+  it, for the scenes and for a program that shows one; a transform
+  that is no such turn is said among `incomplete` (`docs/media.md`,
+  `tests/index_turn.rs`).
+- [x] A scene of a video ends at a window (2026-12-19): after two
+  seconds where a part of the picture, of 8 each way, is another
+  than in the frame of the scene, so that what changes within a
+  shot has a frame; a picture that stands still is one scene. The
+  reader `visual` has the number 2, and an index of the number 1
+  has its scenes made again, with nothing heard and no other file
+  read. `make eval-media` measures the windows with a model of
+  images (`docs/media.md`, `docs/evaluation.md`,
+  `tests/index_window.rs`, `tests/index_seen_later.rs`).
+- [x] What a video shows for less than a window has a frame
+  (2026-12-19): a frame in which a part of the picture is another
+  thing is held, and where the picture is again as it was the scene
+  ends at that frame, which is given of the scene that begins
+  there. A square that was shown from 1.2 to 1.9 seconds of a video
+  had no frame (`docs/media.md`, `tests/index_window.rs`).
+- [x] What a video shows until it ends has a frame (2026-12-19):
+  the last scene ends where a frame in which a part of the picture
+  was another thing is held, and the scene from that frame to the
+  end of the video has it. A square from 1.2 seconds to the end of
+  a video of 1.9 had none (`docs/media.md`,
+  `tests/index_window.rs`).
+- [x] What a video shows until a cut has a frame (2026-12-20): a
+  scene that ends at a cut while a frame is held ends where that
+  frame is, and one from there to the cut has it. A square from
+  1.2 seconds to a cut at 1.9 had none (`docs/media.md`,
+  `tests/index_window.rs`).
+- [x] The reader `visual` has the number 3 (2026-12-19): an index
+  of the number 2, which builds of that day wrote with the window
+  and without the frame of what is shown briefly or until the end,
+  has its scenes made again by the next run as one of the number 1
+  has, with nothing heard (`docs/index.md`,
+  `tests/index_seen_later.rs`).
+- [x] The reader `visual` has the number 4 (2026-12-20), for the
+  scene of what is shown until a cut: an index of the number 3 has
+  its scenes made again by the next run as the older ones have
+  (`docs/index.md`, `tests/index_seen_later.rs`).
+- [x] `release.yml` runs for a merge into `main`, for a tag and by
+  hand, and for no pull request (2026-12-19, `docs/install.md`).

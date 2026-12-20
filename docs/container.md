@@ -72,12 +72,17 @@ separation of SELinux and changes no label.
 
 ## A graphics card
 
-The image is built for the processor. For a card of NVIDIA it is
-built with the feature `cuda`, in an image that has the toolkit of
-CUDA on the system of the build, which `BASE` names:
+The image is built for the processor, with the features of the
+usual build: the engine of texts and images, the engine of speech
+and the decoders of video (`llama,whisper,video`, which
+`Containerfile` names and the archive of a release for Linux has
+too). `FEATURES` is all of them, so a variant names those three
+with what it adds. For a card of NVIDIA that is the feature `cuda`,
+in an image that has the toolkit of CUDA on the system of the
+build, which `BASE` names:
 
 ```
-make image FEATURES=llama,cuda \
+make image FEATURES=llama,whisper,video,cuda \
      BASE=docker.io/nvidia/cuda:13.3.1-devel-rockylinux8 TAG=localhost/aildb-cuda:0.3.0
 ```
 

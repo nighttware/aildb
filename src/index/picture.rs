@@ -138,3 +138,40 @@ pub fn within(size: Size) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// A picture as a file of PNG: `width` by `height` points of red,
+/// green and blue, three bytes a point, row after row, of 8 bits a
+/// sample and with no filter of its rows. `rgb` is of that many
+/// bytes; what it lacks is black.
+pub fn written(width: usize, height: usize, rgb: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        let mut hash = crc32fast::Hasher::new();
+        hash.update(kind);
+        hash.update(body);
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out.extend_from_slice(&hash.finalize().to_be_bytes());
+    }
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let black = vec![0u8; width * 3];
+    for row in 0..height {
+        let points = rgb
+            .get(row * width * 3..(row + 1) * width * 3)
+            .unwrap_or(&black);
+        // nothing fails that is written to memory
+        let _ = packed.write_all(&[0]);
+        let _ = packed.write_all(points);
+    }
+    let packed = packed.finish().unwrap_or_default();
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut head = Vec::with_capacity(13);
+    head.extend_from_slice(&(width as u32).to_be_bytes());
+    head.extend_from_slice(&(height as u32).to_be_bytes());
+    head.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &packed);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}

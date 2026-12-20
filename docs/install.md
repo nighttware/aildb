@@ -10,7 +10,9 @@ A release has an archive for each system,
 `aildb-<version>-<machine>-<system>.tar.gz`, with a `.sha256` beside
 it. In it are the executable `aildb` (`aildb.exe` on Windows),
 `LICENSE`, `NOTICE` and `BUILD`, which says the revision it was built
-from.
+from and the features it has: those of the usual build on every
+system, the engine of texts and images, the engine of speech and
+the decoders of video.
 
 ```
 sha256sum -c aildb-0.3.0-x86_64-linux.tar.gz.sha256
@@ -82,7 +84,18 @@ make test
 AlmaLinux 8, so that it runs on systems as old as that, and with the
 C++ library linked in; `make dist-check` runs the archive in a
 container of that system that has no Rust, no git and no network,
-and `IMAGE=NAME make dist-check` in one of another.
+and `IMAGE=NAME make dist-check` in one of another. It refuses an
+archive whose `BUILD` does not name the engine of speech and the
+decoders of video, and with `SPEECH_MODEL=FILE SPEECH=FILE` it has
+the executable hear a WAV file, with `PROJECTOR=FILE` beside
+`MODEL` read the scenes of a video of `tests/media`. A check that
+is asked for in part is refused before anything is run, with the
+status 2: a model of speech without its recording, either without
+`MODEL`, a projector without it, and a file that is not there. The
+archive it checks is the one of the sources that `make dist` took
+out last, by their version and for the machine, whatever other
+archives are in `build/dist`; `tools/dist-check.sh ARCHIVE` names
+another.
 
 For a tag `v<version>` that is pushed, the workflow
 `.github/workflows/release.yml` runs `make dist` on Linux and on
@@ -90,9 +103,11 @@ macOS, each for x86-64 and for ARM of 64 bits, and on Windows, and
 keeps the five archives, each with its `.sha256`, as artifacts of
 the run; it publishes nothing. Each archive is unpacked there and its
 executable says its version and its devices, and one for Linux is
-run by `make dist-check`. The workflow runs too for a pull request
-that changes it or what builds an archive, and when it is started by
-hand. A job of it builds the feature `metal` on a machine of Apple
+run by `make dist-check`. The workflow runs too for what is merged into `main`, and when it
+is started by hand, as it is for a branch that is to be tried before
+its merge (`gh workflow run release.yml --ref BRANCH`); since
+2026-12-19 it runs for no pull request, where five machines built
+the archives at every push of a branch that changed what builds one. A job of it builds the feature `metal` on a machine of Apple
 and runs the tests of `aildb embed` with it; no archive has that
 feature. Another, `elsewhere`, takes each archive for macOS to a
 runner that did not build it and has no sources, for ARM one of
@@ -112,13 +127,17 @@ written for 0.3.2 is changed in these places for 0.4.0:
 
 | A program for 0.3.2 | For 0.4.0 |
 |---|---|
-| makes an `index::Options` with every member | it has the member `projector` too, the projector of a model that embeds images: `projector: None` for a model of texts |
+| makes an `index::Options` with every member | it has the member `projector` too, the projector of a model that embeds images: `projector: None` for a model of texts. And `speech_model`, the model of speech: `None`. And `scene_window_ms`, the window of the scenes of the videos that the run reads: `None` |
+| makes an `index::Progress`, or takes the numbers of one to go on while a run works | it has `transcribed_ms` too, which goes on while a long recording is heard and the others stay |
 | makes an `embed::Options` with every member | it has `projector` too, a path, and `image_tokens`, the most tokens of a picture: `None` for both, or `..Default::default()` |
-| makes an `index::state::Config` | it has `projector`, `projector_bytes` and `projector_modified`: an empty text and zeros for a model of texts; and `image_tokens`, which is 576 (`embed::IMAGE_TOKENS`) in an index that says nothing of it |
-| makes an `index::state::Rules` | it has `readers`, the number of each reader the files were read by, and `skipped`, the files a reader could not read with the reason, and `pictures`, the pictures that a model of texts left out |
-| makes an `index::Summary` or a `store::Report` | the first has `skipped`, `originals` and `images_skipped`, the second `attachments`, `attached` and `detached` |
+| makes an `index::state::Config` | it has `projector`, `projector_bytes` and `projector_modified`: an empty text and zeros for a model of texts. And `speech_model`, `speech_sha256`, `speech_bytes` and `speech_modified`, the same for an index without a model of speech. And `image_tokens`, which is 576 (`embed::IMAGE_TOKENS`) in an index that says nothing of it |
+| makes an `index::state::Rules` | it has `readers`, the number of each reader the files were read by, and `skipped`, the files a reader could not read with the reason, and `pictures`, the pictures that a model of texts left out, and `recordings`, the recordings that an index without a model of speech left out, and `incomplete`, the tracks of a recording or a video that were not read whole |
+| compares the readers of an index with `index::extract::versions` | the list has `media`, the reading of a recording or a video, and in an executable with the feature `video` it has `visual`, the reading of the pictures of one |
+| makes an `index::Summary` or a `store::Report` | the first has `skipped`, `incomplete`, `originals`, `images_skipped`, `speech_skipped` and `transcribed_ms`, the second `attachments`, `attached` and `detached` |
 | takes every record of the index of a directory to have `start` and `end` | the record of a picture has neither: it has `width` and `height`, and `index::source::of` says the place of any record |
-| reads the member `"version"` of the section `config` as 1 | it is 2 in an index whose model has a projector, and 3 if the most tokens of a picture are another number than 576 too |
+| matches every variant of `index::source::Place` or of `index::extract::Place` | each has `Interval` too, of a recording or a video: a modality, `start_ms`, `end_ms` and for a scene `frame_ms`, whose record has neither `start` nor `end` |
+| takes a frame of `index::video::Video` to be as its file stores it | it is as it is shown: a file of MP4 or of QuickTime that says a quarter or a half turn gives its frames turned, the width and the height of a quarter the other way round (`Video::turn`) |
+| reads the member `"version"` of the section `config` as 1 | it is 2 in an index whose model has a projector, 3 if the most tokens of a picture are another number than 576 too, and 4 in one that has a model of speech |
 | names every kind of `error::Error`, as in a `match` without `_` | it has the kind `Image` too, an image that the engine could not read as a picture, whose status is 3 |
 | cuts a text with `index::chunk::cut`, `Cutter::new` or `stream` | nothing, and the chunks are others where a blank line found a chunk of fewer than 16 words (`LEAST_WORDS`): `cut_with`, `Cutter::with_least` and `stream_with` take the least number, and 0 is the cut of before |
 | implements `embed::Embedder` | nothing: `images` and `embed_images` have bodies, which say that the model embeds no image |
@@ -134,7 +153,9 @@ members. What is new and changes no program:
 - `index::original` gives the bytes the index keeps of a path, or
   why it keeps none (`Original`, `NotKept`).
 - `index::skipped` gives the files of an index that a reader could
-  not read, as `index::partial` gives the pages.
+  not read, as `index::partial` gives the pages, and
+  `index::incomplete` the tracks of a recording or a video that
+  were not read whole.
 - `index::extract` has the reader of each format behind the trait
   `FileExtractor`, with `index::xlsx`, `index::docx` and
   `index::picture`.
@@ -256,3 +277,33 @@ scores 0.7828128 and 0.7911688 on both runners of ARM, 0.792845 and
 0.78650033 on the one of x86-64. The card of a runner is a virtual
 one. A runner of macOS 14, which the job first asked for, is not
 given any more, and that run, 48445816038, was ended for it.
+
+On 2026-12-18, on Linux x86-64 with docker 29.10.2 and a Core
+i7-12700H, `make dist` built the archive of 0.4.0 in the container
+of `Containerfile` with the features `llama,whisper,video`, which
+its `BUILD` says: 6,982,353 bytes, at the revision `f2758a0`. The
+archives of Linux before it were built with `llama`
+alone, and had neither the engine of speech nor the decoders of
+video. `tools/dist-check.sh` passed for it in `almalinux:8`, where
+the executable asks for `GLIBC_2.28` at most and for no library
+that it did not ask for before, without a model and with
+`Qwen3-VL-Embedding-2B-Q4_K_M.gguf`, its projector
+`mmproj-Qwen3-VL-Embedding-2B-F16.gguf`, `ggml-tiny.bin` and a
+recording of English of 11 seconds: the recording had a passage
+and `tests/media/scenes.mp4` its three scenes. The same executable,
+run on the machine with those files, gave for `a plain red
+picture`, `a plain green picture` and `a plain blue picture` the
+scene of that colour first (scores 0.35466337, 0.3065602 and
+0.26738223, the next scene at 0.2663401, 0.19201955 and
+0.22878796), and for the sentence that is said the passage
+`talk.wav:speech:0-10500` at 0.52793574, with a scene next at
+0.0975406. Those scores are of an archive of 6,982,381 bytes that
+was built two commits before, from the same sources of the engine.
+`make image` built the image at `f2758a0` with the same features,
+and `make image-check` passed for it without a model and with the
+GGUF of nomic-embed-text v1.5; the image was given no recording and
+no video. The workflow of the release built and ran the archives
+of the five systems at `bac55ab`, the run 50430222443: those of
+Windows and macOS are of the usual build, and say their version
+and their devices there, and hear and see nothing in that run. The
+variant for a card was not built with these features.

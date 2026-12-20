@@ -32,6 +32,15 @@ pub struct Config {
     pub projector: String,
     pub projector_bytes: u64,
     pub projector_modified: i128,
+    /// The model of speech, by which what is said in a recording or
+    /// a video is heard, as it was named, with the SHA-256, the
+    /// length and the time of its file; empty and zeros for an index
+    /// that hears none. It is no part of what the records of the
+    /// other files are: an index is not made anew for another one.
+    pub speech_model: String,
+    pub speech_sha256: String,
+    pub speech_bytes: u64,
+    pub speech_modified: i128,
     /// The most tokens of the model that a picture is made
     /// (`embed::Options::image_tokens`): 576 in an index that says
     /// nothing of it, as every index made before the number could be
@@ -71,6 +80,12 @@ impl Config {
         !self.projector.is_empty()
     }
 
+    /// Whether the index hears what is said in a recording: it has
+    /// a model of speech.
+    pub fn speech(&self) -> bool {
+        !self.speech_model.is_empty()
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut v = self.encode_text();
         // a number for the most tokens of a picture that is not the
@@ -100,6 +115,18 @@ impl Config {
         if limited {
             v["version"] = json!(3);
         }
+        // nor does an aildb before 0.4.0, or a build from before
+        // recordings were read, know a model of speech: it would read
+        // a recording as a text, which it is not, and take its
+        // records out. The version 4 has one, with a projector if it
+        // names one and with the number of tokens if it is another
+        if self.speech() {
+            v["version"] = json!(4);
+            v["speech_model"] = json!(self.speech_model);
+            v["speech_sha256"] = json!(self.speech_sha256);
+            v["speech_bytes"] = json!(self.speech_bytes);
+            v["speech_modified"] = json!(self.speech_modified.to_string());
+        }
         v.to_string().into_bytes()
     }
 
@@ -124,9 +151,14 @@ impl Config {
         let bad = || Error::invalid("the configuration of the index is not one this aildb wrote");
         let v: Json = serde_json::from_slice(bytes).map_err(|_| bad())?;
         // the versions 2 and 3 name a projector, which the engine
-        // of the tests that embeds images without one leaves empty
-        let with = v["version"] == json!(2) || v["version"] == json!(3);
-        if v["version"] != json!(1) && !with {
+        // of the tests that embeds images without one leaves empty;
+        // the version 4 names a model of speech, and a projector if
+        // the model has one
+        let speech = v["version"] == json!(4);
+        let with = v["version"] == json!(2)
+            || v["version"] == json!(3)
+            || (speech && !v["projector"].is_null());
+        if v["version"] != json!(1) && !with && !speech {
             return Err(bad());
         }
         let text = |key: &str| v[key].as_str().map(str::to_string).ok_or_else(bad);
@@ -147,6 +179,22 @@ impl Config {
             },
             projector_modified: match with {
                 true => text("projector_modified")?.parse().map_err(|_| bad())?,
+                false => 0,
+            },
+            speech_model: match speech {
+                true => text("speech_model")?,
+                false => String::new(),
+            },
+            speech_sha256: match speech {
+                true => text("speech_sha256")?,
+                false => String::new(),
+            },
+            speech_bytes: match speech {
+                true => number("speech_bytes")?,
+                false => 0,
+            },
+            speech_modified: match speech {
+                true => text("speech_modified")?.parse().map_err(|_| bad())?,
                 false => 0,
             },
             image_tokens: match &v["image_tokens"] {
@@ -243,6 +291,14 @@ pub struct Rules {
     /// the name of a picture that is a text without a chunk is none
     /// of them.
     pub pictures: BTreeSet<String>,
+    /// The recordings and the videos that have no record because
+    /// the index has no model of speech: the files that are one by
+    /// their name and their first bytes.
+    pub recordings: BTreeSet<String>,
+    /// The recordings and the videos that have records and of which
+    /// a track was not read to its end, or not at all: each with
+    /// the track, `sound` or `pictures`, and why.
+    pub incomplete: BTreeMap<String, Vec<(String, String)>>,
 }
 
 impl Rules {
@@ -314,6 +370,33 @@ impl Rules {
                 }
             }
         }
+        let mut recordings = BTreeSet::new();
+        match &v["recordings"] {
+            Json::Null => {}
+            paths => {
+                for p in paths.as_array().ok_or_else(bad)? {
+                    recordings.insert(p.as_str().ok_or_else(bad)?.to_string());
+                }
+            }
+        }
+        let mut incomplete = BTreeMap::new();
+        match &v["incomplete"] {
+            Json::Null => {}
+            files => {
+                for f in files.as_array().ok_or_else(bad)? {
+                    let a = f.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
+                    let mut tracks = Vec::new();
+                    for t in a[1].as_array().ok_or_else(bad)? {
+                        let t = t.as_array().filter(|t| t.len() == 2).ok_or_else(bad)?;
+                        tracks.push((
+                            t[0].as_str().ok_or_else(bad)?.to_string(),
+                            t[1].as_str().ok_or_else(bad)?.to_string(),
+                        ));
+                    }
+                    incomplete.insert(a[0].as_str().ok_or_else(bad)?.to_string(), tracks);
+                }
+            }
+        }
         Ok(Rules {
             number,
             stale,
@@ -321,6 +404,8 @@ impl Rules {
             readers,
             skipped,
             pictures,
+            recordings,
+            incomplete,
         })
     }
 }
@@ -370,6 +455,17 @@ impl Manifest {
             }
             if !rules.pictures.is_empty() {
                 v["pictures"] = json!(rules.pictures);
+            }
+            if !rules.recordings.is_empty() {
+                v["recordings"] = json!(rules.recordings);
+            }
+            if !rules.incomplete.is_empty() {
+                let incomplete: Vec<Json> = rules
+                    .incomplete
+                    .iter()
+                    .map(|(path, tracks)| json!([path, tracks]))
+                    .collect();
+                v["incomplete"] = json!(incomplete);
             }
         }
         v.to_string().into_bytes()

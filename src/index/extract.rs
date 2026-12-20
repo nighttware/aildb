@@ -33,7 +33,50 @@ pub enum Place {
     /// A picture, which is one chunk without a text: its width and
     /// its height in points. `start` and `end` of the chunk are 1.
     Picture { width: u32, height: u32 },
+    /// An interval of a recording or of a video, in milliseconds
+    /// from where it begins to play: `start_ms` is of the interval
+    /// and `end_ms` is the first that is not. `frame_ms` is of a
+    /// scene alone, the time of the frame that was embedded for it.
+    /// `start` and `end` of the chunk are not said of it.
+    Interval {
+        modality: Modality,
+        start_ms: u64,
+        end_ms: u64,
+        frame_ms: Option<u64>,
+    },
 }
+
+/// What of a recording or of a video a record is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modality {
+    /// What is said in the interval: the record is of its words.
+    Speech,
+    /// What is shown in the interval: the record is of one frame.
+    Visual,
+}
+
+impl Modality {
+    /// As a record and a `source` say it: `speech` or `visual`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Modality::Speech => "speech",
+            Modality::Visual => "visual",
+        }
+    }
+
+    /// The modality of that name.
+    pub fn named(name: &str) -> Option<Modality> {
+        [Modality::Speech, Modality::Visual]
+            .into_iter()
+            .find(|m| m.name() == name)
+    }
+}
+
+/// The formats of a recording and of a video, as a record says one
+/// as its `language` and a `source` as its `format`.
+pub const MEDIA: [&str; 9] = [
+    "wav", "mp3", "flac", "m4a", "ogg", "mp4", "mkv", "webm", "mov",
+];
 
 /// What a reader gives of a file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -474,14 +517,26 @@ pub static READERS: [&dyn FileExtractor; 5] = [&Pdf, &Png, &Jpeg, &Xlsx, &Docx];
 
 /// The readers of this aildb, each by the name of its format with its
 /// number, as a manifest keeps them: those of the formats that are
-/// no text, and the one of a text.
+/// no text, and the one of a text. And the reading of a recording
+/// or a video, which is none of them and is named as they are, so
+/// that an index says whether it knew such a file as what it is;
+/// and, in an executable that decodes the pictures of a video, the
+/// reading of those.
 pub fn versions() -> BTreeMap<String, u64> {
+    let visual = cfg!(feature = "video").then(|| {
+        (
+            super::audio::VISUAL.to_string(),
+            super::audio::VISUAL_VERSION,
+        )
+    });
     let text: &dyn FileExtractor = &Text;
     READERS
         .iter()
         .copied()
         .chain([text])
         .map(|r| (r.format().to_string(), r.version()))
+        .chain([(super::audio::READER.to_string(), super::audio::VERSION)])
+        .chain(visual)
         .collect()
 }
 

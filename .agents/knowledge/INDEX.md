@@ -9,6 +9,7 @@ The pages here are about aildb in Rust. The decisions of aildb in AIL, which thi
 - [The embedding engine](architecture/embedding.md) — llama.cpp by the crate `llama-cpp-2` without OpenMP, a trait between it and everything else, a context for each call, the fake engine behind a feature, the prefixes left to the caller; what the build needs
 - [The index of a directory](architecture/index-directory.md) — one file with the configuration and the manifest in its root, no cache of vectors, records found by their field `path`, batches that are published, what makes an index anew, the refresh before a search by text
 - [The MCP server](architecture/mcp.md) — the protocol written here and no SDK, one process of the client with the model loaded, the file mapped again by its length, time and number, a failed search as a result
+- [Recordings and videos](architecture/media.md) — an interval in milliseconds as the place of a record, `speech` and `visual`; whisper.cpp compiled here with the ggml of llama.cpp behind a trait, Symphonia for the containers and the sound, a resampler written here, samples on the time of the playing; what was tried of OpenH264 and of VP9, FFmpeg only to compare with
 - [Distribution](architecture/distribution.md) — the archive for Linux built in a container of AlmaLinux 8 with the C++ library linked in, one archive a system and a processor built on such a machine, the image without the window
 
 ## testing

@@ -12,7 +12,9 @@
 # names another command. So it needs no newer C library than the one
 # of that container. With NATIVE=1, and on every other system, it is
 # built by the cargo of the machine, for the machine: the archive of
-# Windows and that of macOS are made on those systems.
+# Windows and that of macOS are made on those systems. Both ways the
+# executable has the features of the usual build, which Containerfile
+# names for the container; the file BUILD says them.
 set -eu
 
 top=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,12 +50,14 @@ if [ "$system" = linux ] && [ -z "${NATIVE-}" ]; then
 		command -v podman >/dev/null 2>&1 && container=podman
 	fi
 	"$container" build -f "$dist/src/Containerfile" --target export \
-		--build-arg FEATURES=llama --output "type=local,dest=$dist/out" "$dist/src"
+		--output "type=local,dest=$dist/out" "$dist/src"
 	built="the container of Containerfile, by $container"
+	features=$(sed -n 's/^ARG FEATURES=//p' "$dist/src/Containerfile")
 else
 	(cd "$dist/src" && cargo build --release --locked)
 	cp "$dist/src/target/release/$exe" "$dist/out/$exe"
 	built="$(rustc --version), on the machine"
+	features=$(sed -n 's/^default = \[\(.*\)\]/\1/p' "$dist/src/Cargo.toml" | tr -d '" ')
 fi
 
 name=aildb-$version-$machine-$system
@@ -64,6 +68,7 @@ chmod 755 "$dist/pack/$name/$exe"
 	echo "aildb $version"
 	echo "revision $revision"
 	echo "built for $machine-$system by $built"
+	echo "features $features"
 	sed -n '/^name = "llama-cpp-sys-2"/{n;s/^version = "\(.*\)"/llama-cpp-sys-2 \1/p;}' "$dist/src/Cargo.lock"
 } > "$dist/pack/$name/BUILD"
 tar -C "$dist/pack" -czf "$dist/$name.tar.gz" "$name"

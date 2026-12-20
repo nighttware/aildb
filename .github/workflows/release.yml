@@ -7,21 +7,16 @@
 # (make dist-check), and each archive for macOS on another machine
 # than the one that built it, with a model file that is fetched.
 #
-# It runs too for a pull request that changes what builds an archive,
-# so that the workflow is tried before the tag that needs it, and when
-# it is started by hand.
+# It runs too for what is merged into main, so that the workflow is
+# tried before the tag that needs it, and when it is started by hand.
+# It runs for no pull request: a branch that is to be tried before
+# its merge is started by hand.
 name: release
 
 on:
   push:
-    tags: ['v*']
-  pull_request:
     branches: [main]
-    paths:
-      - .github/workflows/release.yml
-      - tools/dist.sh
-      - tools/dist-check.sh
-      - Containerfile
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:

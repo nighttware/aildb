@@ -610,6 +610,114 @@ format to its place, and are no measure of the model: the corpus was
 written for the run, its pictures are drawn shapes, and no query is
 without an answer.
 
+## The scenes of a video
+
+`make eval-media MODEL=FILE PROJECTOR=FILE` (`tools/eval-media.sh`)
+asks what a search in words finds of what a video shows, by the
+window at which a scene ends where a part of the picture changed
+([media.md](media.md#the-scenes-of-a-video)). The files are those of
+`example/eval-media/files`, nine of them, which
+`tools/media-fixtures.sh` drew with ffmpeg and which are kept: the
+evaluation needs no ffmpeg. They are of 320 by 240 points, drawings
+on white, silent and of H.264:
+
+| File | Shows |
+|---|---|
+| `two-colours.mp4` | a square that is red for three seconds and blue for three |
+| `blue.mp4`, `red.png`, `blue.png` | the square in blue for six seconds, and a picture of it in each colour: what shows the same thing elsewhere |
+| `shapes.mp4` | a green circle, an orange triangle, a black cross and a brown bar, two seconds each, in one shot |
+| `brief.mp4` | ten seconds of white, with a cyan diamond from the fourth second to the fifth |
+| `grows.mp4` | a blue circle that grows for ten seconds |
+| `sideways.mp4` | the word `HARBOUR`, stored on its side and shown upright |
+| `stripes.png` | black and white stripes, which no video has |
+
+`example/eval-media/queries.tsv` has 16 queries, 12 in Portuguese
+and 4 in English, each with its answers: the scene of a video whose
+frame is shown in an interval, or a file. The first answer is the
+place that the query names, and the others show the same thing
+elsewhere, as the picture of a blue square beside the video in
+which the square becomes blue. Two queries have no answer. The
+example indexes a copy of the files once for each window, none and
+1, 2, 3 and 5 seconds (`WINDOWS`), with the model and no model of
+speech, and prints for each query three places: of the first record
+that is the place named, among all records; of the first record
+that is any answer; and of the place named among the records of its
+file alone, which says whether the video has a frame of what is
+asked, and before its other frames, whatever a picture elsewhere
+scores. Then how many are within 1 and within 5, how many of the
+first five results of the queries are of the file of a result
+before them, and the first score of the queries that nothing
+answers. The time of a run is that of the index, the model loaded
+in it, and its memory the most the process had (`VmHWM`), on Linux.
+The script runs the example that cargo says it built, so a
+directory of what is built that the configuration of cargo names is
+found as `target` is; `BIN` names a directory in which it is built
+already.
+
+On 2026-12-20, at the revision `934500f`, on an Intel Core
+i7-12700H with no graphics card asked, `make eval-media` with
+Qwen3-VL-Embedding-2B of 4 bits (`Q4_K_M`, SHA-256 `feec6d40...`)
+and its projector of 16 bits (`d35b24be...`) printed, for the 14
+queries that something answers:
+
+| Window | Records | Bytes of the index | Indexed in | Most memory | Named within 1 | within 5 | Any answer within 1 | within 5 | Named first of its file | Of the first five, of a file before |
+|---|---|---|---|---|---|---|---|---|---|---|
+| none | 9 | 158,568 | 14.6 s | 2,802,692 kB | 4 | 6 | 8 | 8 | 6 | 0 |
+| 1 s | 25 | 291,544 | 36.7 s | 2,802,272 kB | 11 | 13 | 13 | 13 | 14 | 21 |
+| 2 s | 20 | 250,000 | 30.8 s | 2,802,216 kB | 11 | 14 | 13 | 14 | 14 | 21 |
+| 3 s | 18 | 233,376 | 33.0 s | 2,801,896 kB | 11 | 13 | 13 | 13 | 13 | 20 |
+| 5 s | 16 | 216,752 | 29.0 s | 2,802,464 kB | 9 | 12 | 11 | 12 | 12 | 17 |
+
+- Without a window the square that becomes blue, three of the four
+  drawings and the diamond have no frame, and no score finds them:
+  the picture of a blue square is first for the blue square, and
+  the video in which it becomes blue has nothing to give.
+- With a window of 1 or 2 seconds every scene that a query names
+  has a frame and is the first of its video. The three queries that
+  are not first among all records are the two of the red square,
+  where the picture of a red square is first and the scene second,
+  which is an answer too, and the black cross, which comes fourth
+  with a window of 2 seconds and sixth with one of 1: the model
+  scores nothing high for it, 0.085 for the record that is first,
+  and a window of 1 second has more records of other drawings
+  before it.
+- A window of 3 seconds has no frame of the cross, which is shown
+  from the fourth second to the sixth, after a scene that began at
+  the third; one of 5 seconds has the cross and none of the
+  triangle. What is shown for less than a window and followed by
+  another drawing may begin and end within one.
+- What is shown and gone, the picture as before, and what is shown
+  until a video ends have a frame with every window since the
+  revisions `a348484` and `b5829c4`: at `c0fb270` the window of 5
+  seconds had no frame of the diamond, which is shown for a second,
+  nor of the bar, the last drawing of its video, 12 records and 9
+  of the 14 within 5. Every window has a record more for it than
+  at `a348484`, and two with 5 seconds. The scene of what is shown
+  until a cut, of `993ae1b`, changes nothing here: the records and
+  the places are those that `23d6c75` gave, and no video of the
+  files has a cut.
+- Two seconds is the window of `aildb index`
+  (`scene::WINDOW_MS`): the one at which every scene that a query
+  names is within 5, with 20 records where a window of 1 second
+  makes 25.
+- The word that is stored on its side is first for its query with
+  every window: its frame is turned before it is embedded.
+- The picture that no video has stays first for its query, and the
+  first score of the two queries that nothing answers is at most
+  0.134 with every window, where the least first score of the
+  others is 0.085: a score does not tell them apart here either.
+- With a window, of the 80 first five results of the 16 queries,
+  17 to 21 are of the file of a result before them, where none was:
+  the scenes of one video come beside one another
+  ([TODO.md](TODO.md)).
+- The time of a run has the loading of the model in it, and the
+  memory is that of the model: neither says much of the window on
+  nine small files.
+
+The drawings are no video that is filmed: they say whether a scene
+has a frame of what is shown and whether a model finds it by its
+name, and not how a window does on what a camera takes.
+
 ## What it says
 
 - The places are those of a model of general use on chunks of 40

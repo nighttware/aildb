@@ -96,7 +96,10 @@ impl Embedder for Fake {
     /// of the first of them alone, as many as the most tokens of an
     /// image. So
     /// a test writes a word after the head of a picture, and a text
-    /// with that word is near it. An image whose bytes have
+    /// with that word is near it. A file of PNG whose points can be
+    /// read has the name of its colour as one word more (`colour`),
+    /// so that a frame of a video is near the name of what it
+    /// shows, beside those words. An image whose bytes have
     /// `unreadable-picture` is one the engine cannot read, as is one
     /// that `check::unread` says is no picture, and one
     /// whose bytes have `fail-embedding` is one the model fails on,
@@ -126,15 +129,83 @@ impl Embedder for Fake {
             if has(image, b"fail-embedding") {
                 return Err(Error::Embedding("the fake engine was asked to fail".into()));
             }
-            let words: Vec<&str> = image
+            let mut words: Vec<&str> = image
                 .split(|b| !b.is_ascii_alphanumeric())
                 .filter(|w| w.len() >= 3)
                 .filter_map(|w| std::str::from_utf8(w).ok())
                 .take(self.image_tokens as usize)
                 .collect();
+            words.extend(colour(image));
             texts.push(words.join(" "));
         }
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         self.embed(&texts, Kind::Document)
     }
+}
+
+/// The name of the colour of a picture of PNG: of the mean of its
+/// points, the nearest of nine. Nothing for bytes that are no such
+/// file, or one that is not of 8 bits of red, green and blue with
+/// rows that are written as they are, which is what
+/// `index::picture::written` and the tests write.
+fn colour(png: &[u8]) -> Option<&'static str> {
+    use std::io::Read;
+    const NAMED: [(&str, [i64; 3]); 9] = [
+        ("red", [255, 0, 0]),
+        ("green", [0, 255, 0]),
+        ("blue", [0, 0, 255]),
+        ("yellow", [255, 255, 0]),
+        ("cyan", [0, 255, 255]),
+        ("magenta", [255, 0, 255]),
+        ("white", [255, 255, 255]),
+        ("black", [0, 0, 0]),
+        ("gray", [128, 128, 128]),
+    ];
+    let mut at = png.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    let (mut width, mut height) = (0usize, 0usize);
+    let mut packed = Vec::new();
+    while at.len() >= 12 {
+        let length = u32::from_be_bytes([at[0], at[1], at[2], at[3]]) as usize;
+        let body = at.get(8..8 + length)?;
+        match &at[4..8] {
+            b"IHDR" => {
+                if body.get(8..10)? != [8, 2] {
+                    return None;
+                }
+                width = u32::from_be_bytes(body[0..4].try_into().ok()?) as usize;
+                height = u32::from_be_bytes(body[4..8].try_into().ok()?) as usize;
+            }
+            b"IDAT" => packed.extend_from_slice(body),
+            _ => {}
+        }
+        at = at.get(12 + length..)?;
+    }
+    let row = width.checked_mul(3)?.checked_add(1)?;
+    let whole = row
+        .checked_mul(height)
+        .filter(|n| *n > 0 && *n <= 1 << 28)?;
+    let mut rows = Vec::with_capacity(whole);
+    flate2::read::ZlibDecoder::new(packed.as_slice())
+        .take(whole as u64 + 1)
+        .read_to_end(&mut rows)
+        .ok()?;
+    if rows.len() != whole {
+        return None;
+    }
+    let mut sums = [0i64; 3];
+    for points in rows.chunks(row) {
+        if points[0] != 0 {
+            return None;
+        }
+        for point in points[1..].chunks(3) {
+            for (sum, value) in sums.iter_mut().zip(point) {
+                *sum += i64::from(*value);
+            }
+        }
+    }
+    let mean = sums.map(|sum| sum / (width * height) as i64);
+    NAMED
+        .iter()
+        .min_by_key(|(_, of)| (0..3).map(|i| (of[i] - mean[i]).pow(2)).sum::<i64>())
+        .map(|(name, _)| *name)
 }

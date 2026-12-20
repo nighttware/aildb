@@ -6,7 +6,7 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::format::record::{RecordRef, ValueRef};
 
-use super::extract::{self, FileExtractor};
+use super::extract::{self, FileExtractor, Modality};
 
 /// The place of a record in its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,17 @@ pub enum Place {
     },
     /// The whole of a picture, of this width and height in points.
     Picture { width: u64, height: u64 },
+    /// An interval of a recording or of a video, in milliseconds
+    /// from where it begins to play, `start_ms` of it and `end_ms`
+    /// the first that is not: what is said in it (`speech`), or what
+    /// one frame of it shows (`visual`), which is then the frame of
+    /// `frame_ms`.
+    Interval {
+        modality: Modality,
+        start_ms: u64,
+        end_ms: u64,
+        frame_ms: Option<u64>,
+    },
 }
 
 /// The file a record is of and its place in it.
@@ -40,7 +51,7 @@ pub struct Source {
     /// The path of the file from the directory.
     pub path: String,
     /// The format the file was read as: `text`, `pdf`, `xlsx`, `docx`,
-    /// `png` or `jpeg`.
+    /// `png` or `jpeg`, or one of `extract::MEDIA`.
     pub format: &'static str,
     pub place: Place,
 }
@@ -62,7 +73,33 @@ pub fn of(record: &RecordRef) -> Option<Source> {
     let picture = [extract::Png.format(), extract::Jpeg.format()]
         .into_iter()
         .find(|f| *f == language);
-    let (format, place) = if let Some(format) = picture {
+    // a record of a recording or of a video says a modality, which
+    // no other record does
+    let media = extract::MEDIA.into_iter().find(|f| *f == language);
+    let (format, place) = if let (Some(format), Some(modality)) =
+        (media, text("modality").and_then(Modality::named))
+    {
+        let (start_ms, end_ms) = (number("start_ms")?, number("end_ms")?);
+        if end_ms < start_ms {
+            return None;
+        }
+        // the frame of a scene is one of it: within its interval,
+        // whose end is not of it, or the one frame of an interval of
+        // no length
+        let frame_ms = number("frame_ms");
+        if frame_ms
+            .is_some_and(|at| at < start_ms || at > end_ms || (at == end_ms && at > start_ms))
+        {
+            return None;
+        }
+        let place = Place::Interval {
+            modality,
+            start_ms,
+            end_ms,
+            frame_ms,
+        };
+        (format, place)
+    } else if let Some(format) = picture {
         let place = Place::Picture {
             width: number("width")?,
             height: number("height")?,
@@ -146,6 +183,19 @@ impl Source {
                 v.insert("width".into(), json!(width));
                 v.insert("height".into(), json!(height));
             }
+            Place::Interval {
+                modality,
+                start_ms,
+                end_ms,
+                frame_ms,
+            } => {
+                v.insert("modality".into(), json!(modality.name()));
+                v.insert("start_ms".into(), json!(start_ms));
+                v.insert("end_ms".into(), json!(end_ms));
+                if let Some(frame_ms) = frame_ms {
+                    v.insert("frame_ms".into(), json!(frame_ms));
+                }
+            }
         }
         Json::Object(v)
     }
@@ -179,7 +229,34 @@ impl Source {
             Place::Picture { width, height } => {
                 format!("a picture of {width} by {height} points")
             }
+            Place::Interval {
+                modality,
+                start_ms,
+                end_ms,
+                frame_ms,
+            } => {
+                let what = match modality {
+                    Modality::Speech => "speech",
+                    Modality::Visual => "a scene",
+                };
+                let mut said = format!("{what} from {} to {}", clock(*start_ms), clock(*end_ms));
+                if let Some(frame_ms) = frame_ms {
+                    said.push_str(&format!(", its frame at {}", clock(*frame_ms)));
+                }
+                said
+            }
         };
         format!("{} ({}): {place}", self.path, self.format)
+    }
+}
+
+/// Milliseconds as a time of a clock, `1:02:03.456`, with the hours
+/// only where there are any.
+fn clock(ms: u64) -> String {
+    let (hours, minutes) = (ms / 3_600_000, ms / 60_000 % 60);
+    let (seconds, rest) = (ms / 1000 % 60, ms % 1000);
+    match hours {
+        0 => format!("{minutes}:{seconds:02}.{rest:03}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}.{rest:03}"),
     }
 }

@@ -534,7 +534,8 @@ too, as it is in the archive of a release for Linux.
 ## What was checked
 
 `tests/cli_embed.rs` gives `aildb embed` images with the engine of
-the tests, whose model `fake-images:N` embeds the words that the
+the tests, whose model `fake-images:N` embeds, with the name of the
+colour of a file of PNG whose points it can read, the words that the
 bytes of an image have and whose `fake:N` embeds none: a line for
 each after those of the texts, the status 7 of a model without
 images, the status 4 of a file that is not there, the status 3 and

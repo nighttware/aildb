@@ -403,6 +403,104 @@ language=png` each of the three had its picture first. Six records
 are no evaluation: `make eval-files` is to say it of a directory
 that is one (`docs/TODO.md`, step 9).
 
+## A recording and a video
+
+A file that is a recording or a video by its name and its first
+bytes ([media.md](media.md#which-file-is-a-recording-or-a-video)) is
+read for what is said in it and, a video, for what it shows: the
+two are records of their own, each found without the other.
+
+It is read for what is said in it in an index that has a model of
+speech
+(`--speech-model FILE`, a file of whisper.cpp:
+[speech.md](speech.md)). Its sound is heard a minute at a time, the
+passages that follow one another are one chunk, of at most the
+bytes of a chunk, a silence of two seconds begins another
+([media.md](media.md#what-is-said-in-a-recording)), and each chunk
+is a record whose vector is that of the words, embedded as a text
+is. Its name is the path, `speech` and the interval in milliseconds
+of the playing, the end not of it, and it has no lines:
+
+| Record | Is |
+|---|---|
+| name | `talks/first.wav:speech:5000-7000` |
+| `path`, `language` | the path of the file, and its format: `wav`, `mp3`, `flac`, `m4a`, `ogg`, `mp4`, `mkv`, `webm` or `mov` |
+| `modality` | `speech` |
+| `start_ms`, `end_ms` | the interval, integers |
+| data | what was said, unless `--store off` |
+
+A video is read for what it shows in an index whose model embeds
+an image (`--projector FILE`), as [a picture](#a-picture) is. A
+frame of it is looked at each half second, as it is shown, a scene
+ends where the picture is another, or after two seconds where a
+part of it is ([media.md](media.md#the-scenes-of-a-video)),
+and each scene is a record whose vector is the one the model gives
+of one frame of it, in the space the texts are in:
+
+| Record | Is |
+|---|---|
+| name | `films/visit.mp4:visual:2000-4000` |
+| `path`, `language` | the path of the file, and its format: `mp4`, `mkv`, `webm` or `mov` |
+| `modality` | `visual` |
+| `start_ms`, `end_ms` | the interval in which the scene is shown, the end not of it |
+| `frame_ms` | when the frame that was embedded is shown |
+| data | empty |
+
+So a video has what its index has the models for:
+
+| The index has | A recording gives | A video gives |
+|---|---|---|
+| a model of speech and one of images | what is said | what is said and its scenes |
+| a model of speech | what is said | what is said |
+| a model of images | nothing, counted as `speech_skipped` | its scenes, and is counted as `speech_skipped` too |
+| neither | nothing, counted | nothing, counted |
+
+The file is never read whole: its bytes are summed as they are
+read, and a recording of hours takes the memory of a minute of its
+sound and of two frames. Its records are of the index together,
+when the last of them is written, and a run that is ended before
+leaves none of them: the next run reads the file from its
+beginning.
+
+**The model of speech is of the recordings alone.** It is kept in
+the index as the model is, by the SHA-256 of its file, and is no
+part of what the other records are. A run that names another one,
+or the first one, hears every recording again and reads no other
+file; a run that names an empty one (`--speech-model ""`) takes
+the records of the recordings out; and the index is made anew for
+neither. In an index that has none, a recording has no record and
+is not read beyond its first bytes: the line of a run counts such
+files as `speech_skipped`, and the list of the files names them
+(`"recordings"`).
+
+A file of which nothing is read is among `skipped` with why, and
+the run goes on: one that cannot be read as its container, one
+whose sound is of a codec that is not read, as Opus, and in an
+index that has a model of speech alone a video without a sound. A
+video says why of its sound and of its pictures, with `; ` between
+them, where neither gave a record: `it has no track of sound; its
+pictures are of a codec that is not read: vp8`. One in which
+nothing is said has no record, as a text of blank lines has none.
+
+A file that has records and of which a track was not read whole is
+not among them: its records stay, and it is in `incomplete` with
+the track, `sound` or `pictures`, and why. That is a track of a
+codec that is not read beside one that is, as the sound of Opus of
+a video whose scenes are records; a track whose reading ended
+before the end of the file; one of which packets could not be
+decoded, with how many; and the pictures of a video that are shown
+by a transform that is no quarter turn, as in a mirror, which are
+read as they are stored. A track that the file has not is no part
+of it that is missing: a video without a sound is whole. And a
+track that the index has no model for is not said here, but
+counted (`speech_skipped`).
+
+The configuration of an index that has a model of speech is of the
+version 4, which an aildb before 0.4.0 refuses: it would read a
+recording as a text, which it is not, and take its records out. It
+has the projector of its model and the most tokens of a picture as
+the versions 2 and 3 have them, where the index has them.
+
 ## The original of a file
 
 The index keeps the bytes of each file that has a record in it, as
@@ -448,6 +546,7 @@ wrote and whose bytes the next run keeps.
 
 ```
 aildb index DIRECTORY [-m MODEL [--projector FILE]] [--image-tokens N]
+                      [--speech-model FILE]
                       [--document-prefix TEXT] [--query-prefix TEXT] [--lines N]
                       [--bytes N] [--store on|off] [--groups on|off] [--int8 on|off]
                       [-t N] [--gpu-layers N] [--device NAME]
@@ -458,6 +557,7 @@ aildb index DIRECTORY [-m MODEL [--projector FILE]] [--image-tokens N]
 | `-m`, `--model FILE` | the model, a file of GGUF. It is needed for a directory that has no index |
 | `--projector FILE` | the projector of a model that embeds images, a file of GGUF: with it [the pictures](#a-picture) of the directory are indexed. It is of the model: a run that names a model and no projector has none, and a run that names neither has those of the index |
 | `--image-tokens N` | the most tokens of the model that [a picture](#a-picture) is made, 64 to 4096; 576 in a new index. It says nothing to a model that embeds no image, which keeps it |
+| `--speech-model FILE` | the model of speech, a file of whisper.cpp: with it what is said in [the recordings and the videos](#a-recording-and-a-video) of the directory is indexed. It is not of the model: a run that names none has the one of the index, and an empty name is none |
 | `--document-prefix TEXT` | what is put before the text of a chunk; nothing if it was never given |
 | `--query-prefix TEXT` | what is put before the words of a query |
 | `--lines N`, `--bytes N` | the most lines and the most bytes of a chunk, 1 or more and 64 to 65536 |
@@ -474,7 +574,7 @@ from the directory a later command is started in.
 <a id="the-line-of-a-run"></a>The command prints one line:
 
 ```
-{"files":212,"records":1840,"added":2,"changed":1,"removed":0,"unchanged":209,"embedded":31,"passed_over":14,"rebuilt":false,"compacted":false,"git":true,"bytes":6120448,"originals":198,"images_skipped":0,"partial":[{"path":"manuals/pump.pdf","pages":[2,17]}],"skipped":[{"path":"books/2019.xlsx","reason":"it is encrypted with a password, or of the format of Office before 2007"}]}
+{"files":212,"records":1840,"added":2,"changed":1,"removed":0,"unchanged":209,"embedded":31,"passed_over":14,"rebuilt":false,"compacted":false,"git":true,"bytes":6120448,"originals":198,"images_skipped":0,"speech_skipped":0,"transcribed_ms":0,"partial":[{"path":"manuals/pump.pdf","pages":[2,17]}],"skipped":[{"path":"books/2019.xlsx","reason":"it is encrypted with a password, or of the format of Office before 2007"}],"incomplete":[{"path":"films/visit.webm","track":"sound","reason":"its sound is of a codec that is not read: opus"}]}
 ```
 
 | Member | Is |
@@ -489,8 +589,11 @@ from the directory a later command is started in.
 | `git` | whether git listed the files |
 | `originals` | the files whose bytes the index keeps: those that have a record, unless `--store off` |
 | `images_skipped` | the pictures of the index that have no record because its model embeds no image: the files that the reader of a picture read as one, which the list of the files names (`"pictures"`). A file that has the name of a picture and is a text without a chunk, an empty one or one of blank lines, is none of them. As `partial` it is of the index and not of the run. It is 0 in an index whose model has its projector |
+| `speech_skipped` | the recordings and the videos of the index that have no record because it has no model of speech. As `images_skipped` it is of the index and not of the run, and it is 0 in an index that has one |
+| `transcribed_ms` | the milliseconds of recordings and videos that this run heard |
 | `partial` | the PDF files of the index of which pages could not be read, each with its `path` and the numbers of those `pages`, from 1 and in their order; an empty list for an index that has every page. It is of the index and not of the run: a file is in it for as long as the index has it so, also in the line of a run that read no file. The index has the records of the other pages, and a search finds them |
 | `skipped` | the files of a format that has a reader of which the reader could read nothing, each with its `path` and the `reason`, a line for a person: an empty list for an index that has none. As `partial` it is of the index and not of the run. The index has no record of such a file, and the run went on with the others |
+| `incomplete` | the recordings and the videos of the index that have records and of which a track was not read whole, each with its `path`, the `track`, `sound` or `pictures`, and the `reason`, a line for a person: an empty list for an index that has none. As `partial` it is of the index and not of the run. A search finds the records the file has |
 | `bytes` | the length of the file, for a run that published and for one that wrote nothing alike. It is where the root in use ends, which `check` prints as `bytes`, but for a tail, which `check` counts beside it: bytes that a run which was ended left, or that could not be cut where a file is mapped. It is read while the run has the lock, or is what the run wrote when it compacted: the length of the index whose files and records the line counts, also when another run writes the file next |
 
 ## What a run does again
@@ -682,6 +785,41 @@ it, the next run reads it all the same and its records are those of
 an index that is made now, where its sum alone would say that
 nothing changed.
 
+The reading of a recording or a video is named among the readers
+as `media`, and the reading of the pictures of a video as `visual`,
+by an executable that decodes them alone: one that was built
+without the feature `video` writes the list without it. So an index
+with a model of images that such an executable wrote has the scenes
+of no video, and says so. A run of an executable that decodes them
+reads every file named as a video for its scenes, though its
+length, its time and its sum are those the index has. A video whose
+bytes the index has keeps the records of what is said in it, which
+is not heard again, and is counted in `changed`; no other file is
+read for it. A video of which the index says that nothing could be
+read, in an index that hears, is read whole, its sound with its
+pictures: what the index then says of it is what a first run of
+that executable says. A run that is ended before the scenes of such a video
+are published reads the video whole the next time, its sound too.
+An executable without the decoders that refreshes the index leaves
+the scenes it has, and after it they are read once more.
+
+The reading of the pictures has the number 4 since 2026-12-20. A
+scene began to end at a window and where what was shown is gone,
+and a frame to be given as it is shown, on 2026-12-19. An index whose list says
+the number 1 has one frame of a shot, however much changes in it,
+and the frames of a video that a telephone filmed upright on their
+side. One that says the number 2, which builds of that day alone
+wrote and no release did, has the window and the frames as they
+are shown, and no frame of what a video shows for less than a
+window, or from within its last window to its end; and one that
+says the number 3, of builds of those two days, none of what a
+video shows until a cut. The same run
+reads the videos of each for their scenes again: the scenes it
+had are taken out,
+those of now are embedded, what is said in the videos is not heard
+again, and no picture, text or recording is read. The index need
+not be made anew.
+
 aildb 0.3.0 reads an index that this version wrote, and searches it.
 A run of it writes the list without the rules, and the next run of
 this version reads those files again. aildb 0.3.1 does the same, and
@@ -762,7 +900,9 @@ of the old one at the first part that is published. The model file
 or the projector moved elsewhere or written again with the same
 bytes, another prefix
 of a query, and `--groups` and `--int8`, which are of the segments
-written from then on, change no record.
+written from then on, change no record. Another model of speech
+changes the records of [the recordings](#a-recording-and-a-video)
+alone.
 
 ## Runs that fail, overlap or are killed
 
@@ -866,6 +1006,24 @@ which fields a format has:
 | a workbook | `{"path":"prices.xlsx","format":"xlsx","sheet":"Prices","cells":"A2:F40","rows":[2,40]}` |
 | a document of Word | `{"path":"tools.docx","format":"docx","blocks":[3,7],"heading":"The tools"}`, without `heading` under none, and for rows of a table with `"table":{"number":1,"rows":[2,9]}` |
 | a picture | `{"path":"photos/sunset.png","format":"png","width":640,"height":480}`, or `jpeg` |
+| what is said in a recording or a video | `{"path":"talks/a.mp3","format":"mp3","modality":"speech","start_ms":61250,"end_ms":75000}` |
+| what a video shows | `{"path":"b.mp4","format":"mp4","modality":"visual","start_ms":3600000,"end_ms":3604000,"frame_ms":3601500}` |
+
+An interval is in milliseconds from where the file begins to play:
+`start_ms` is of it and `end_ms` is the first millisecond that is
+not, so its length is their difference and a player seeks to
+`start_ms`. `frame_ms` is the time of the frame that was embedded
+for a scene, which is of the scene: from `start_ms` and before
+`end_ms`. An interval of no length is one too, the only one whose
+end is of it: a frame alone, of which the file says when it is
+shown and not for how long. A record whose end is before its start,
+or whose frame is of another interval, has no source. The record has them as fields of those names, with
+`modality`, and neither `start` nor `end`; its `format` is one of
+`wav`, `mp3`, `flac`, `m4a`, `ogg`, `mp4`, `mkv`, `webm` and `mov`.
+Since 2026-12-18 the library, the command and the MCP server say
+such a record so; no reader gives one yet ([What is not done
+yet](#what-is-not-done-yet)). `tests/index_interval.rs` has the
+object and the line of each.
 
 `format` is the reader that gave the record, and `text` for every
 text whatever its `language` is: a file that has the name of a PDF
@@ -880,6 +1038,13 @@ directory has no `source`. The object has no byte of the file: the
 file itself is [the original](#the-original-of-a-file) of `path`.
 
 ## What is not done yet
+
+Opus, VP8, HEVC and AV1 are not decoded, and a video that is cut
+gives nothing ([media.md](media.md)). A video in an index without
+a model of images is not counted as a picture without one is. The
+language of a recording is the one its
+model hears, and no option names it. A chunk of speech does not
+overlap the one before it.
 
 A PDF file gives no record for a page that is a picture of text, and
 a picture is not read for the letters it shows. A picture inside a

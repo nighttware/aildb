@@ -24,8 +24,14 @@ ENV PATH=/root/.cargo/bin:/opt/rh/gcc-toolset-13/root/usr/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 WORKDIR /src
 COPY . .
-# which parts the executable has
-ARG FEATURES=llama
+# which parts the executable has: those of the usual build, the
+# engine of texts and images, the engine of speech and the decoders
+# of video, which the archive of a release for Linux and the image
+# have as the archives of the other systems do. The two decoders
+# and whisper.cpp are compiled by the C and the C++ compiler above,
+# and need nothing more. A variant names them all with what it adds
+# (docs/container.md)
+ARG FEATURES=llama,whisper,video
 # the compiler of CUDA is told what the others are told by cargo: its
 # objects are linked into an executable that is loaded anywhere
 ENV CUDAFLAGS=-fPIC

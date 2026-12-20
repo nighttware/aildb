@@ -1,6 +1,6 @@
 ---
 title: The two builds of the tests
-last-verified: 2026-12-06
+last-verified: 2026-12-18
 sources: Makefile, Cargo.toml, tests/cli_embed.rs, tests/kill_compact.rs, tests/cli_compact.rs
 status: current
 ---
@@ -17,7 +17,9 @@ test twice.
   `no_stop_point_without_the_feature`.
 - **With `--features fake-embedder,failpoints`.** `fake-embedder`
   compiles `src/embed/fake.rs`, and a model named `fake:<dimension>`
-  is that engine. `failpoints` compiles `hook::stop`, which ends the
+  is that engine; since 2026-12-18 it compiles
+  `src/transcribe/fake.rs` too, the engine of speech that a model
+  named `fake-speech:` is. `failpoints` compiles `hook::stop`, which ends the
   process where the variable `AILDB_STOP` names a point.
 
 A test that needs a feature is compiled only with it, by

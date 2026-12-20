@@ -341,9 +341,29 @@ impl Server {
                 json!({"path": p.path, "pages": p.pages})
             })
             .collect();
+        // and a recording or a video among them of which a track
+        // was not read to its end
+        let incomplete: Vec<Json> = index::incomplete(&index.root().sections)?
+            .into_iter()
+            .filter(|f| {
+                results
+                    .iter()
+                    .any(|r| r["fields"]["path"].as_str() == Some(f.path.as_str()))
+            })
+            .map(|f| {
+                text.push_str(&format!(
+                    "Of {} the index has not all of its {}: {}.\n",
+                    f.path, f.track, f.reason
+                ));
+                json!({"path": f.path, "track": f.track, "reason": f.reason})
+            })
+            .collect();
         structured.insert("results".into(), json!(results));
         if !partial.is_empty() {
             structured.insert("partial".into(), json!(partial));
+        }
+        if !incomplete.is_empty() {
+            structured.insert("incomplete".into(), json!(incomplete));
         }
         Ok(json!({
             "content": [{"type": "text", "text": text}],

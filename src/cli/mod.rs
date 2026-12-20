@@ -164,6 +164,11 @@ enum Command {
         /// GGUF: the pictures of the directory are then indexed
         #[arg(long, value_name = "FILE")]
         projector: Option<String>,
+        /// The model of speech, a file of whisper.cpp: what is said
+        /// in the recordings and the videos of the directory is then
+        /// indexed
+        #[arg(long, value_name = "FILE")]
+        speech_model: Option<String>,
         /// The most tokens of the model that a picture is made, 64 to
         /// 4096; 576 in a new index
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(64..=4096))]
@@ -380,6 +385,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             directory,
             model,
             projector,
+            speech_model,
             image_tokens,
             document_prefix,
             query_prefix,
@@ -396,6 +402,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             &aildb::index::Options {
                 model,
                 projector,
+                speech_model,
                 document_prefix,
                 query_prefix,
                 lines,
@@ -411,6 +418,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     image_tokens,
                 },
                 stop: None,
+                scene_window_ms: None,
             },
             out,
         ),

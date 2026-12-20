@@ -1,6 +1,6 @@
 ---
 title: Distribution
-last-verified: 2026-12-07
+last-verified: 2026-12-19
 sources: tools/dist.sh, tools/dist-check.sh, tools/image.sh, Containerfile, .github/workflows/release.yml, docs/install.md, docs/container.md
 status: current
 ---
@@ -31,6 +31,11 @@ What was chosen for step 10 on 2026-12-06. It waits for review.
   an archive, so that it is tried before a tag needs it, and its
   machines are five: Linux and macOS for both processors, and
   Windows. Its first run, 47742854232, built the five archives.
+  Since 2026-12-19 it runs for a merge into `main` in the place of
+  a pull request: a branch that changed `tools/dist.sh` or
+  `Containerfile` had the five machines build at each of its
+  pushes, for hours of them. What a merge breaks is seen on `main`
+  before the tag, and a branch is tried by hand before it.
 - **An executable for macOS computes on the card without the
   feature `metal`**: llama.cpp is built with Metal there by itself,
   and the archives of that run listed the device `MTL0` beside the

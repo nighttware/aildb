@@ -100,6 +100,15 @@ What those pages say is in no result, so an answer from the results
 may lack it. A search whose results are of no such file has no
 `partial`.
 
+In the same way a result may be of a recording or a video of which
+a track was not read whole. The `structuredContent` then has
+`incomplete`, with the `path`, the `track` and the `reason` of each
+such file among the results, and the text has a line for each:
+
+```
+Of films/visit.webm the index has not all of its sound: its sound is of a codec that is not read: opus.
+```
+
 ## What is a failure
 
 A server that cannot serve does not start: a directory without an

@@ -120,7 +120,7 @@ bytes='s/"bytes[a-z_]*":[0-9]*/"bytes":N/g'
 cat > "$work/expected" <<EXPECTED
 aildb $version
 {"records":3,"dimension":3,"measure":"cosine","bytes":N}
-{"version":1,"dimension":3,"measure":"cosine","records":3,"removed":0,"segments":1,"groups":0,"int8":1,"sequence":1,"bytes":N,"tail":0,"sections":{}}
+{"version":1,"dimension":3,"measure":"cosine","records":3,"removed":0,"segments":1,"groups":0,"int8":1,"sequence":1,"bytes":N,"tail":0,"sections":{},"attachments":0,"attached":0,"detached":0}
 {"rank":1,"score":0.970495,"name":"north","fields":{"n":2},"data":"the north"}
 {"rank":2,"score":0.21566555,"name":"up","fields":{"n":3},"data":"up"}
 {"rank":1,"score":0,"name":"north","fields":{"n":2}}

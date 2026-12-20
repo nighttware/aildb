@@ -20,3 +20,4 @@ pub mod mcp;
 pub mod search;
 pub mod status;
 pub mod store;
+pub mod transcribe;
