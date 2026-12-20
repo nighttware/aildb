@@ -195,7 +195,3 @@ own since 2026-12-06; what is left of it is in its `docs/TODO.md`.
   macOS with local models, offline and without external players,
   decoders or services.
 
-- [ ] The release of 0.4.0: the branches of the version merged into
-  `main`, the tag `v0.4.0` on the last merge and the five archives
-  of the workflow in its release, which are the owner's.
-  aildb-desktop 0.2.0 names the engine by that tag.
