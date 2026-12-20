@@ -45,7 +45,10 @@ fn of(name: &str) -> Vec<(u64, u64, u64)> {
     by(name, Policy::default())
 }
 
-const NONE: Policy = Policy { window_ms: None };
+const NONE: Policy = Policy {
+    window_ms: None,
+    brief: true,
+};
 
 /// Which colour a point is, if it is one of these plainly.
 fn named(colour: &[u8]) -> &'static str {
@@ -147,6 +150,7 @@ fn what_is_gone_before_the_window() {
             name,
             Policy {
                 window_ms: Some(5000),
+                brief: true,
             },
         );
         assert_eq!(long[with].2, found[with].2, "{name}");
@@ -154,9 +158,48 @@ fn what_is_gone_before_the_window() {
     }
     // what changes slowly and what stands still have no more scenes
     // for it: none is ended before its window
-    assert_eq!(of("fade.mp4").len(), 5);
+    assert_eq!(of("fade.mp4").len(), 6);
     assert_eq!(of("moved.mp4").len(), 2);
     assert_eq!(of("still.webm").len(), 1);
+}
+
+/// A square that comes 1.2 seconds into a video of 1.9 and is there
+/// until it ends: no later frame says that it is gone, and the last
+/// scene begins where it came, with the frame that has it, and ends
+/// with the video. A reading that is told to end at the scene
+/// before it gives no other.
+#[test]
+fn what_is_shown_until_the_video_ends() {
+    let found = of("ending.mp4");
+    assert_eq!(found, [(0, 1500, 1000), (1500, 1900, 1500)]);
+    assert_eq!(point("ending.mp4", found[0].2, 40, 40), "white");
+    assert_eq!(point("ending.mp4", found[1].2, 40, 40), "green");
+    assert_eq!(point("ending.mp4", found[1].2, 100, 100), "white");
+    for policy in [
+        NONE,
+        Policy {
+            window_ms: Some(WINDOW_MS),
+            brief: false,
+        },
+    ] {
+        assert_eq!(by("ending.mp4", policy), [(0, 1900, 1000)]);
+    }
+
+    let mut video = Video::open(&kept("ending.mp4"), "mp4").unwrap();
+    let mut given: Vec<(u64, u64)> = Vec::new();
+    let whole = scenes(&mut video, None, &mut |scene| {
+        given.push((scene.start_ms, scene.end_ms));
+        Ok(false)
+    })
+    .unwrap();
+    assert!(!whole);
+    assert_eq!(given, [(0, 1500)]);
+    // and an error of the one that takes the scenes is given back
+    let mut video = Video::open(&kept("ending.mp4"), "mp4").unwrap();
+    let failed = scenes(&mut video, None, &mut |_| {
+        Err(aildb::error::Error::Invalid("it takes no scene".into()))
+    });
+    assert!(failed.is_err());
 }
 
 /// A square that goes from the left to the right: the picture has
@@ -184,7 +227,8 @@ fn what_changes_slowly_is_cut_each_window() {
             (2000, 4000, 2000),
             (4000, 6000, 4000),
             (6000, 8000, 6000),
-            (8000, 10_000, 8000)
+            (8000, 9500, 8000),
+            (9500, 10_000, 9500)
         ]
     );
     let each = |window_ms: u64| {
@@ -192,6 +236,7 @@ fn what_changes_slowly_is_cut_each_window() {
             "fade.mp4",
             Policy {
                 window_ms: Some(window_ms),
+                brief: true,
             },
         )
     };
@@ -204,7 +249,14 @@ fn what_changes_slowly_is_cut_each_window() {
             (9000, 10_000, 9000)
         ]
     );
-    assert_eq!(each(5000), [(0, 5000, 1000), (5000, 10_000, 5000)]);
+    // the last scene ends where the square was first another than
+    // in its frame, by what a thing that is shown is told by, since
+    // the video ends before a window does: that frame is of what is
+    // shown until the end
+    assert_eq!(
+        each(5000),
+        [(0, 5000, 1000), (5000, 6500, 5000), (6500, 10_000, 6500)]
+    );
     let short = each(1000);
     assert_eq!(short.len(), 10);
     assert_eq!((short[0], short[9]), ((0, 1000, 0), (9000, 10_000, 9000)));
@@ -237,7 +289,14 @@ fn the_scenes_of_frames_that_are_not_evenly_apart() {
 /// window as without one.
 #[test]
 fn a_picture_that_stands_still_has_no_window() {
-    for policy in [Policy::default(), NONE, Policy { window_ms: Some(1) }] {
+    for policy in [
+        Policy::default(),
+        NONE,
+        Policy {
+            window_ms: Some(1),
+            brief: true,
+        },
+    ] {
         assert_eq!(by("still.webm", policy), [(0, 65_000, 1000)]);
     }
     // and `scenes` is the usual policy

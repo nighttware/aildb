@@ -110,6 +110,10 @@ for from in 200 700 1200; do
 	# shellcheck disable=SC2086
 	drawn "$small,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='between(t,$from/1000,($from+700)/1000)'" $plain "$out/passing-$from.mp4"
 done
+# and for the last seven tenths of 1.9 seconds, until the video
+# ends,
+# shellcheck disable=SC2086
+drawn "color=c=white:s=160x120:r=10:d=1.9,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='gte(t,1.2)'" $plain "$out/ending.mp4"
 # a square that is on the left for four seconds and on the right
 # for four, so that the picture has the same colours throughout,
 # shellcheck disable=SC2086

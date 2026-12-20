@@ -2145,9 +2145,13 @@ pub fn run_with(
                         let mut frames: Vec<Vec<u8>> = Vec::new();
                         let policy = match options.scene_window_ms {
                             None => scene::Policy::default(),
-                            Some(0) => scene::Policy { window_ms: None },
+                            Some(0) => scene::Policy {
+                                window_ms: None,
+                                ..scene::Policy::default()
+                            },
                             Some(window) => scene::Policy {
                                 window_ms: Some(window),
+                                ..scene::Policy::default()
                             },
                         };
                         let stop = options.stop.as_deref();

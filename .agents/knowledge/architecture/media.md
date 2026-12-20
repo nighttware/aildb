@@ -476,3 +476,16 @@ is added by the commit that first uses it.
   another thing and not by the picture of before, and a part that
   goes back and forth, a scene each half second. Measured on the
   drawings of the tests alone. Waits for review.
+- **What is held when a video ends is its last scene**
+  (2026-12-19). A frame that was held was given only where a
+  later frame showed the picture as before, so a square that came
+  1.2 seconds into a video of 1.9 and stayed was in no record: the
+  video ended before a frame could say that it was gone, or a
+  window that it stayed. The last scene now ends at the frame
+  that is held, and one from there to the end of the video has
+  it. A video whose picture changes until its end has one scene
+  more for it, of less than a window, at the first frame that was
+  0.1 from the frame of the scene, which for a slow change is not
+  where anything happened. Rejected: the same at a cut, where
+  another thing follows and each shot would have a scene more.
+  Waits for review.

@@ -819,5 +819,11 @@ What is done, under the step of `TODO.md` it was an item of.
   ends at that frame, which is given of the scene that begins
   there. A square that was shown from 1.2 to 1.9 seconds of a video
   had no frame (`docs/media.md`, `tests/index_window.rs`).
+- [x] What a video shows until it ends has a frame (2026-12-19):
+  the last scene ends where a frame in which a part of the picture
+  was another thing is held, and the scene from that frame to the
+  end of the video has it. A square from 1.2 seconds to the end of
+  a video of 1.9 had none (`docs/media.md`,
+  `tests/index_window.rs`).
 - [x] `release.yml` runs for a merge into `main`, for a tag and by
   hand, and for no pull request (2026-12-19, `docs/install.md`).

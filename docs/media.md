@@ -213,7 +213,10 @@ from that frame of the scene, the scene ends at the frame that is
 held, which is the frame of the scene that begins there. Between
 0.05 and 0.1 a part is told neither to have changed nor to be as it
 was, so that what is near one of the two does not come and go at
-each frame.
+each frame. The last scene of a video ends so too where a frame is
+held when the video ends: no later frame says whether what it shows
+is gone, and no later scene would have it, so a thing that comes
+within the last window and is there until the end has a frame.
 
 So a picture that stands still is one scene, however long, and one
 in which something changes, while its colours as a whole stay, is a
@@ -234,7 +237,9 @@ whose frame was white. What is shown for less than a window and is
 followed by another thing, and not by the picture of before, may
 still have no frame: the window ends the scene at the frame it is
 of. A picture in which a part goes back and forth at each frame
-that is looked at is a scene each half second, as one of cuts is.
+that is looked at is a scene each half second, as one of cuts is,
+and a video whose picture changes until its end has one scene more
+than its windows, the last of less than a window.
 The numbers were
 chosen; what a window of 1, 2, 3 and 5 seconds finds is measured by
 `make eval-media` ([evaluation.md](evaluation.md)), and the first
@@ -263,7 +268,8 @@ is asked before each packet of the video.
 
 `scene::scenes_by` takes the window as a `scene::Policy`, whose
 `window_ms` of `None` is the scenes without the fourth end and the
-one before a window, as they were before; `index::Options::scene_window_ms` gives it to a run,
+one before a window, as they were before, and whose `brief` of
+`false` is the window without the end before it; `index::Options::scene_window_ms` gives it to a run,
 `None` for 2 seconds and 0 for no window. It is not kept in the
 index and no command has an option for it: it is what
 `make eval-media` compares the windows by.
@@ -392,7 +398,11 @@ detector, and a run hears its recordings and its videos again.
   at a second and a half of a video, before the first window, with
   a scene that begins at that frame and has the square in it by its
   points, with a window of 2 seconds and of 5, and no more scenes
-  of what changes slowly or stands still; a square that goes from the
+  of what changes slowly or stands still; the square for the last
+  seven tenths of a video of 1.9 seconds, a scene from the frame
+  that has it to the end of the video, none without a window, and
+  none after a reading that is told to end at the scene before; a
+  square that goes from the
   left to the right, with the same colours; one that goes from
   black to white in ten seconds, cut each window of 2, of 3, of 5
   and of 1 second, the scenes one after the other and none after the end;

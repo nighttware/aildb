@@ -57,12 +57,18 @@ pub struct Policy {
     /// the whole picture alone. It is what `make eval-media`
     /// measures other lengths by.
     pub window_ms: Option<u64>,
+    /// Whether, with a window, a scene also ends before it where
+    /// what was shown is gone, and the last scene of a video where
+    /// what it shows at its end came. Without it a scene ends at a
+    /// cut or at a window alone.
+    pub brief: bool,
 }
 
 impl Default for Policy {
     fn default() -> Policy {
         Policy {
             window_ms: Some(WINDOW_MS),
+            brief: true,
         }
     }
 }
@@ -244,7 +250,9 @@ pub fn scenes(
 /// thing and the picture is again what that frame has: at the first
 /// frame that showed the other thing, which is the frame of the
 /// scene that begins there, so that what is shown for less than a
-/// window and is gone has a frame. Three frames are held, the one
+/// window and is gone has a frame; and the last scene of a video
+/// ends so too where such a frame is held when the video ends, so
+/// that what is shown until the end has one. Three frames are held, the one
 /// that is looked at, the one that is given of the scene and the one
 /// that such a scene would begin with. `false` says
 /// that `each` said to end, or `stop` did, which is asked before
@@ -273,7 +281,7 @@ pub fn scenes_by(
             open = Some(Open::new(frame, looks, false));
             continue;
         };
-        let windowed = policy.window_ms.is_some();
+        let windowed = policy.window_ms.is_some() && policy.brief;
         // what was shown is gone: the scene ends where it came, and
         // this frame is looked at as one of the scene that began there
         if windowed
@@ -319,8 +327,17 @@ pub fn scenes_by(
             scene.event = Some((frame, looks));
         }
     }
-    match open {
-        Some(last) => each(last.ended(video.ends_ms())),
-        None => Ok(true),
+    let Some(mut last) = open else {
+        return Ok(true);
+    };
+    // what came and is shown until the video ends: no later frame
+    // says whether it stays, and no later scene would have it
+    if let Some((shown, its)) = last.event.take() {
+        let at = shown.time_ms;
+        if !each(last.ended(at))? {
+            return Ok(false);
+        }
+        last = Open::new(shown, its, true);
     }
+    each(last.ended(video.ends_ms()))
 }
