@@ -229,3 +229,119 @@ fn a_run_of_eval_media_writes_its_report_when_every_step_was_done() {
         .collect();
     assert_eq!(kept.len(), 9);
 }
+
+/// Without `BIN` the script runs the example that cargo says it
+/// built, which is not under `target` where a file of the
+/// configuration of cargo names another directory: cargo is a script
+/// here that says, as cargo does, a line for each thing it built.
+/// What names no example, and a build that fails, write no report.
+#[cfg(unix)]
+#[test]
+fn a_run_of_eval_media_takes_the_example_that_cargo_says_it_built() {
+    let top = tempfile::tempdir().unwrap();
+    let model = top.path().join("m.gguf");
+    std::fs::write(&model, b"a model").unwrap();
+    let projector = top.path().join("p.gguf");
+    std::fs::write(&projector, b"GGUF").unwrap();
+    // the directory that the configuration names, with a space in
+    // its name
+    let built = top.path().join("built here/release/examples");
+    std::fs::create_dir_all(&built).unwrap();
+    script(
+        &built.join("eval_media"),
+        &format!(
+            "echo ran >> '{}'\nexec '{}' \"$1\" \"$2\" fake:512 \"$4\" \"$5\"\n",
+            top.path().join("ran").display(),
+            example("eval_media").display()
+        ),
+    );
+    let tools = top.path().join("tools");
+    std::fs::create_dir(&tools).unwrap();
+    script(
+        &tools.join("git"),
+        "echo 0123456789abcdef0123456789abcdef01234567\n",
+    );
+    let artifact = |name: &str, executable: &str| {
+        format!(
+            "{{\"reason\":\"compiler-artifact\",\"package_id\":\"aildb 0.4.0\",\
+             \"target\":{{\"kind\":[\"example\"],\"name\":\"{name}\",\"edition\":\"2024\"}},\
+             \"filenames\":[\"x\"],\"executable\":{executable},\"fresh\":true}}"
+        )
+    };
+    let named = format!("\"{}\"", built.join("eval_media").display());
+    script(
+        &tools.join("cargo"),
+        &format!(
+            "echo \"$*\" > '{asked}'\n\
+             case \"$FAILS\" in build) echo 'error: could not compile' >&2; exit 101 ;; esac\n\
+             cat <<'END'\n{library}\n{other}\nEND\n\
+             case \"$FAILS\" in unnamed) ;; *) cat <<'END'\n{example}\nEND\n;; esac\n\
+             echo '{{\"reason\":\"build-finished\",\"success\":true}}'\n",
+            asked = top.path().join("asked").display(),
+            library = artifact("aildb", "null"),
+            other = artifact("eval_files", "\"/nowhere/eval_files\""),
+            example = artifact("eval_media", &named),
+        ),
+    );
+    let after = std::env::var("PATH").unwrap();
+    let path = format!("{}:{after}", tools.display());
+    let out = top.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let report = out.join("m.gguf.txt");
+    let ran = |fails: &str| {
+        Command::new("sh")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/eval-media.sh"))
+            .arg(&model)
+            .arg(&projector)
+            .env("OUT", &out)
+            .env("WINDOWS", "2000")
+            .env("PATH", &path)
+            .env("FAILS", fails)
+            .env_remove("BIN")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("AILDB_DEVICE")
+            .env_remove("FEATURES")
+            .output()
+            .unwrap()
+    };
+
+    let done = ran("");
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let asked = std::fs::read_to_string(top.path().join("asked")).unwrap();
+    assert_eq!(
+        asked.trim(),
+        "build --release --example eval_media --message-format=json-render-diagnostics"
+    );
+    assert_eq!(
+        std::fs::read_to_string(top.path().join("ran")).unwrap(),
+        "ran\n"
+    );
+    let written = std::fs::read_to_string(&report).unwrap();
+    assert!(written.contains("\nwindow 2000 ms\n"), "{written}");
+    assert!(
+        written.contains("14 queries that something answers"),
+        "{written}"
+    );
+    // and nothing that cargo said is in the report
+    assert!(!written.contains("compiler-artifact"), "{written}");
+
+    let before = "the report of a run before\n";
+    for (fails, says) in [
+        ("unnamed", "cargo named no executable"),
+        ("build", "could not compile"),
+    ] {
+        std::fs::write(&report, before).unwrap();
+        let done = ran(fails);
+        let said = text(&done.stderr);
+        assert_ne!(done.status.code(), Some(0), "{fails}: {said}");
+        assert!(said.contains(says), "{fails}: {said}");
+        assert_eq!(std::fs::read_to_string(&report).unwrap(), before, "{fails}");
+        let left: Vec<_> = std::fs::read_dir(&out).unwrap().collect();
+        assert_eq!(left.len(), 1, "{fails}");
+    }
+    // the example ran once, for the run that was done
+    assert_eq!(
+        std::fs::read_to_string(top.path().join("ran")).unwrap(),
+        "ran\n"
+    );
+}

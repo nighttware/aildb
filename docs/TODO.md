@@ -154,6 +154,14 @@ own since 2026-12-06; what is left of it is in its `docs/TODO.md`.
   rate, indexing time, peak memory and index growth with real models
   on CPU and GPU.
 
+- [ ] The scripts of the other evaluations (`eval.sh`, `eval-pt.sh`,
+  `eval-files.sh`, `eval-large.sh`, `eval-text.sh`, `answer.sh`,
+  `parts.sh`, `pdfs.sh`) look for what cargo built under `target`
+  or `CARGO_TARGET_DIR`, and find nothing where a file of the
+  configuration of cargo names another directory, unless `BIN`
+  says it where a script takes one: take the files that cargo says
+  it built, as `eval-media.sh` does since 2026-12-19.
+
 - [ ] The least words of a chunk that a blank line ends, 16, are
   not measured: every number from 10 to 18 cuts the directory of
   `make eval-files` the same. A chunk of a few words is still what

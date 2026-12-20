@@ -649,6 +649,10 @@ first five results of the queries are of the file of a result
 before them, and the first score of the queries that nothing
 answers. The time of a run is that of the index, the model loaded
 in it, and its memory the most the process had (`VmHWM`), on Linux.
+The script runs the example that cargo says it built, so a
+directory of what is built that the configuration of cargo names is
+found as `target` is; `BIN` names a directory in which it is built
+already.
 
 On 2026-12-19, at the revision `c0fb270`, on an Intel Core
 i7-12700H with no graphics card asked, `make eval-media` with

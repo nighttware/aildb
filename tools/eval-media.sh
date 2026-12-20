@@ -21,8 +21,10 @@
 # the feature of a graphics card the example is built with, and
 # AILDB_DEVICE the device. OUT is another directory than
 # build/eval-media, and BIN a directory that has examples/eval_media
-# built already, in which case nothing is built. It needs no network
-# and no ffmpeg: the files are kept.
+# built already, in which case nothing is built. Without BIN the
+# example is the file that cargo says it built, wherever its
+# configuration has the directory of what is built. It needs no
+# network and no ffmpeg: the files are kept.
 #
 # The report is written only by a run of which every step was done,
 # the sums of the two files and the revision among them.
@@ -35,13 +37,22 @@ top=$(cd "$(dirname "$0")/.." && pwd)
 cd "$top"
 : "${WINDOWS=0 1000 2000 3000 5000}"
 
-if [ -z "${BIN-}" ]; then
+if [ -n "${BIN-}" ]; then
+	example=$BIN/examples/eval_media
+else
+	# cargo says where it put the example, a line of JSON for each
+	# thing it built: the directory is target, or CARGO_TARGET_DIR, or
+	# what a file of its configuration names, which may be above this
+	# directory or in that of the user
 	# shellcheck disable=SC2086
-	cargo build --release ${FEATURES:+--features "$FEATURES"} --example eval_media
-	# where cargo put it
-	BIN=${CARGO_TARGET_DIR:-target}/release
+	said=$(cargo build --release ${FEATURES:+--features "$FEATURES"} --example eval_media \
+		--message-format=json-render-diagnostics)
+	example=$(printf '%s\n' "$said" |
+		sed -n 's/^{"reason":"compiler-artifact".*"name":"eval_media".*"executable":"\([^"]*\)".*$/\1/p' |
+		tail -n 1 | sed 's/\\\\/\//g')
+	[ -n "$example" ] || { echo "tools/eval-media.sh: cargo named no executable of the example eval_media" >&2; exit 1; }
 fi
-bin=$BIN
+[ -f "$example" ] || { echo "tools/eval-media.sh: $example is no file: the example eval_media is not built there" >&2; exit 1; }
 : "${OUT=build/eval-media}"
 mkdir -p "$OUT"
 out=$(cd "$OUT" && pwd)
@@ -92,7 +103,7 @@ day=$(date -u +%Y-%m-%d)
 	for window in $WINDOWS; do
 		echo
 		cp -R example/eval-media/files "$work/$window"
-		"$bin/examples/eval_media" "$work/$window" example/eval-media/queries.tsv "$model" "$projector" "$window"
+		"$example" "$work/$window" example/eval-media/queries.tsv "$model" "$projector" "$window"
 	done
 } > "$work/report.part"
 # shown as this run wrote it
