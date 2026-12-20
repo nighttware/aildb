@@ -11,9 +11,12 @@ added to this file in the commit that adds the crate.
 
 An executable built with the feature llama, which is on unless it is
 turned off, has in it llama.cpp (https://github.com/ggml-org/llama.cpp),
-compiled from the sources that the crate llama-cpp-sys-2 carries. It is
-distributed under the MIT License, and whoever passes on such an
-executable passes on this notice with it:
+compiled from the sources that the crate llama-cpp-sys-2 carries, with
+its library that reads a picture, which has in it stb_image and
+miniaudio from the same sources: each of the two is in the public
+domain or, at the choice of whoever takes it, under a licence that asks
+for no notice. llama.cpp is distributed under the MIT License, and
+whoever passes on such an executable passes on this notice with it:
 
 MIT License
 

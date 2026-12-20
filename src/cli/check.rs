@@ -31,6 +31,9 @@ pub fn run(file: &Path, out: &mut dyn Write) -> Result<()> {
             "bytes": report.bytes,
             "tail": report.tail,
             "sections": sections,
+            "attachments": report.attachments,
+            "attached": report.attached,
+            "detached": report.detached,
         }),
     )
 }

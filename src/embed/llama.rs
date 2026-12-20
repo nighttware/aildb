@@ -7,10 +7,12 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::LlamaPoolingType;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
+use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
+use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
 
 use super::{Embedder, Kind, Options, TOGETHER};
 use crate::error::{Error, Result};
@@ -90,11 +92,14 @@ fn backend() -> Result<&'static LlamaBackend> {
             // the log of llama.cpp and that of its tensor library,
             // which a build for a graphics card writes to while it
             // starts: both are taken before anything is started
-            // SAFETY: the two calls keep a pointer to a function that
+            // SAFETY: the calls keep a pointer to a function that
             // lives as long as the process
             unsafe {
                 llama_cpp_sys_2::llama_log_set(Some(record), std::ptr::null_mut());
                 llama_cpp_sys_2::ggml_log_set(Some(record), std::ptr::null_mut());
+                // the library that reads a picture has a log of its
+                // own, and so has what it reads the projector with
+                llama_cpp_sys_2::mtmd_helper_log_set(Some(record), std::ptr::null_mut());
             }
             LlamaBackend::init().map_err(|e| e.to_string())
         })
@@ -137,6 +142,31 @@ pub struct Llama {
     /// have, and fewer once a context of a run was not made, as on a
     /// card that does not hold it.
     most: usize,
+    /// What a model of images has: its projector, and the form its
+    /// inputs are put in.
+    images: Option<Images>,
+}
+
+/// The line of the system that a model of images was trained with
+/// for embeddings, before what is embedded.
+const REPRESENT: &str = "Represent the user's input.";
+
+/// The most tokens of the model that an image is made: a picture of
+/// more points is made smaller for it. The time and the memory of an
+/// image grow with its tokens (`docs/embedding.md`).
+const IMAGE_TOKENS: i32 = 576;
+
+/// What stands for the input while the form of a model is made.
+const INPUT: &str = "\u{1}aildb-input\u{1}";
+
+struct Images {
+    projector: MtmdContext,
+    /// The form of the chat of the model around an input: what is
+    /// before it, with the line of the system, and what is after it,
+    /// to where the answer would begin. The vector of an input is
+    /// that of the last token of the form.
+    before: String,
+    after: String,
 }
 
 impl Llama {
@@ -201,12 +231,79 @@ impl Llama {
             n => n,
         };
         let context = model.n_ctx_train().clamp(1, 8192);
+        let threads = i32::try_from(threads).unwrap_or(i32::MAX);
+        let images = match &options.projector {
+            Some(file) => Some(Llama::projector(&model, file, threads, layers == Some(0))?),
+            None => None,
+        };
         Ok(Llama {
             model,
-            threads: i32::try_from(threads).unwrap_or(i32::MAX),
+            threads,
             processor: layers == Some(0),
             context,
             most: context as usize,
+            images,
+        })
+    }
+
+    /// The projector of `model` in `file`, and the form of its chat.
+    fn projector(model: &LlamaModel, file: &Path, threads: i32, processor: bool) -> Result<Images> {
+        let name = file.display();
+        let failed = |why: &dyn std::fmt::Display| {
+            Error::Embedding(format!("cannot load the projector {name}: {why}"))
+        };
+        let mut magic = [0u8; 4];
+        std::fs::File::open(file)
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+            .map_err(|e| failed(&e))?;
+        if &magic != b"GGUF" {
+            return Err(failed(&"it is no file of GGUF"));
+        }
+        let path = file
+            .to_str()
+            .ok_or_else(|| failed(&"its name is not UTF-8"))?;
+        let params = MtmdContextParams {
+            use_gpu: !processor,
+            print_timings: false,
+            n_threads: threads,
+            image_max_tokens: IMAGE_TOKENS,
+            ..MtmdContextParams::default()
+        };
+        let loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+        first_error();
+        let loaded = MtmdContext::init_from_file(path, model, &params);
+        let reason = first_error();
+        drop(loading);
+        let projector = loaded.map_err(|e| failed(&reason.unwrap_or_else(|| e.to_string())))?;
+        if !projector.support_vision() {
+            return Err(failed(&"it is no projector of images"));
+        }
+        // the form of the chat that the model file has, around
+        // an input
+        let template = model
+            .chat_template(None)
+            .map_err(|e| failed(&format!("the model has no form of a chat: {e}")))?;
+        let message = |role: &str, content: &str| {
+            LlamaChatMessage::new(role.to_string(), content.to_string()).map_err(|e| failed(&e))
+        };
+        let form = model
+            .apply_chat_template(
+                &template,
+                &[message("system", REPRESENT)?, message("user", INPUT)?],
+                true,
+            )
+            .map_err(|e| {
+                failed(&format!(
+                    "the form of the chat of the model is not applied: {e}"
+                ))
+            })?;
+        let (before, after) = form
+            .split_once(INPUT)
+            .ok_or_else(|| failed(&"the form of the chat of the model has not its input"))?;
+        Ok(Images {
+            projector,
+            before: before.to_string(),
+            after: after.to_string(),
         })
     }
 
@@ -218,6 +315,7 @@ impl Llama {
         size: usize,
         threads: i32,
         processor: bool,
+        last: bool,
     ) -> Result<llama_cpp_2::context::LlamaContext<'_>> {
         // as many tokens as a multiple of the sequences it has:
         // llama.cpp ends the process for a context of fewer tokens
@@ -239,6 +337,12 @@ impl Llama {
         // are all on the processor, unless it is told not to
         let params = match processor {
             true => params.with_op_offload(false).with_offload_kqv(false),
+            false => params,
+        };
+        // a model of images gives the vector of its last token,
+        // whatever its file says of how its tokens are made one
+        let params = match last {
+            true => params.with_pooling_type(LlamaPoolingType::Last),
             false => params,
         };
         // llama.cpp says only that it gave no context: why is the
@@ -267,11 +371,30 @@ impl Embedder for Llama {
         };
         let vocab = self.model.vocab();
         let mut tokens = Vec::with_capacity(texts.len());
+        // a model of images takes a text in the form of its chat
+        let form = self.images.as_ref().map(|i| {
+            (
+                vocab.tokenize(i.before.as_bytes(), true, true),
+                vocab.tokenize(i.after.as_bytes(), false, true),
+            )
+        });
         for text in texts {
-            let mut t = vocab.tokenize(text.as_bytes(), true, false);
+            let mut t = match &form {
+                None => vocab.tokenize(text.as_bytes(), true, false),
+                Some((before, after)) => {
+                    // what the form takes of the tokens of the model
+                    // is not the text's
+                    let room = (self.context as usize).saturating_sub(before.len() + after.len());
+                    let mut inner = vocab.tokenize(text.as_bytes(), false, false);
+                    inner.truncate(room.max(1));
+                    [&before[..], &inner[..], &after[..]].concat()
+                }
+            };
             // a text of more tokens than the model takes is embedded by
             // its start
-            t.truncate(self.context as usize);
+            if form.is_none() {
+                t.truncate(self.context as usize);
+            }
             if t.is_empty() {
                 return Err(Error::Embedding("a text has no token to embed".into()));
             }
@@ -294,7 +417,8 @@ impl Embedder for Llama {
                 .map(|r| lengths[r.clone()].iter().sum())
                 .max()
                 .unwrap_or(longest);
-            match Llama::context(&self.model, size, self.threads, self.processor) {
+            let last = self.images.is_some();
+            match Llama::context(&self.model, size, self.threads, self.processor, last) {
                 Ok(context) => break (context, runs, size),
                 Err(_) if size > longest => self.most = (size / 2).max(longest),
                 Err(e) => return Err(e),
@@ -327,6 +451,61 @@ impl Embedder for Llama {
                 }
                 out.push(vector.to_vec());
             }
+        }
+        Ok(out)
+    }
+
+    fn images(&self) -> bool {
+        self.images.is_some()
+    }
+
+    fn embed_images(&mut self, images: &[&[u8]]) -> Result<Vec<Vec<f32>>> {
+        let failed = |what: &str, e: &dyn std::fmt::Display| {
+            Error::Embedding(format!("llama.cpp could not {what}: {e}"))
+        };
+        let Some(with) = &mut self.images else {
+            return Err(Error::Embedding(
+                "the model embeds no image: one that does is a model with its projector, --projector FILE"
+                    .into(),
+            ));
+        };
+        let mut out = Vec::with_capacity(images.len());
+        for image in images {
+            // the picture is read and made the tokens of the model,
+            // in the place the form of the chat has for an input
+            let bitmap = MtmdBitmap::from_buffer(&with.projector, image, false)
+                .map_err(|e| failed("read an image", &e))?;
+            let text = MtmdInputText {
+                text: format!(
+                    "{}{}{}",
+                    with.before,
+                    llama_cpp_2::mtmd::mtmd_default_marker(),
+                    with.after
+                ),
+                add_special: true,
+                parse_special: true,
+            };
+            let chunks = with
+                .projector
+                .tokenize(text, &[&bitmap])
+                .map_err(|e| failed("make an image the tokens of the model", &e))?;
+            let size = chunks.total_tokens().max(1);
+            // an image is a run of its own, in a context of its tokens
+            let mut context =
+                Llama::context(&self.model, size, self.threads, self.processor, true)?;
+            let batch = i32::try_from(context.n_batch()).unwrap_or(i32::MAX);
+            chunks
+                .eval_chunks(&mut with.projector, &mut context, 0, 0, batch, true)
+                .map_err(|e| failed("embed an image", &e))?;
+            let vector = context
+                .embeddings_seq_ith(0)
+                .map_err(|e| failed("give the embedding of an image", &e))?;
+            if vector.iter().any(|x| !x.is_finite()) {
+                return Err(Error::Embedding(
+                    "the model gave an embedding with an element that is not finite".into(),
+                ));
+            }
+            out.push(vector.to_vec());
         }
         Ok(out)
     }

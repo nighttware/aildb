@@ -174,6 +174,175 @@ fn the_devices_of_the_engine() {
     assert_eq!(listed.out.lines().count(), devices.len());
 }
 
+#[cfg(feature = "fake-embedder")]
+#[test]
+fn a_line_for_each_image_after_the_texts() {
+    let dir = tempfile::tempdir().unwrap();
+    // the engine of the tests embeds the words that the bytes of an
+    // image have
+    let mut zebra = common::png_head(8, 8);
+    zebra.extend_from_slice(b" zebra stripes ");
+    let mut nail = common::png_head(8, 8);
+    nail.extend_from_slice(b" hammer nail ");
+    let zebra_at = common::write(dir.path(), "zebra.png", &zebra);
+    let nail_at = common::write(dir.path(), "nail.jpg", &nail);
+    let (zebra_at, nail_at) = (zebra_at.to_str().unwrap(), nail_at.to_str().unwrap());
+    let r = embed(&[
+        "-m",
+        "fake-images:16",
+        "--image",
+        zebra_at,
+        "PNG IHDR zebra stripes",
+        "--image",
+        nail_at,
+    ]);
+    assert_eq!((r.err.as_str(), r.code), ("", Some(0)));
+    let lines: Vec<&str> = r.out.lines().collect();
+    // the text, then the images in their order
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], lines[1]);
+    assert_ne!(lines[1], lines[2]);
+    // with an image, no text is read from the standard input: the
+    // command ends though nothing closes it
+    let r = embed(&["-m", "fake-images:16", "--image", zebra_at]);
+    assert_eq!((r.code, r.out.lines().count()), (Some(0), 1));
+
+    // a model that embeds no image says so, with the status of the
+    // engine, after the lines of the texts
+    let r = embed(&["-m", "fake:16", "a text", "--image", zebra_at]);
+    assert_eq!(r.code, Some(7));
+    assert_eq!(r.out.lines().count(), 1);
+    assert!(r.err.contains("the model embeds no image"), "{}", r.err);
+    // an image that is not there is said before a model is loaded
+    let none = dir.path().join("none.png");
+    let r = embed(&["-m", "fake:0", "--image", none.to_str().unwrap()]);
+    assert_eq!(r.code, Some(4), "{}", r.err);
+    assert!(r.err.contains("none.png"), "{}", r.err);
+    assert_eq!(r.out, "");
+}
+
+/// With a model of images and its projector:
+/// `AILDB_TEST_MODEL=FILE AILDB_TEST_PROJECTOR=FILE cargo test -- --ignored`.
+/// Without the projector it does nothing, so that `make test-model`
+/// of a model of texts passes.
+#[cfg(feature = "llama")]
+#[test]
+#[ignore = "needs a model of images and its projector, named by AILDB_TEST_MODEL and AILDB_TEST_PROJECTOR"]
+fn a_model_of_images() {
+    let model = std::env::var("AILDB_TEST_MODEL").expect("AILDB_TEST_MODEL names no model file");
+    let Ok(projector) = std::env::var("AILDB_TEST_PROJECTOR") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    const WHITE: [u8; 3] = [255, 255, 255];
+    let pictures = [
+        (
+            "circle.png",
+            common::png_file(224, 224, |x, y| {
+                let (dx, dy) = (i64::from(x) - 112, i64::from(y) - 112);
+                if dx * dx + dy * dy < 80 * 80 {
+                    [220, 20, 20]
+                } else {
+                    WHITE
+                }
+            }),
+        ),
+        (
+            "square.png",
+            common::png_file(224, 224, |x, y| {
+                let inside = (50..174).contains(&x) && (50..174).contains(&y);
+                if inside { [20, 40, 220] } else { WHITE }
+            }),
+        ),
+        (
+            "triangle.png",
+            common::png_file(224, 224, |x, y| {
+                let inside = (40..190).contains(&y) && x.abs_diff(112) < (y - 40) / 2;
+                if inside { [20, 170, 40] } else { WHITE }
+            }),
+        ),
+    ];
+    let texts = ["a red circle", "a blue square", "a green triangle"];
+    let mut args = vec!["-m", &model, "--projector", &projector, "--device", "cpu"];
+    let files: Vec<String> = pictures
+        .iter()
+        .map(|(name, bytes)| {
+            common::write(dir.path(), name, bytes)
+                .to_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    for file in &files {
+        args.extend(["--image", file]);
+    }
+    args.extend(texts);
+    let r = embed(&args);
+    // nothing but the lines: llama.cpp and its reader of images say
+    // nothing on the standard error
+    assert_eq!((r.err.as_str(), r.code), ("", Some(0)));
+    let vectors: Vec<Vec<f64>> = r
+        .out
+        .lines()
+        .map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let v: Vec<f64> = v["vector"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            v.iter().map(|x| x / length).collect()
+        })
+        .collect();
+    assert_eq!(vectors.len(), 6);
+    assert!(vectors.iter().all(|v| v.len() == vectors[0].len()));
+    // each picture is nearest the text that says what it shows, and
+    // by more than a little
+    for picture in 0..3 {
+        let near: Vec<f64> = (0..3)
+            .map(|text| {
+                vectors[3 + picture]
+                    .iter()
+                    .zip(&vectors[text])
+                    .map(|(a, b)| a * b)
+                    .sum()
+            })
+            .collect();
+        for text in 0..3 {
+            if text != picture {
+                assert!(
+                    near[picture] > near[text] + 0.05,
+                    "{}: {near:?}",
+                    pictures[picture].0
+                );
+            }
+        }
+    }
+    // a file that is no picture, and a model without its projector
+    let bad = common::write(dir.path(), "bad.png", b"no picture");
+    let r = embed(&[
+        "-m",
+        &model,
+        "--projector",
+        &projector,
+        "--device",
+        "cpu",
+        "--image",
+        bad.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, Some(7));
+    assert!(r.err.contains("could not read an image"), "{}", r.err);
+    let r = embed(&["-m", &model, "--device", "cpu", "--image", &files[0]]);
+    assert_eq!(r.code, Some(7));
+    assert!(r.err.contains("--projector"), "{}", r.err);
+    // a projector that is none
+    let r = embed(&["-m", &model, "--projector", bad.to_str().unwrap(), "x"]);
+    assert_eq!(r.code, Some(7));
+    assert!(r.err.contains("cannot load the projector"), "{}", r.err);
+}
+
 /// With a model file: `AILDB_TEST_MODEL=FILE cargo test -- --ignored`.
 /// Texts that mean the same are nearer each other than texts that do
 /// not, and the same text is the same vector on every run.

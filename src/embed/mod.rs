@@ -30,6 +30,22 @@ pub trait Embedder: Send {
     /// The vector of each text, in their order, as the model gives
     /// them: not normalized by this function.
     fn embed(&mut self, texts: &[&str], kind: Kind) -> Result<Vec<Vec<f32>>>;
+
+    /// Whether the model embeds an image, into the space its texts
+    /// are in: a model with its projector.
+    fn images(&self) -> bool {
+        false
+    }
+
+    /// The vector of each image, in their order, as the model gives
+    /// them. An image is the bytes of its file, of PNG or of JPEG. A
+    /// model that embeds none refuses.
+    fn embed_images(&mut self, images: &[&[u8]]) -> Result<Vec<Vec<f32>>> {
+        let _ = images;
+        Err(Error::Embedding(
+            "the model embeds no image: one that does is a model with its projector".into(),
+        ))
+    }
 }
 
 /// How an engine is asked to run.
@@ -45,6 +61,9 @@ pub struct Options {
     /// either case, or `cpu`, `gpu` or `igpu` for the first device of
     /// that kind. `None` leaves the choice to llama.cpp.
     pub device: Option<String>,
+    /// The projector of a model that embeds images, a second file of
+    /// GGUF: with it the model takes an image as well as a text.
+    pub projector: Option<std::path::PathBuf>,
 }
 
 /// A device that the engine of this executable can compute on.
@@ -107,8 +126,16 @@ pub fn devices() -> Result<Vec<Device>> {
 pub fn open(model: &str, options: &Options) -> Result<Box<dyn Embedder>> {
     #[cfg(feature = "fake-embedder")]
     if let Some(dimension) = model.strip_prefix("fake:") {
-        let _ = options;
-        return Ok(Box::new(fake::Fake::new(dimension)?));
+        // with a projector, which is any file, it embeds an image,
+        // as a model of llama.cpp does
+        return Ok(Box::new(fake::Fake::new(
+            dimension,
+            options.projector.is_some(),
+        )?));
+    }
+    #[cfg(feature = "fake-embedder")]
+    if let Some(dimension) = model.strip_prefix("fake-images:") {
+        return Ok(Box::new(fake::Fake::new(dimension, true)?));
     }
     #[cfg(feature = "llama")]
     {

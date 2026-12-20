@@ -16,7 +16,9 @@ leaves `.aildb.lock`, the lock of its writers
 a new file. None of the three is a file that is indexed. There is no
 other file and no directory of the index: the configuration and the
 list of the files that were indexed are sections of the root of the
-file, so the file copied elsewhere is the whole index.
+file, and the bytes of the files are in it
+([the original of a file](#the-original-of-a-file)), so the file
+copied elsewhere is the whole index.
 
 ## Which files
 
@@ -68,9 +70,9 @@ the parts of the package is read for it (the crate `zip`). A package
 that has neither part, bytes that begin as a package and are none,
 and a file that has the name of a format and not its bytes are read
 as a text is, and give nothing if they are none. A file of one of
-the five formats is read whole into memory. The readers of `png`
-and `jpeg` give no record yet
-([what is not done yet](#what-is-not-done-yet)).
+the five formats is read whole into memory. A file of `png` or of
+`jpeg` is [a record of its own](#a-picture), in an index whose model
+embeds an image.
 
 A workbook of Excel is read for the cells of its sheets (the crate
 `calamine`), those that are worksheets, hidden ones among them, in
@@ -294,34 +296,125 @@ of a table is not done.
 The text the model is given is the prefix of a document and the text
 of the chunk.
 
+## A picture
+
+A model that was given its projector embeds an image
+([embedding.md](embedding.md#a-model-of-images)), and in an index of
+such a model a file of PNG or of JPEG that can be read is one
+record: its vector is the one the model gives of the picture, in the
+space the chunks of the texts are in, so words find a picture by
+what it shows beside a passage by what it says. The name of the
+record is the path of the file, and it has no lines:
+
+| Field | Is |
+|---|---|
+| `path` | the path of the file |
+| `language` | `png` or `jpeg` |
+| `width`, `height` | the size of the picture in points, as the head of its file says it |
+
+The record has no data, since a picture has no text; the picture
+itself is [the original](#the-original-of-a-file) of its path. The
+prefix of a document is not put before a picture.
+
+A picture is given to the model alone, one run of it for each, and
+its bytes are read from the directory then: a picture that is
+written between the listing and its turn has no record of this run,
+and the next run reads it. A run publishes after 16 pictures, as
+after 512 chunks of text, a picture counting as 32 of them. A file
+that has the head of a picture and that llama.cpp cannot make one
+of ends the run with status 7 and the path, as a text the engine
+fails on does; what was published before it stays.
+
+In an index whose model embeds no image the pictures have no record
+and the run goes on with the texts: the line of the command counts
+them as `images_skipped`. To give the model its projector, or
+another, or none, is to name another model, and the index is made
+anew ([another configuration](#another-configuration)).
+
+A picture in a mixed index does not score as a passage does. On
+2026-12-15, with Qwen3-VL-Embedding-2B (Q4_K_M) and its projector
+(F16), no prefix, an index of four pictures drawn for it (a red
+circle, a blue square and a green triangle of 224 by 224 points, a
+red rectangle of 2000 by 1500) and two texts of one line, one about
+the sides of a triangle and one about an invoice: `a blue square`
+had the picture of it first, at 0.433; `a red circle` and `a green
+triangle` had the text about a triangle first, at 0.337 and 0.501,
+and the picture each names second, at 0.322 and 0.390; with `-f
+language=png` each of the three had its picture first. Six records
+are no evaluation: `make eval-files` is to say it of a directory
+that is one (`docs/TODO.md`, step 9).
+
+## The original of a file
+
+The index keeps the bytes of each file that has a record in it, as
+they were when its records were made: one copy for a path, however
+many chunks the file gave, as an attachment of the name of the path
+([format.md](format.md#attachments)). They are apart from the data
+of the records, the text of each chunk, which a search prints. So an
+index that is moved, or whose directory is gone, still has the file
+that a record is of: the picture, the workbook, the document.
+
+A file that gives no record has no original: a file that is no text,
+a blank one, a picture in an index whose model embeds no image, and
+a file that its reader could not read. With `--store off` the index keeps neither
+the data of a record nor the original of a file, and no byte of a
+file is in it.
+
+The bytes are copied from the file into the index when the records
+of the file are written, and are of the index in the root that gives
+it those records: a file that changed has its new bytes and its new
+records together, and one that went away, or gives no record now,
+loses both. They are kept only if they are the bytes the run read,
+of that length and that SHA-256: a file that was written between
+the two has no original until the next run, which finds it changed
+and reads it. None of it is held in memory: the file is read once
+more, in pieces, as it is written and summed.
+
+The bytes that the index keeps no longer stay in the file until it
+is compacted, as the records that were taken out do
+([what a run does again](#what-a-run-does-again)).
+
+`aildb original FILE PATH -o OUTPUT` writes them to a file
+([usage.md](usage.md#original)), and a program that calls the
+library asks `index::original` for them, with an index that is open
+and the path: it gives the bytes where the file of the index is
+mapped, copies none, and has summed them, by the CRC-32 of the root
+and by the SHA-256 and the length that the list of the files has.
+Of a path whose bytes the index has not it says why
+(`index::NotKept`): no such file, a file without a record, an index
+made with `--store off`, or records that an aildb before 0.4.0
+wrote and whose bytes the next run keeps.
+
 ## The command
 
 ```
-aildb index DIRECTORY [-m MODEL] [--document-prefix TEXT] [--query-prefix TEXT]
-                      [--lines N] [--bytes N] [--store on|off] [--groups on|off]
-                      [--int8 on|off] [-t N] [--gpu-layers N] [--device NAME]
+aildb index DIRECTORY [-m MODEL [--projector FILE]] [--document-prefix TEXT]
+                      [--query-prefix TEXT] [--lines N] [--bytes N] [--store on|off]
+                      [--groups on|off] [--int8 on|off] [-t N] [--gpu-layers N]
+                      [--device NAME]
 ```
 
 | Option | Is |
 |---|---|
 | `-m`, `--model FILE` | the model, a file of GGUF. It is needed for a directory that has no index |
+| `--projector FILE` | the projector of a model that embeds images, a file of GGUF: with it [the pictures](#a-picture) of the directory are indexed. It is of the model: a run that names a model and no projector has none, and a run that names neither has those of the index |
 | `--document-prefix TEXT` | what is put before the text of a chunk; nothing if it was never given |
 | `--query-prefix TEXT` | what is put before the words of a query |
 | `--lines N`, `--bytes N` | the most lines and the most bytes of a chunk, 1 or more and 64 to 65536 |
-| `--store on\|off` | whether the text of a chunk is kept as the data of its record; `on` in a new index |
+| `--store on\|off` | whether the text of a chunk is kept as the data of its record, and the bytes of a file as [its original](#the-original-of-a-file); `on` in a new index |
 | `--groups on\|off` | whether a segment of 1024 records or more is written in groups ([format.md](format.md)), as many as the square root of the records of the index with it, of 16 records a group at the least; `on` in a new index |
 | `--int8 on\|off` | whether the vectors are written as integers of 8 bits too; `off` in a new index |
 | `-t`, `--threads N`, `--gpu-layers N`, `--device NAME` | of the engine, as for `aildb embed`; they are not kept |
 
 What an option says is kept in the index, and a run without the
-option does as the run before it. The model is kept as it was named:
-a path that is not from the root is found from the directory a later
-command is started in.
+option does as the run before it. The model is kept as it was named,
+and so is its projector: a path that is not from the root is found
+from the directory a later command is started in.
 
 <a id="the-line-of-a-run"></a>The command prints one line:
 
 ```
-{"files":212,"records":1840,"added":2,"changed":1,"removed":0,"unchanged":209,"embedded":31,"passed_over":14,"rebuilt":false,"compacted":false,"git":true,"bytes":6120448,"partial":[{"path":"manuals/pump.pdf","pages":[2,17]}],"skipped":[{"path":"books/2019.xlsx","reason":"it is encrypted with a password, or of the format of Office before 2007"}]}
+{"files":212,"records":1840,"added":2,"changed":1,"removed":0,"unchanged":209,"embedded":31,"passed_over":14,"rebuilt":false,"compacted":false,"git":true,"bytes":6120448,"originals":198,"images_skipped":0,"partial":[{"path":"manuals/pump.pdf","pages":[2,17]}],"skipped":[{"path":"books/2019.xlsx","reason":"it is encrypted with a password, or of the format of Office before 2007"}]}
 ```
 
 | Member | Is |
@@ -334,6 +427,8 @@ command is started in.
 | `rebuilt` | whether the index was made anew for another configuration |
 | `compacted` | whether the run wrote the file again as one segment |
 | `git` | whether git listed the files |
+| `originals` | the files whose bytes the index keeps: those that have a record, unless `--store off` |
+| `images_skipped` | the pictures of the index that have no record because its model embeds no image: the files named as a picture that their reader read. As `partial` it is of the index and not of the run. It is 0 in an index whose model has its projector |
 | `partial` | the PDF files of the index of which pages could not be read, each with its `path` and the numbers of those `pages`, from 1 and in their order; an empty list for an index that has every page. It is of the index and not of the run: a file is in it for as long as the index has it so, also in the line of a run that read no file. The index has the records of the other pages, and a search finds them |
 | `skipped` | the files of a format that has a reader of which the reader could read nothing, each with its `path` and the `reason`, a line for a person: an empty list for an index that has none. As `partial` it is of the index and not of the run. The index has no record of such a file, and the run went on with the others |
 | `bytes` | the length of the file, for a run that published and for one that wrote nothing alike. It is where the root in use ends, which `check` prints as `bytes`, but for a tail, which `check` counts beside it: bytes that a run which was ended left, or that could not be cut where a file is mapped. It is read while the run has the lock, or is what the run wrote when it compacted: the length of the index whose files and records the line counts, also when another run writes the file next |
@@ -360,8 +455,9 @@ A run that embeds much publishes part by part, after each 1024 chunks
 or so, each part a segment.
 
 A run that leaves more than 16 segments in the index, or more records
-that were taken out than records that are kept, compacts the file
-when it has published: the index is then one segment, in groups if
+that were taken out than records that are kept, or a file of which
+more than half is originals that the index keeps no longer, compacts
+the file when it has published: the index is then one segment, in groups if
 the index is to have them and has 1024 records or more, and
 `compacted` is true. So the segments of many small runs, none of
 which is large enough for groups of its own, become one that has
@@ -422,14 +518,34 @@ those versions finds written again loses its records there, since
 it reads the file as a text, and the next run of this version reads
 it again.
 
+An index whose model has a projector says so in a configuration of
+the version 2, which an aildb before 0.4.0 refuses with status 3:
+it would embed a text without the projector, in another space than
+the records are in. An index of a model of texts has the
+configuration that such an aildb reads.
+
+An index that an aildb before 0.4.0 made has the original of no
+file. The first run of this version reads each file that has
+records, and keeps its bytes if they are those the index has the
+SHA-256 of; it embeds none of them for that. aildb 0.3 opens and
+searches an index that has originals, and does not keep them
+([format.md](format.md#attachments)): its `compact` leaves the list
+of them and none of their bytes, and a run of its `index` leaves the
+original of a file that it found changed as it was. So a run of this
+version keeps again every original the list names where the file
+has none, and, after a run of an older aildb, which the list of the
+files shows by its rules, the original of every file.
+
 ## Another configuration
 
 The vectors and the records of an index are of its model, by the
-SHA-256 of the file, of the prefix of a document, of the limits of a
+SHA-256 of the file and, for a model of images, that of its
+projector, of the prefix of a document, of the limits of a
 chunk and of `--store`. A run that names another of those makes the
 index anew: every file is embedded, and the new file takes the place
 of the old one at the first part that is published. The model file
-moved elsewhere or written again with the same bytes, another prefix
+or the projector moved elsewhere or written again with the same
+bytes, another prefix
 of a query, and `--groups` and `--int8`, which are of the segments
 written from then on, change no record.
 
@@ -510,17 +626,19 @@ The filters are of the fields above: `-f language=rust`,
 holds the lock, the search does not wait and searches what is
 published.
 
-The model is loaded for each search. A directory without an index
-ends the search with status 3; a model file that has other bytes than
-those the index was made with, too, and `aildb index` makes the index
-again. `aildb search DIRECTORY -x NUMBERS` searches the same file by
+The model is loaded for each search, with its projector if the
+index has one: the words are then embedded as the texts of the index
+were, and find its pictures. A directory without an index ends the
+search with status 3; a model file or a projector that has other
+bytes than those the index was made with, too, and `aildb index`
+makes the index again. `aildb search DIRECTORY -x NUMBERS` searches the same file by
 a vector.
 
 ## What is not done yet
 
-A file of PNG or of JPEG is
-known for what it is and gives no record yet, and a PDF file gives
-none for a page that is a picture of text.
+A PDF file gives no record for a page that is a picture of text, and
+a picture is not read for the letters it shows. A picture inside a
+workbook, a document or a PDF file is not embedded.
 
 ## The data are not compressed
 
@@ -556,6 +674,34 @@ kinds of data part, so the data stay as they are.
 
 ## What was checked
 
+`tests/index_image.rs` indexes pictures of PNG and of JPEG with the
+engine of the tests, whose model of images embeds the words that the
+bytes of a picture have: one record each with the path, the format
+and the size, found by words beside a text, with the bytes of the
+picture as its original; a picture that changed or went away; a
+model of texts that leaves the pictures out and counts them, also
+in a run that reads nothing, and the index made anew for a model of
+the other kind; a picture that is written while the run embeds the
+file before it, which has no record until the next run; and 40
+pictures of which a run that is told to end after 20 has published
+16. `tests/cli_index.rs` gives the command `--projector`: the
+records of the pictures and what `search --text` prints of one, the
+projector kept for a run that names nothing, other bytes in its
+file and the model named without it as another model, and a
+projector that is not there, status 7 with the index as it was.
+`tests/index_state.rs` has the configuration of the two versions.
+
+On 2026-12-15, on an Intel Core i7-12700H with 20 threads and
+`--device cpu`, the executable of `cargo build --release` of the
+commit that has this paragraph indexed the four pictures and two
+texts of [a picture](#a-picture) with Qwen3-VL-Embedding-2B (Q4_K_M)
+and its projector in 15.18 seconds and at most 3610700 KiB
+(`/usr/bin/time`, once), wrote an index of 75856 bytes of which
+`check` found nothing wrong, and `aildb original` wrote the picture
+of 2000 by 1500 points with the bytes of the file. A run that named
+the model without its projector made the index anew with the
+records of the two texts and `"images_skipped":4`.
+
 `tests/index_extract.rs` asks which reader is chosen for a name and
 the bytes a file begins with, and compares what the readers of a
 text and of a PDF file give with what `chunk::cut` and `chunk::pdf`
@@ -581,6 +727,39 @@ engine of the tests of two workbooks that another program wrote,
 with texts that the cells share, dates and formulas, gave 20
 records and printed their rows with `search --data`; no figure of
 it is kept.
+`tests/index_original.rs` indexes a text of many chunks, a PDF
+file, a workbook and a document beside four files that give no
+record, and the index has the bytes of the four that do, which
+`check` sums; a second run writes nothing; a file that changed, one
+that went away, one that gives no record now and a new one leave
+the originals of the files that have records, with their new bytes.
+With `--store off` no byte of a file is in the index, and an index
+made anew for the other choice has them or has none. An index from
+which every original was taken, as one of aildb 0.3 has none, gets
+them at the next run, which embeds only the file that changed; so
+do one whose list names originals where the file has none, and one
+that has an original of other bytes under a list of the rules 2. A
+file that is written while its chunk is embedded, with another
+length or the same, has no original after that run and has it after
+the next. A text that is read in parts has its original, and a run
+that leaves more than half of the file as originals it keeps no
+longer compacts it. `tests/store_attachment.rs` has what a writer
+puts, takes away and takes back, what `check` refuses of an
+attachment, what a compaction keeps, and a reader written in the
+test with the codec alone, which knows no attachment and finds the
+root and the segments of a file that has them before, between and
+after its segments. On 2026-12-15 the executable of aildb 0.3.2
+that is installed on the development machine checked and searched
+an index of two files with originals that this version had made,
+with status 0, and compacted a copy of it, which `check` of this
+version then refused and the next run of `index` mended.
+`tests/cli_original.rs` indexes a workbook, a document and a text,
+writes each with `aildb original`, moves the file of the index
+elsewhere alone, removes the directory, and writes each again: the
+bytes and their SHA-256 are those of the files as they were. It has
+the line of each of the four cases of a file without bytes, of bytes
+that were changed in the file of the index, and of a file that is
+no index of a directory.
 `tests/index_skipped.rs` indexes a directory with a workbook, a
 document and a picture that are read beside eleven files that are
 not: a workbook and a document whose XML is cut, a package that is

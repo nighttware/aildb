@@ -19,7 +19,8 @@ fn a_valid_file() {
         r.out,
         format!(
             "{{\"version\":1,\"dimension\":2,\"measure\":\"l2\",\"records\":4,\"removed\":1,\
-             \"segments\":2,\"groups\":0,\"int8\":0,\"sequence\":1,\"bytes\":{},\"tail\":0,\"sections\":{{}}}}\n",
+             \"segments\":2,\"groups\":0,\"int8\":0,\"sequence\":1,\"bytes\":{},\"tail\":0,\"sections\":{{}},\
+             \"attachments\":0,\"attached\":0,\"detached\":0}}\n",
             m.bytes.len()
         )
     );

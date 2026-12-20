@@ -155,6 +155,29 @@ feature `static-stdcxx` the first is linked in
   since what fits depends on the model file, which a small card may
   hold. The run is to be made again with its output kept
   (`docs/TODO.md`). Waits for review.
+- **A model of images is a model with a projector, and the engine
+  puts its inputs in the form of its chat** (2026-12-15). `Embedder`
+  has `images` and `embed_images`, which by default refuse, so an
+  engine of texts is as it was; `embed::Options` has the projector.
+  The form is not a prefix, since it is also after the input, so
+  the caller cannot give it as it gives a prefix: the engine takes
+  the form of the chat from the model file (its template, applied
+  by llama.cpp to a system line, an input that stands for the real
+  one, and the beginning of an answer) and cuts it around that
+  input. The system line, `Represent the user's input.`, and the
+  vector of the last token are those of Qwen3-VL-Embedding, the one
+  model of this kind that was run; another family may want another
+  line, which would then be an option. A text of more tokens than
+  the model takes loses its end, not the end of the form. `mtmd` is
+  a part of the feature `llama` and not a feature of its own: an
+  executable with the engine and without pictures is one more build
+  to test and to distribute for nothing. The log of `mtmd` is taken
+  as that of llama.cpp is. A picture is at most 576 tokens, a
+  square of 672 points a side for this model: 1024 took 40 seconds
+  of a picture of 2000 by 1500 points in a build that was not
+  optimized and 256 took 15, with the same nearest text; the figure
+  is a guess between a photograph, for which 256 is enough, and a
+  page of text, and no option sets it yet. Waits for review.
 - **llama.cpp gives the embedding of an image in the space of the
   texts of a model** (2026-12-09). The experiment that step 5 began
   with was made on the development machine, with a program that is

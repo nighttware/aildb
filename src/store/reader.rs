@@ -2,12 +2,14 @@
 //! found, and the heads of its segments checked (`docs/format.md`,
 //! "Which root a reader takes" and "Integrity checks").
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
 
 use memmap2::Mmap;
 
 use crate::error::{Error, Result};
+use crate::format::attachment::{self, Attachment};
 use crate::format::bytes::{crc, f32s};
 use crate::format::record::{Blobs, Records};
 use crate::format::root::{Root, SegmentRef};
@@ -52,6 +54,10 @@ pub struct Index {
     /// order of the file; 0 for one that could not be read.
     earlier: Vec<u64>,
     segments: Vec<Segment>,
+    /// The attachments the root names, and the blocks of attachments
+    /// that the file has before the root, in the order of the file.
+    attachments: BTreeMap<String, Attachment>,
+    loose: Vec<Block>,
 }
 
 /// What `check` says of a file that it accepted.
@@ -72,6 +78,12 @@ pub struct Report {
     /// The bytes of the file after that.
     pub tail: u64,
     pub sections: Vec<(String, u64)>,
+    /// The attachments of the index, the bytes they are, and the
+    /// bytes of the blocks of attachments that the root names no
+    /// longer, which a compaction leaves out.
+    pub attachments: u64,
+    pub attached: u64,
+    pub detached: u64,
 }
 
 impl Index {
@@ -156,7 +168,18 @@ impl Index {
                 body: b.body(),
             });
         }
+        let attachments = match root.sections.get(attachment::SECTION) {
+            Some(section) => attachment::decode(section)?,
+            None => BTreeMap::new(),
+        };
+        let loose = blocks[..found]
+            .iter()
+            .filter(|b| attachment::is_block(&b.header))
+            .copied()
+            .collect();
         Ok(Index {
+            attachments,
+            loose,
             header,
             root,
             root_at: block.at,
@@ -250,6 +273,54 @@ impl Index {
         }
     }
 
+    /// The attachments that the root names, by their names.
+    pub fn attachments(&self) -> &BTreeMap<String, Attachment> {
+        &self.attachments
+    }
+
+    /// The block of an attachment, if the file has it where the root
+    /// says: a whole block of an attachment before the root, of the
+    /// length that the bytes need.
+    fn attached(&self, a: &Attachment) -> Option<Block> {
+        let at = usize::try_from(a.offset).ok()?;
+        let i = self.loose.binary_search_by(|b| b.at.cmp(&at)).ok()?;
+        let block = self.loose[i];
+        (block.header.body_len == a.len.checked_add(7)? / 8 * 8).then_some(block)
+    }
+
+    /// The bytes of the attachment `name`, or nothing if the index
+    /// has none of that name. They are not summed: `check` does that,
+    /// and whoever is to trust them sums them against the CRC-32 that
+    /// `attachments` has.
+    pub fn attachment(&self, name: &str) -> Result<Option<&[u8]>> {
+        let Some(a) = self.attachments.get(name) else {
+            return Ok(None);
+        };
+        let block = self.attached(a).ok_or_else(|| {
+            Error::invalid(format!(
+                "the root names the attachment {name:?} where the file has none"
+            ))
+        })?;
+        // the walk saw the body end within the file, and the bytes
+        // are no more than the body
+        Ok(Some(&self.map[block.body()..block.body() + a.len as usize]))
+    }
+
+    /// The bytes of the attachments of the index, and the bytes of
+    /// the blocks of attachments before the root that it does not
+    /// name, with their block headers.
+    pub fn attachment_bytes(&self) -> (u64, u64) {
+        let named: std::collections::BTreeSet<u64> =
+            self.attachments.values().map(|a| a.offset).collect();
+        let mut detached = 0;
+        for b in &self.loose {
+            if !named.contains(&(b.at as u64)) {
+                detached += BLOCK_HEADER_LEN as u64 + b.header.body_len;
+            }
+        }
+        (self.attachments.values().map(|a| a.len).sum(), detached)
+    }
+
     /// Everything `docs/format.md` lists under "Validation" that
     /// `open` has not checked.
     pub fn verify(&self) -> Result<Report> {
@@ -315,6 +386,29 @@ impl Index {
                 d.validate()?;
             }
         }
+        let mut places = std::collections::BTreeSet::new();
+        for (name, a) in &self.attachments {
+            let Some(bytes) = self.attachment(name)? else {
+                continue;
+            };
+            if !places.insert(a.offset) {
+                return Err(Error::invalid(format!(
+                    "the attachment {name:?} is in the block of another"
+                )));
+            }
+            if crc(bytes) != a.crc {
+                return Err(Error::invalid(format!(
+                    "the attachment {name:?} has another CRC-32 than the root says"
+                )));
+            }
+            let at = a.offset as usize + BLOCK_HEADER_LEN;
+            if !padding_is_zero(&self.map[at..], bytes.len()) {
+                return Err(Error::invalid(format!(
+                    "the attachment {name:?} has bytes that are not zeros after it"
+                )));
+            }
+        }
+        let (attached, detached) = self.attachment_bytes();
         let total: u64 = self.root.segments.iter().map(|s| s.records).sum();
         let mut groups = 0;
         for s in &self.segments {
@@ -342,6 +436,9 @@ impl Index {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.len() as u64))
                 .collect(),
+            attachments: self.attachments.len() as u64,
+            attached,
+            detached,
         })
     }
 }

@@ -60,7 +60,8 @@ A later `index` appends to the file:
    interrupted left, is cut off. Where the system does not cut a file
    that a reader has mapped, zeros are written there and synced:
    zeros are no block.
-2. The new segments are written at the end and synced.
+2. The new segments, and the new attachments, are written at the
+   end and synced.
 3. A root is written after them, and the file is synced again.
 
 A reader takes the last root that is whole
@@ -76,6 +77,17 @@ lock held all the while. A writer of a new file appends to the file
 after its first publication gave it the name. So a long run of
 `index` publishes what it has done part by part, and a run that is
 ended keeps every part that it published.
+
+An attachment is of the index as a segment is: its block is written
+at the end, and the root that names it makes it one. The attachment
+that it takes the place of, and one that is taken away, are named by
+the roots before and by no later one, and their bytes stay where
+they are until a compaction. So the records of a file and the bytes
+it keeps of that file change in one root, and a writer that ends
+before that root is whole has changed neither: `tests/kill_index.rs`
+ends a run of `index` when it has written the bytes of a file and
+no root, and the index has the bytes it had. A writer that goes back
+to a mark has the attachments it had there.
 
 The segments are synced before the root is written because a search
 does not sum the parts of a segment: a root that reached the disk when

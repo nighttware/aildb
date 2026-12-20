@@ -400,3 +400,49 @@ pub fn jpeg_head(width: u16, height: u16, frame: u8, bits: u8) -> Vec<u8> {
     out.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     out
 }
+
+/// A picture of PNG of this width and height whose points are what
+/// `point` gives, red, green and blue, for the column and the row of
+/// each. Its bytes are not packed to fewer, so no code packs them.
+#[allow(dead_code)]
+pub fn png_file(width: u32, height: u32, point: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        let mut summed = kind.to_vec();
+        summed.extend_from_slice(body);
+        out.extend_from_slice(&summed);
+        out.extend_from_slice(&aildb::format::bytes::crc(&summed).to_be_bytes());
+    }
+    // the rows, each after a byte that says it is as it is
+    let mut rows = Vec::new();
+    for y in 0..height {
+        rows.push(0);
+        for x in 0..width {
+            rows.extend_from_slice(&point(x, y));
+        }
+    }
+    // a stream of zlib of blocks that are stored, and its Adler-32
+    let mut packed = vec![0x78, 0x01];
+    let mut pieces = rows.chunks(65535).peekable();
+    while let Some(piece) = pieces.next() {
+        packed.push(u8::from(pieces.peek().is_none()));
+        packed.extend_from_slice(&(piece.len() as u16).to_le_bytes());
+        packed.extend_from_slice(&(!(piece.len() as u16)).to_le_bytes());
+        packed.extend_from_slice(piece);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &rows {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    packed.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut head = Vec::new();
+    head.extend_from_slice(&width.to_be_bytes());
+    head.extend_from_slice(&height.to_be_bytes());
+    head.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &packed);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}

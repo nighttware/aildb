@@ -30,6 +30,9 @@ pub enum Place {
         heading: String,
         table: Option<(u64, u32, u32)>,
     },
+    /// A picture, which is one chunk without a text: its width and
+    /// its height in points. `start` and `end` of the chunk are 1.
+    Picture { width: u32, height: u32 },
 }
 
 /// What a reader gives of a file.
@@ -48,6 +51,9 @@ pub struct Extracted {
     /// read, from 1 and in their order, where the format has parts
     /// that are read one by one: the pages of a PDF file.
     pub unread: Vec<u64>,
+    /// The size of a picture that can be read: it has no chunk here,
+    /// and is one record of an index whose model embeds an image.
+    pub picture: Option<picture::Size>,
 }
 
 /// The reader of a format.
@@ -235,8 +241,8 @@ pub fn expanded_within(bytes: &[u8], most: u64) -> Result<(), String> {
 }
 
 /// A picture of PNG. Its reader says whether the picture can be read
-/// and gives nothing yet: the picture is to be given to a model that
-/// embeds one (`docs/TODO.md`, step 6).
+/// and of what size it is: it has no text, and a run gives it to a
+/// model that embeds an image.
 pub struct Png;
 
 impl FileExtractor for Png {
@@ -265,6 +271,7 @@ impl FileExtractor for Png {
         picture::within(size)?;
         Ok(Extracted {
             format: self.format(),
+            picture: Some(size),
             ..Extracted::default()
         })
     }
@@ -299,6 +306,7 @@ impl FileExtractor for Jpeg {
         picture::within(size)?;
         Ok(Extracted {
             format: self.format(),
+            picture: Some(size),
             ..Extracted::default()
         })
     }

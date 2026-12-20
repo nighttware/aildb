@@ -880,3 +880,83 @@ fn the_line_says_the_pages_of_a_pdf_file_that_were_not_read() {
     assert_eq!((&r["unchanged"], &r["embedded"]), (&3.into(), &0.into()));
     assert_eq!(r["partial"], said);
 }
+
+#[test]
+fn the_pictures_are_indexed_with_the_projector_of_a_model() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    put(&dir, "a.txt", b"a giraffe is tall\n");
+    let mut zebra = common::png_head(640, 480);
+    zebra.extend_from_slice(b" zebra stripes ");
+    put(&dir, "zebra.png", &zebra);
+    let mut nail = common::jpeg_head(800, 600, 0xC2, 8);
+    nail.extend_from_slice(b" hammer nail ");
+    put(&dir, "nail.jpg", &nail);
+    // a model of texts: the pictures have no record, and are counted
+    let r = line(&index(&dir, &["-m", "fake:16"]));
+    assert_eq!(
+        (&r["records"], &r["images_skipped"]),
+        (&1.into(), &2.into())
+    );
+    assert_eq!(r["skipped"], serde_json::json!([]));
+    assert_eq!(names(&dir), ["a.txt:1-1"]);
+
+    // the same model with a projector is another model: the index is
+    // made anew, with a record for each picture, which has no data
+    let projector = top.path().join("projector.gguf");
+    std::fs::write(&projector, b"GGUF one").unwrap();
+    let given = projector.to_str().unwrap();
+    let r = line(&index(&dir, &["-m", "fake:16", "--projector", given]));
+    assert_eq!(r["rebuilt"], true);
+    assert_eq!(
+        (&r["records"], &r["images_skipped"]),
+        (&3.into(), &0.into())
+    );
+    assert_eq!(r["originals"], 3);
+    assert_eq!(names(&dir), ["a.txt:1-1", "nail.jpg", "zebra.png"]);
+    let record = serde_json::json!({
+        "name": "zebra.png",
+        "rank": 1,
+        "fields": {"height": 480, "language": "png", "path": "zebra.png", "width": 640},
+    });
+    let found = common::aildb_env(
+        &[
+            "search".as_ref(),
+            dir.as_os_str(),
+            "--text".as_ref(),
+            "zebra".as_ref(),
+            "-k".as_ref(),
+            "1".as_ref(),
+        ],
+        &[],
+    );
+    let mut hit = line(&found);
+    hit.as_object_mut().unwrap().remove("score");
+    assert_eq!(hit, record);
+
+    // a run that names nothing has the model and its projector still
+    let r = line(&index(&dir, &[]));
+    assert_eq!((&r["rebuilt"], &r["unchanged"]), (&false.into(), &3.into()));
+    // other bytes in the file of the projector are another model
+    std::fs::write(&projector, b"GGUF another").unwrap();
+    let r = line(&index(&dir, &[]));
+    assert_eq!((&r["rebuilt"], &r["embedded"]), (&true.into(), &3.into()));
+    // a projector that is not there is refused, and the index stays
+    let before = std::fs::read(dir.join(".aildb")).unwrap();
+    let missing = top.path().join("none.gguf");
+    let r = index(
+        &dir,
+        &["-m", "fake:16", "--projector", missing.to_str().unwrap()],
+    );
+    assert_eq!(r.code, Some(7));
+    assert!(r.err.contains("cannot read the projector"), "{}", r.err);
+    assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), before);
+    // the model named without a projector has none
+    let r = line(&index(&dir, &["-m", "fake:16"]));
+    assert_eq!(r["rebuilt"], true);
+    assert_eq!(
+        (&r["records"], &r["images_skipped"]),
+        (&1.into(), &2.into())
+    );
+    assert_eq!(r["originals"], 1);
+}

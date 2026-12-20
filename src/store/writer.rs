@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use super::reader::Index;
 use super::scratch::Numbers;
 use crate::error::{Error, Result};
+use crate::format::attachment::{self, Attachment};
 use crate::format::bytes::pad8;
 use crate::format::record::{Record, encode};
 use crate::format::root::{Root, SegmentRef};
@@ -190,6 +191,9 @@ pub struct Mark {
     serial: u64,
     segments: usize,
     end: u64,
+    /// How many attachments the writer had put or taken away since
+    /// its last publication.
+    attached: usize,
 }
 
 /// The writers of this process, counted: each has a number that no
@@ -221,6 +225,11 @@ pub struct Writer {
     number: u64,
     serials: u64,
     marks: Vec<u64>,
+    /// The attachments as the next publication is to name them, and
+    /// what each that was put or taken away since the last one was
+    /// before, in the order it was done, for `back_to`.
+    attachments: BTreeMap<String, Attachment>,
+    undo: Vec<(String, Option<Attachment>)>,
     /// The lock, which is there until the writer gives it on.
     lock: Option<Lock>,
 }
@@ -255,13 +264,19 @@ impl Writer {
             torn: false,
             serials: 0,
             marks: Vec::new(),
+            attachments: BTreeMap::new(),
+            undo: Vec::new(),
             lock: Some(lock),
         })
     }
 
     /// A writer that appends to the file at `path`. What the file has
     /// after its root in use, which a writer that was interrupted left,
-    /// is taken away.
+    /// is taken away. An attachment that the root names where the
+    /// file has none is not one of the writer, and its next root
+    /// does not name it: a compaction by an aildb before 0.4.0, which
+    /// knows no attachment, leaves the section that names them and
+    /// none of their blocks.
     pub fn append(path: &Path) -> Result<Writer> {
         Writer::append_held(path, lock(path)?)
     }
@@ -269,13 +284,19 @@ impl Writer {
     /// `append`, for whoever took the lock of `path` already, with
     /// `lock`, to read the file before it chose to append to it.
     pub fn append_held(path: &Path, lock: Lock) -> Result<Writer> {
-        let (header, root, end, tail) = {
+        let (header, root, end, tail, attachments) = {
             let index = Index::open(path)?;
             (
                 index.header(),
                 index.root().clone(),
                 index.end(),
                 index.tail(),
+                index
+                    .attachments()
+                    .iter()
+                    .filter(|(name, _)| index.attachment(name).is_ok())
+                    .map(|(name, a)| (name.clone(), *a))
+                    .collect::<BTreeMap<String, Attachment>>(),
             )
         };
         let name = path.display();
@@ -307,6 +328,8 @@ impl Writer {
             torn: false,
             serials: 0,
             marks: Vec::new(),
+            attachments,
+            undo: Vec::new(),
             lock: Some(lock),
         })
     }
@@ -332,6 +355,9 @@ impl Writer {
         &self.root
     }
 
+    /// The sections of the next root. The one of the attachments is
+    /// written by `publish` from what the writer has of them,
+    /// whatever is put under its name here.
     pub fn sections(&mut self) -> &mut BTreeMap<String, Vec<u8>> {
         &mut self.root.sections
     }
@@ -483,6 +509,88 @@ impl Writer {
         Ok(())
     }
 
+    /// The attachments as the next publication is to name them.
+    pub fn attachments(&self) -> &BTreeMap<String, Attachment> {
+        &self.attachments
+    }
+
+    /// The `len` bytes that `from` gives first, appended to the file
+    /// as the attachment `name`, in the place of the one the index
+    /// has of that name. It is of the index once `publish` has
+    /// written a root. The bytes are copied as they are read and
+    /// none is kept: `from` that ends before it gave `len` bytes is
+    /// refused, and what was written of it is taken away by the next
+    /// write.
+    pub fn attach(&mut self, name: &str, len: u64, from: &mut dyn Read) -> Result<()> {
+        if !attachment::name_is_valid(name) {
+            return Err(Error::invalid(format!(
+                "an attachment cannot have the name {name:?}"
+            )));
+        }
+        let header = attachment::block_header(len);
+        self.at_end()?;
+        self.torn = true;
+        let failed = |e| self.write_error(e);
+        let mut out = BufWriter::with_capacity(1 << 20, &self.file);
+        out.write_all(&header.encode()).map_err(failed)?;
+        let mut hasher = crc32fast::Hasher::new();
+        let mut buffer = vec![0u8; 1 << 16];
+        let mut left = len;
+        while left > 0 {
+            let want = buffer
+                .len()
+                .min(usize::try_from(left).unwrap_or(usize::MAX));
+            let got = match from.read(&mut buffer[..want]) {
+                Ok(0) => {
+                    return Err(Error::invalid(format!(
+                        "what {name:?} is to keep ended {left} bytes before its {len}"
+                    )));
+                }
+                Ok(got) => got,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    return Err(Error::io(
+                        format!("cannot read what {name:?} is to keep"),
+                        e,
+                    ));
+                }
+            };
+            hasher.update(&buffer[..got]);
+            out.write_all(&buffer[..got]).map_err(failed)?;
+            left -= got as u64;
+        }
+        let zeros = [0u8; 8];
+        out.write_all(&zeros[..(header.body_len - len) as usize])
+            .map_err(failed)?;
+        out.flush().map_err(failed)?;
+        drop(out);
+        self.torn = false;
+        let put = Attachment {
+            offset: self.end,
+            len,
+            crc: hasher.finalize(),
+        };
+        let before = self.attachments.insert(name.to_string(), put);
+        self.undo.push((name.to_string(), before));
+        self.end += 32 + header.body_len;
+        self.unsynced = true;
+        crate::hook::stop("attachment-written");
+        Ok(())
+    }
+
+    /// The attachment `name` taken out of the index, as of the next
+    /// publication, and whether it had one. Its bytes stay in the
+    /// file until a compaction.
+    pub fn detach(&mut self, name: &str) -> bool {
+        match self.attachments.remove(name) {
+            Some(before) => {
+                self.undo.push((name.to_string(), Some(before)));
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Where the writer is, for `back_to`.
     pub fn mark(&mut self) -> Mark {
         self.serials += 1;
@@ -492,11 +600,13 @@ impl Writer {
             serial: self.serials,
             segments: self.root.segments.len(),
             end: self.end,
+            attached: self.undo.len(),
         }
     }
 
     /// The segments that were added since `mark` was taken are no
-    /// longer to be of the index, and their bytes are taken away. The
+    /// longer to be of the index, and their bytes are taken away; the
+    /// attachments are those the writer had then. The
     /// mark is one of this writer, taken since its last publication,
     /// which a publication that was refused is not,
     /// and not after a mark it went back to since: any other is
@@ -515,11 +625,20 @@ impl Writer {
         };
         // a mark that is still a place of this writer is no further
         // than the writer is
-        if mark.end > self.end || mark.segments > self.root.segments.len() {
+        if mark.end > self.end
+            || mark.segments > self.root.segments.len()
+            || mark.attached > self.undo.len()
+        {
             return Err(Error::invalid("a mark is after where its writer is"));
         }
         self.marks.truncate(at + 1);
         self.root.segments.truncate(mark.segments);
+        for (name, before) in self.undo.drain(mark.attached..).rev() {
+            match before {
+                Some(a) => self.attachments.insert(name, a),
+                None => self.attachments.remove(&name),
+            };
+        }
         self.torn |= self.end > mark.end;
         self.end = mark.end;
         self.at_end()
@@ -596,6 +715,13 @@ impl Writer {
         // taken back or published again
         let mut root = self.root.clone();
         root.segments.retain(|s| s.live() > 0);
+        match self.attachments.is_empty() {
+            true => root.sections.remove(attachment::SECTION),
+            false => root.sections.insert(
+                attachment::SECTION.to_string(),
+                attachment::encode(&self.attachments),
+            ),
+        };
         root.sequence += 1;
         root.validate()?;
         if self.unsynced {
@@ -656,6 +782,7 @@ impl Writer {
     fn published(&mut self, root: Root, end: u64) {
         self.root = root;
         self.marks.clear();
+        self.undo.clear();
         self.end = end;
         self.torn = false;
     }

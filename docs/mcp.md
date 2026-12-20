@@ -8,7 +8,7 @@ server that stays when the client ends.
 
 ```
 aildb mcp -d DIRECTORY [--stale] [-t N] [--gpu-layers N] [--device NAME]
-aildb mcp -s FILE [-m MODEL [--query-prefix TEXT]] [-t N] [--gpu-layers N] [--device NAME]
+aildb mcp -s FILE [-m MODEL [--projector FILE] [--query-prefix TEXT]] [-t N] [--gpu-layers N] [--device NAME]
 ```
 
 | Option | Is |
@@ -17,6 +17,7 @@ aildb mcp -s FILE [-m MODEL [--query-prefix TEXT]] [-t N] [--gpu-layers N] [--de
 | `--stale` | with `-d`: search the index as it is, without a refresh before each call |
 | `-s`, `--snapshot FILE` | the file of an index, such as one that `aildb build` wrote |
 | `-m`, `--model FILE` | with `-s`: the model that embeds a query in words. Without it a query is a vector |
+| `--projector FILE` | with `-s` and `-m`: the projector of a model that embeds images, if the vectors of the file are of the model with it ([embedding.md](embedding.md#a-model-of-images)). With `-d` the projector is that of the index |
 | `--query-prefix TEXT` | with `-s` and `-m`: what is put before the words of a query |
 | `-t`, `--threads N`, `--gpu-layers N`, `--device NAME` | of the engine, as for `aildb embed` |
 

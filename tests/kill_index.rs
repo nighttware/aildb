@@ -41,7 +41,13 @@ fn live(dir: &Path) -> u64 {
 fn killed_while_it_appends() {
     // a root that is written whole is the root in use, synced or not:
     // a process that ends takes nothing back from the file
-    for (point, published) in [("segments-synced", false), ("root-written", true)] {
+    // an original that is written whole is of no index until a root
+    // names it
+    for (point, published) in [
+        ("attachment-written", false),
+        ("segments-synced", false),
+        ("root-written", true),
+    ] {
         let top = tempfile::tempdir().unwrap();
         let dir = top.path().join("d");
         put(&dir, "a.txt", b"alpha\n");
@@ -59,6 +65,17 @@ fn killed_while_it_appends() {
         assert_eq!(&after[..before.len()], &before[..], "{point}");
         let check = common::on("check", &dir.join(".aildb"));
         assert_eq!(check.code, Some(0), "{point}: {}", check.err);
+        // the original of the file that changed is the one of the
+        // index in use
+        let kept = Index::open(&dir.join(".aildb")).unwrap();
+        let a: &[u8] = if published {
+            b"alpha changed\n"
+        } else {
+            b"alpha\n"
+        };
+        assert_eq!(kept.attachment("a.txt").unwrap(), Some(a), "{point}");
+        assert_eq!(kept.attachments().len(), if published { 3 } else { 2 });
+        drop(kept);
         assert_eq!(live(&dir), if published { 3 } else { 2 }, "{point}");
         // a search of it as it is finds the record of the index in use
         let found = aildb_env(
@@ -93,6 +110,17 @@ fn killed_while_it_appends() {
         assert_eq!(line["added"], did, "{point}");
         assert_eq!(line["embedded"], did * 2, "{point}");
         assert_eq!(live(&dir), 3, "{point}");
+        // and the index keeps the bytes of each file as it is now
+        assert_eq!(line["originals"], 3, "{point}");
+        let index = Index::open(&dir.join(".aildb")).unwrap();
+        index.verify().unwrap();
+        for (name, bytes) in [
+            ("a.txt", &b"alpha changed\n"[..]),
+            ("b.txt", b"beta\n"),
+            ("c.txt", b"gamma\n"),
+        ] {
+            assert_eq!(index.attachment(name).unwrap(), Some(bytes), "{point}");
+        }
     }
 }
 

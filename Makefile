@@ -6,8 +6,10 @@
 #                  executable is distributed and once with the engine
 #                  and the stop points of the tests, and the scores in a
 #                  release build; no model file and no network
-# make test-model MODEL=FILE
-#                  the tests that need a model file of GGUF
+# make test-model MODEL=FILE [PROJECTOR=FILE]
+#                  the tests that need a model file of GGUF; with the
+#                  projector of a model of images, those of an image
+#                  too, which without it do nothing
 # make bench [N=100000] [D=768] [CENTRES=256] [QUERIES=200] [MEASURE=cosine] [RECALL=0.95] [SEGMENTS=16]
 #                  the measurements of docs/performance.md, on
 #                  vectors that are generated
@@ -76,7 +78,7 @@ test:
 	$(CARGO) test --release --test oracle_search --test search_threads --test search_int8 --test search_groups
 
 test-model:
-	AILDB_TEST_MODEL=$(abspath $(MODEL)) $(CARGO) test -- --ignored
+	AILDB_TEST_MODEL=$(abspath $(MODEL)) $(if $(PROJECTOR),AILDB_TEST_PROJECTOR=$(abspath $(PROJECTOR))) $(CARGO) test -- --ignored
 
 bench:
 	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) RECALL=$(RECALL) SEGMENTS=$(SEGMENTS) $(CARGO) bench --bench search

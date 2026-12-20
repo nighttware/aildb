@@ -78,6 +78,31 @@ What is done, under the step of `TODO.md` it was an item of.
   records, of 16,800,000 bytes of fields, as many of data and
   40,960,000 of vectors, plain and with groups, with 16,000 KiB for
   the data of the process (2026-12-06).
+- [x] The bytes of a file beside its records: an attachment, bytes
+  with a name in a block of their own that the section `attachments`
+  of the root names with their place, length and CRC-32
+  (`Writer::attach`, `detach`, `Index::attachment`). The index of a
+  directory keeps one for each path that has a record, of the bytes
+  its records were made of, and none with `--store off`; the line of
+  a run counts them (`originals`). The block has the kind of a
+  segment and no head, so aildb 0.3 opens and searches the file
+  (`docs/format.md`, 2026-12-15).
+- [x] An attachment is put, replaced and taken away by the root that
+  changes the records of its file, and a mark of a writer takes it
+  back. `check` finds the block, the sum and the zeros of each and
+  says the bytes that are named no longer (`detached`); `compact`
+  copies those the root names, and a run compacts a file of which
+  more than half is such bytes. An index of 0.3 gets its originals
+  at the next run with nothing embedded, as does one that 0.3
+  compacted or wrote since. `tests/kill_index.rs` ends a run at an
+  original that is written and not published (2026-12-15).
+- [x] The original of a file read by its path: `index::original`
+  gives the bytes where the index is mapped, summed by the CRC-32
+  of the root and the SHA-256 of the list, or why the index has
+  them not (`NotKept`), and `aildb original FILE PATH -o OUTPUT`
+  writes them to a file. `tests/cli_original.rs` compares the bytes
+  and their SHA-256 before and after the index is moved and the
+  directory removed (`docs/usage.md`, 2026-12-15).
 
 ## 3. The exact search
 
@@ -257,6 +282,25 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] The prefixes of Qwen3-Embedding in `docs/embedding.md`: none
   before a document, and a line of instruction, a line end and
   `Query:` before a query (2026-12-14).
+- [x] An image embedded: `Embedder::embed_images` takes the bytes of
+  a picture of PNG or of JPEG, for a model that was given its
+  projector (`--projector FILE`, `embed::Options::projector`), by the
+  library `mtmd` of llama.cpp, which the feature `llama` now links.
+  The inputs of such a model are put in the form of its chat and
+  the vector is that of the last token; a picture is at most 576
+  tokens. `aildb embed --image FILE` prints the vector. With
+  Qwen3-VL-Embedding-2B three pictures drawn by a test were each
+  nearest the text that names them (`docs/embedding.md`,
+  2026-12-15).
+- [x] One model for the texts and the pictures of an index: the
+  configuration keeps the projector as it was named, and the
+  identity of the model is the SHA-256 of the two files, so another
+  projector, or none, is another model and the index is made anew.
+  `search --text` and the MCP server of a directory load the
+  projector of the index; `aildb mcp -s FILE -m MODEL` takes
+  `--projector`. A configuration with a projector is of the version
+  2, which an aildb before 0.4.0 refuses (`docs/index.md`,
+  2026-12-15).
 
 ## 6. The index of a directory
 
@@ -382,6 +426,14 @@ What is done, under the step of `TODO.md` it was an item of.
   parts are expanded, and counted, up to 1 GiB; a picture is read
   up to 64 MiB and 2^28 points, which its head says before any
   point is made (`docs/index.md`, 2026-12-15).
+- [x] One record for a picture of PNG or of JPEG, in an index whose
+  model was given its projector (`aildb index --projector FILE`):
+  the vector of the picture, the path, the format and the size, no
+  data, and the picture as the original of its path. A picture is
+  read from the directory when it is embedded, alone, and a run
+  publishes after 16 of them. An index whose model embeds no image
+  leaves the pictures out, counts them (`images_skipped`) and
+  indexes the texts (`docs/index.md`, 2026-12-15).
 
 ## 7. The MCP server
 

@@ -32,8 +32,9 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 
 [features]
 default = ["llama"]
-# the embedding engine: llama.cpp built from its sources and linked in
-llama = ["dep:llama-cpp-2", "dep:llama-cpp-sys-2"]
+# the embedding engine: llama.cpp built from its sources and linked in,
+# with its library that reads a picture for a model of images (mtmd)
+llama = ["dep:llama-cpp-2", "dep:llama-cpp-sys-2", "llama-cpp-2/mtmd"]
 # a graphics card for the engine; each needs the toolkit of its name
 cuda = ["llama", "llama-cpp-2/cuda"]
 vulkan = ["llama", "llama-cpp-2/vulkan"]

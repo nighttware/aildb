@@ -31,7 +31,9 @@ There are two kinds of block. A **segment** has records and their
 vectors. A **root** names the segments that the index is made of and
 the records of them that were taken out, and carries the sections,
 bytes with a name that the command which wrote the file keeps there.
-A file has at least one root.
+A file has at least one root. A block of the kind of a segment that
+has no head is an **attachment**, bytes with a name that the index
+keeps beside its records ([Attachments](#attachments)).
 
 ## Header
 
@@ -50,7 +52,7 @@ A file has at least one root.
 | At | Bytes | Value |
 |---|---|---|
 | 0 | 4 | `41 42 4C 4B`, `ABLK` |
-| 4 | 4 | the kind: 1 a segment, 2 a root |
+| 4 | 4 | the kind: 1 a segment or an attachment, 2 a root |
 | 8 | 8 | the length of the body, a multiple of 8 |
 | 16 | 8 | the length of the head, the first bytes of the body, at most the length of the body |
 | 24 | 4 | the CRC-32 of the head |
@@ -248,6 +250,62 @@ format gives it a place and a CRC-32.
 
 An index of no records is a root with no segment.
 
+## Attachments
+
+An attachment is bytes with a name that an index keeps whole, as the
+index of a directory keeps the bytes of each file its records were
+made of ([index.md](index.md#the-original-of-a-file)). It is no part
+of a record and no search reads it.
+
+Its block has the kind 1, a head of no byte, whose CRC-32 is 0, and
+a body that is the bytes and zeros to the next multiple of 8. A
+segment has a head of 64 bytes at least, so no block is both. The
+root names no attachment among its segments.
+
+The section `attachments` of the root names them:
+
+| Bytes | Value |
+|---|---|
+| 8 | the number of attachments |
+| | the attachments |
+
+and an attachment in it:
+
+| Bytes | Value |
+|---|---|
+| 2 | the length of its name |
+| the name | 1 to 65535 bytes of UTF-8 |
+| | zeros to the next multiple of 8 |
+| 8 | where its block header starts in the file |
+| 8 | the number of its bytes |
+| 4 | the CRC-32 of its bytes |
+| 4 | 0 |
+
+The attachments are in the order of the bytes of their names, which
+are distinct. Each is a whole block of an attachment that ends
+before the root starts, whose body is as long as its bytes need, and
+no two are the same block. A root with no attachment has no such
+section. A block of an attachment that the root does not name is not
+used, as a segment that it does not name: an attachment is replaced
+and taken away by a root that names another block or none, and
+`compact` leaves its bytes out.
+
+The attachments are a block of the kind 1 and a section, and not a
+kind and a field of their own, for the readers that were written
+before them. A reader goes from block to block and stops at the
+first whose kind it does not know
+([Which root a reader takes](#which-root-a-reader-takes)): behind a
+block of a new kind aildb 0.3 would find no root, or an older one,
+and its writer would cut the file there. It passes a block of the
+kind 1 that no root names as a segment, and keeps the bytes of a
+section it does not know. So aildb 0.3 opens, checks and searches a
+file with attachments. It does not keep them: its `compact` writes
+the section as it was and none of the blocks, and a run of its
+`index` leaves the attachment of a file that changed as it was. So
+a writer of this version leaves out of its next root the attachments
+that the file has not where the root says, and `check` says the
+first of them.
+
 ## Which root a reader takes
 
 A reader goes from block to block from the byte 32. A block is whole
@@ -277,14 +335,16 @@ each part of a segment in the head.
 Who checks what:
 
 - A **search** checks the header, the block headers it passes, the
-  head of the root it takes and the head of each segment of that
-  root. It does not sum the parts: it would read the whole file for
+  head of the root it takes, with the section of its attachments,
+  and the head of each segment of that root. It does not sum the parts: it would read the whole file for
   a search that is to read little of it. Whatever it reads of a part
   it reads within the bounds of that part, so a part that was damaged
   gives a wrong answer or the status 3 and never a read outside the
   file.
-- **`aildb check`** sums every part too, and checks everything under
-  [Validation](#validation).
+- **`aildb check`** sums every part and every attachment too, and
+  checks everything under [Validation](#validation).
+- Whoever reads an **attachment** sums its bytes against the CRC-32
+  that the root has of them: the reader gives them as they are.
 - A **writer** checks what a search checks before it appends, and
   `compact` what `check` checks before it replaces the file.
 
@@ -313,7 +373,10 @@ that does not:
    group that of its records, every key, name, text and real number
    as [Records](#records) says, and the offsets of the records and of
    the data.
-5. The roots before the one in use have sequences that rise by 1 up
+5. Each attachment of that root as [Attachments](#attachments)
+   says: its block where the root says, the CRC-32 of its bytes, and
+   the zeros after them.
+6. The roots before the one in use have sequences that rise by 1 up
    to it.
 
 `check` also says how many bytes after the root in use the file has.
@@ -463,3 +526,4 @@ and is the same on every run and with every number of threads.
 | a name | 65535 bytes |
 | a text | 2^32 - 1 bytes |
 | the name of a section | 64 bytes |
+| the name of an attachment | 65535 bytes |

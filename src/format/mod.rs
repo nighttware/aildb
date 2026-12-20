@@ -2,6 +2,7 @@
 //! written as and what is checked of it when it is read. Nothing here
 //! opens a file.
 
+pub mod attachment;
 pub mod bytes;
 pub mod record;
 pub mod root;

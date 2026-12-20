@@ -35,6 +35,8 @@ pub fn run(dir: &Path, options: &Options, out: &mut dyn Write) -> Result<()> {
             "compacted": s.compacted,
             "git": s.git,
             "bytes": s.bytes,
+            "originals": s.originals,
+            "images_skipped": s.images_skipped,
             "partial": partial,
             "skipped": skipped,
         }),

@@ -24,6 +24,13 @@ pub struct Config {
     /// by which a run knows without reading it that it did not change.
     pub model_bytes: u64,
     pub model_modified: i128,
+    /// The projector of a model that embeds images, as it was named,
+    /// with its length and its time; empty and zeros for a model of
+    /// texts. The SHA-256 of its file is in `model_sha256`, after
+    /// that of the model and a `+`: the two files are one model.
+    pub projector: String,
+    pub projector_bytes: u64,
+    pub projector_modified: i128,
     pub document_prefix: String,
     pub query_prefix: String,
     pub limits: Limits,
@@ -36,7 +43,39 @@ pub struct Config {
 }
 
 impl Config {
+    /// The options of the engine for the model of this
+    /// configuration: `base`, with its projector.
+    pub fn engine(&self, base: &crate::embed::Options) -> crate::embed::Options {
+        crate::embed::Options {
+            projector: (!self.projector.is_empty()).then(|| self.projector.clone().into()),
+            ..base.clone()
+        }
+    }
+
+    /// Whether the model of this configuration embeds an image.
+    pub fn images(&self) -> bool {
+        #[cfg(feature = "fake-embedder")]
+        if self.model.starts_with("fake-images:") {
+            return true;
+        }
+        !self.projector.is_empty()
+    }
+
     pub fn encode(&self) -> Vec<u8> {
+        let mut v = self.encode_text();
+        // an aildb before 0.4.0 knows no projector, and would embed
+        // the texts of the model without it into the index: the
+        // version 2 is one it refuses
+        if !self.projector.is_empty() {
+            v["version"] = json!(2);
+            v["projector"] = json!(self.projector);
+            v["projector_bytes"] = json!(self.projector_bytes);
+            v["projector_modified"] = json!(self.projector_modified.to_string());
+        }
+        v.to_string().into_bytes()
+    }
+
+    fn encode_text(&self) -> Json {
         json!({
             "version": 1,
             "model": self.model,
@@ -51,14 +90,13 @@ impl Config {
             "groups": self.groups,
             "int8": self.integers,
         })
-        .to_string()
-        .into_bytes()
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Config> {
         let bad = || Error::invalid("the configuration of the index is not one this aildb wrote");
         let v: Json = serde_json::from_slice(bytes).map_err(|_| bad())?;
-        if v["version"] != json!(1) {
+        let with = v["version"] == json!(2);
+        if v["version"] != json!(1) && !with {
             return Err(bad());
         }
         let text = |key: &str| v[key].as_str().map(str::to_string).ok_or_else(bad);
@@ -69,6 +107,18 @@ impl Config {
             model_sha256: text("model_sha256")?,
             model_bytes: number("model_bytes")?,
             model_modified: text("model_modified")?.parse().map_err(|_| bad())?,
+            projector: match with {
+                true => text("projector")?,
+                false => String::new(),
+            },
+            projector_bytes: match with {
+                true => number("projector_bytes")?,
+                false => 0,
+            },
+            projector_modified: match with {
+                true => text("projector_modified")?.parse().map_err(|_| bad())?,
+                false => 0,
+            },
             document_prefix: text("document_prefix")?,
             query_prefix: text("query_prefix")?,
             limits: Limits {

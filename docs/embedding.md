@@ -56,14 +56,76 @@ asked again, down to a context of the longest text alone; the engine
 then stays with those runs while it is loaded. Only a context of one
 text that is not made ends the command.
 
+## A model of images
+
+A model that embeds an image as well as a text is two files of GGUF:
+the model, and its projector, which makes a picture the tokens of
+the model. Qwen3-VL-Embedding-2B is one. A command is given the
+second by `--projector FILE`, and the model then takes the bytes of a
+picture of PNG or of JPEG (`Embedder::embed_images`) and gives a
+vector in the space its texts are in: a picture is near the text
+that says what it shows. The library of llama.cpp that reads the
+picture and evaluates it (`mtmd`) is linked into the executable with
+the rest of the engine.
+
+Such a model was trained with its inputs in the form of a chat, and
+the engine puts them in it: the form that the model file has, with
+the line `Represent the user's input.` for the system, the text or
+the picture for the user, and the beginning of an answer. The vector
+is that of the last token of the form, whatever the file says of how
+its tokens are made one. With a projector a text is put in the same
+form, so the texts and the pictures of one index are one space; the
+same model file without its projector takes a text as it is, and is
+another space. A prefix of the command is still put before the text,
+inside the form.
+
+A picture is made at most 576 tokens of the model: one of more
+points is made smaller for it. The time and the memory of a picture
+grow with its tokens, and a picture is a run of the model of its
+own, in a context of its tokens. On 2026-12-15, on an Intel Core
+i7-12700H with 20 threads and no card (`--device cpu`), the
+executable of `cargo build --release` of the commit that has this
+paragraph, with `Qwen3-VL-Embedding-2B-Q4_K_M.gguf` and
+`mmproj-Qwen3-VL-Embedding-2B-F16.gguf`, each measured once with
+`/usr/bin/time -v aildb embed`:
+
+| What was embedded | Time of the command | Most memory |
+|---|---|---|
+| one text, without the projector | 0.57 s | 1839772 KiB |
+| one text | 1.16 s | 2669288 KiB |
+| one picture of 224 by 224 points | 2.38 s | 2719940 KiB |
+| one picture of 2000 by 1500 points | 9.10 s | 3610816 KiB |
+| the two pictures and three texts | 13.05 s | 3637740 KiB |
+
+Each time has the loading of the two files. In the last run the
+picture of a red circle had the cosines 0.323, 0.232 and 0.117 with
+the texts `a red circle`, `a red square` and `a blue square`, and
+the one of a red rectangle 0.276, 0.398 and 0.311. Before the limit
+was set, the picture of 2000 by 1500 points took 2 minutes 24
+seconds and 7951352 KiB in a build that was not optimized.
+
+A file that is no picture, a model that is given an image without
+its projector, and a projector that llama.cpp does not load, each
+end a command with status 7 and the reason. The projector is
+computed where the model is: on the processor with `--device cpu` or
+no layer on a card.
+
+The vector of a text of this model among others is further from the
+one of the text alone than for a model of texts: on the same day
+`a red circle` alone and as the first of five texts had the cosine
+0.9964 without the projector and 0.9938 with it, and the same text
+twice in one run had 1.0. Why is not known, and is to be looked at
+(`docs/TODO.md`).
+
 ## aildb embed
 
 ```
-aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [TEXT]...
+aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME]
+            [--projector FILE] [--image FILE]... [TEXT]...
 ```
 
 prints the embedding of each text, a line of JSON each, in their
-order:
+order, and then that of each image:
 
 ```
 {"vector":[0.024301,-0.0118,...]}
@@ -77,8 +139,12 @@ order:
 | `-t`, `--threads N` | the threads of the processor; 0, the default, is one for each processor |
 | `--gpu-layers N` | how many layers of the model go to a graphics card, in an executable built for one; all of them if it is not given |
 | `--device NAME` | the device the model is computed on: a name that `aildb devices` prints, in either case, or `cpu`, `gpu` or `igpu` for the first device of that kind. Without it llama.cpp chooses among the devices of the executable |
+| `--projector FILE` | the projector of [a model of images](#a-model-of-images) |
+| `--image FILE` | a picture of PNG or of JPEG to embed; it may be given more than once, and needs the projector |
 
-Without a `TEXT` each line of the standard input is a text. The
+Without a `TEXT` and without an image each line of the standard
+input is a text. A file of an image that cannot be read ends the
+command with 4 before the model is loaded. The
 vectors are as the model gives them, not divided by their lengths;
 `build` does that for the measure `cosine`. A number is written with
 the fewest digits that read back as the same binary32, so the lines
@@ -279,6 +345,18 @@ itself. With the feature `static-stdcxx` the C++ library is linked in
 too, as it is in the archive of a release for Linux.
 
 ## What was checked
+
+`tests/cli_embed.rs` gives `aildb embed` images with the engine of
+the tests, whose model `fake-images:N` embeds the words that the
+bytes of an image have and whose `fake:N` embeds none: a line for
+each after those of the texts, the status 7 of a model without
+images, and the status 4 of a file that is not there. A test that is
+run by hand with a model of images, `make test-model MODEL=FILE
+PROJECTOR=FILE`, draws a red circle, a blue square and a green
+triangle as files of PNG and has each nearer the text that names it
+than the two other texts, by more than 0.05 of the cosine, with
+nothing on the standard error; it passed on 2026-12-15 with the two
+files above.
 
 `tests/cli_embed.rs` runs `aildb embed` with the engine of the tests,
 which makes a vector from the words of a text and is compiled only

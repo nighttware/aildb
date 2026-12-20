@@ -219,6 +219,13 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
             groups: arranged.as_ref().map(|a| &a.part[..]),
         })?;
     }
+    // the attachments that the root names, each from where the old
+    // file is mapped: those it names no longer are left out
+    for (name, a) in index.attachments() {
+        if let Some(mut bytes) = index.attachment(name)? {
+            writer.attach(name, a.len, &mut bytes)?;
+        }
+    }
     let bytes_after = writer.publish()?;
     drop(writer);
     Ok(Compacted {

@@ -84,6 +84,29 @@ was chosen on 2026-12-06 and waits for review.
   `tests/store_writer_children.rs` fails without the unlocking.
   Rejected: tests that run one at a time, which leaves the window
   and any program of several threads with the same fault.
+- **An attachment is a block of the kind of a segment, named by a
+  section** (2026-12-15). The bytes of a file are kept whole, apart
+  from the data of the records: one copy for a path, a CRC-32 of
+  its own, read from the mapping. Three places were weighed against
+  what aildb 0.3 does with each. A block of a new kind: its reader
+  stops at a kind it does not know, so it finds no root, or, in a
+  file that 0.3 began, an older root, silently, and its writer then
+  cuts the file after that root. A part of a new kind in a segment:
+  0.3 refuses the file, and the bytes of a file would be tied to one
+  of the segments its chunks are in. A block of the kind 1 without a
+  head, which no root names as a segment, and a section that names
+  it: 0.3 passes the block and keeps the section, and opens, checks
+  and searches the file; this was taken. The installed aildb 0.3.2
+  did so on 2026-12-15. What 0.3 does not do is keep them: its
+  compaction leaves the section and no block, and its run leaves a
+  stale original, so a writer drops the names the file has not and
+  a run of `index` keeps every original again after a run of an
+  older aildb. The section is of the format and not of the manifest
+  of `index`, so that `check` and `compact` know the attachments
+  without knowing the index of a directory. A version 2 of the file
+  was rejected: 0.3 would refuse every index made from now on, and
+  an index of 0.3 could not get originals by an append. Waits for
+  review.
 - **A build through files beside the index** (2026-12-06). `build`
   writes what it reads of each record to scratch files and the
   segment from their mappings, so it holds one line. The keys of a

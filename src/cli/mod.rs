@@ -7,6 +7,7 @@ mod compact;
 mod embed;
 mod index;
 mod mcp;
+mod original;
 mod search;
 
 use std::io::Write;
@@ -73,7 +74,16 @@ enum Command {
         /// devices`, or `cpu`, `gpu` or `igpu` for the first of its kind
         #[arg(long, value_name = "NAME", env = "AILDB_DEVICE")]
         device: Option<String>,
-        /// The texts; without one, each line of the standard input
+        /// The projector of a model that embeds images, a file of GGUF
+        #[arg(long, value_name = "FILE")]
+        projector: Option<PathBuf>,
+        /// An image to embed, a file of PNG or of JPEG; the option
+        /// may be given more than once, and no text is then read
+        /// from the standard input
+        #[arg(long, value_name = "FILE")]
+        image: Vec<PathBuf>,
+        /// The texts; without one, and without an image, each line of
+        /// the standard input
         texts: Vec<String>,
     },
     /// List the devices the embedding engine can compute on
@@ -146,6 +156,10 @@ enum Command {
         /// The model, a file of GGUF; needed the first time
         #[arg(short, long, value_name = "FILE")]
         model: Option<String>,
+        /// The projector of a model that embeds images, a file of
+        /// GGUF: the pictures of the directory are then indexed
+        #[arg(long, value_name = "FILE")]
+        projector: Option<String>,
         /// What is put before the text of a chunk, as the model asks
         #[arg(long, value_name = "TEXT")]
         document_prefix: Option<String>,
@@ -191,6 +205,9 @@ enum Command {
         /// it a query is a vector
         #[arg(short, long, value_name = "FILE")]
         model: Option<String>,
+        /// With -s and -m, the projector of a model that embeds images
+        #[arg(long, value_name = "FILE", requires = "model")]
+        projector: Option<PathBuf>,
         /// With -s and -m, what is put before the words of a query
         #[arg(long, value_name = "TEXT")]
         query_prefix: Option<String>,
@@ -213,6 +230,17 @@ enum Command {
     Compact {
         /// The file of the index
         file: PathBuf,
+    },
+    /// Write the bytes that an index keeps of a file to a file
+    Original {
+        /// The file of the index, or a directory that was indexed
+        file: PathBuf,
+        /// The path of the file as its records have it, from the
+        /// directory that was indexed
+        path: String,
+        /// The file that is written
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
     },
 }
 
@@ -276,6 +304,8 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             threads,
             gpu_layers,
             device,
+            projector,
+            image,
             texts,
         } => embed::run(
             &embed::Args {
@@ -286,7 +316,9 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     threads,
                     gpu_layers,
                     device,
+                    projector,
                 },
+                images: &image,
                 texts: &texts,
             },
             out,
@@ -320,6 +352,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     threads,
                     gpu_layers,
                     device,
+                    projector: None,
                 },
                 limit,
                 filters: &filter,
@@ -335,6 +368,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
         Command::Index {
             directory,
             model,
+            projector,
             document_prefix,
             query_prefix,
             lines,
@@ -349,6 +383,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             &directory,
             &aildb::index::Options {
                 model,
+                projector,
                 document_prefix,
                 query_prefix,
                 lines,
@@ -360,6 +395,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                     threads,
                     gpu_layers,
                     device,
+                    projector: None,
                 },
                 stop: None,
             },
@@ -369,6 +405,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             directory,
             snapshot,
             model,
+            projector,
             query_prefix,
             stale,
             threads,
@@ -379,6 +416,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                 threads,
                 gpu_layers,
                 device,
+                projector,
             };
             let target = match (directory, snapshot) {
                 (Some(dir), None) => Ok(aildb::mcp::Target::Directory { dir, stale }),
@@ -400,6 +438,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             target.and_then(|t| mcp::run(t, engine, out))
         }
         Command::Compact { file } => compact::run(&file, out),
+        Command::Original { file, path, output } => original::run(&file, &path, &output, out),
     };
     match done.and_then(|()| flush(out)) {
         Ok(()) => status::OK,

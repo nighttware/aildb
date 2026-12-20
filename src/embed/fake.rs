@@ -8,13 +8,19 @@ use crate::error::{Error, Result};
 
 pub struct Fake {
     dimension: usize,
+    /// Whether it embeds images: the model `fake-images:<dimension>`.
+    images: bool,
 }
 
 impl Fake {
-    /// The engine that `fake:<dimension>` names.
-    pub fn new(dimension: &str) -> Result<Fake> {
+    /// The engine that `fake:<dimension>` names, and the one that
+    /// `fake-images:<dimension>` names, which embeds images too.
+    pub fn new(dimension: &str, images: bool) -> Result<Fake> {
         match dimension.parse::<usize>() {
-            Ok(d) if (1..=4096).contains(&d) => Ok(Fake { dimension: d }),
+            Ok(d) if (1..=4096).contains(&d) => Ok(Fake {
+                dimension: d,
+                images,
+            }),
             _ => Err(Error::Embedding(format!(
                 "fake:{dimension} is no model of the fake engine: the dimension is 1 to 4096"
             ))),
@@ -60,5 +66,32 @@ impl Embedder for Fake {
             out.push(v);
         }
         Ok(out)
+    }
+
+    fn images(&self) -> bool {
+        self.images
+    }
+
+    /// The vector of an image is that of the words its bytes have:
+    /// the runs of letters and digits of ASCII, of three or more. So
+    /// a test writes a word after the head of a picture, and a text
+    /// with that word is near it.
+    fn embed_images(&mut self, images: &[&[u8]]) -> Result<Vec<Vec<f32>>> {
+        if !self.images {
+            return Err(Error::Embedding(
+                "the model embeds no image: one that does is a model with its projector".into(),
+            ));
+        }
+        let mut texts = Vec::with_capacity(images.len());
+        for image in images {
+            let words: Vec<&str> = image
+                .split(|b| !b.is_ascii_alphanumeric())
+                .filter(|w| w.len() >= 3)
+                .filter_map(|w| std::str::from_utf8(w).ok())
+                .collect();
+            texts.push(words.join(" "));
+        }
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        self.embed(&texts, Kind::Document)
     }
 }

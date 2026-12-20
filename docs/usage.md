@@ -9,10 +9,11 @@ aildb search FILE (-q QUERY | -x NUMBERS) [-k N] [-f FILTER]... [-p N | -r SHARE
 aildb index DIRECTORY [-m MODEL] [OPTIONS]
 aildb search DIRECTORY --text WORDS [--stale] [OPTIONS]
 aildb mcp (-d DIRECTORY | -s FILE [-m MODEL]) [OPTIONS]
-aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [TEXT]...
+aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [--projector FILE] [--image FILE]... [TEXT]...
 aildb devices
 aildb check FILE
 aildb compact FILE
+aildb original FILE PATH -o OUTPUT
 aildb --version
 aildb --help
 ```
@@ -209,8 +210,9 @@ pass.
 ## index
 
 `aildb index DIRECTORY` makes or refreshes the index of a directory,
-the file `.aildb` in it, with the embedding engine in the executable.
-Its options, its line and what a run does again are in
+the file `.aildb` in it, with the embedding engine in the executable;
+with `--projector FILE`, of a model that embeds images, its pictures
+too. Its options, its line and what a run does again are in
 [index.md](index.md).
 
 ## mcp
@@ -221,7 +223,8 @@ or the file of an index: [mcp.md](mcp.md).
 
 ## embed
 
-`aildb embed -m MODEL` prints the embedding of each text, computed by
+`aildb embed -m MODEL` prints the embedding of each text, and with
+the projector of a model of images that of each image, computed by
 the engine in the executable from a model file. Its options, its lines
 and its failures, which are status 7, are in
 [embedding.md](embedding.md#aildb-embed).
@@ -233,7 +236,7 @@ checks all that [format.md](format.md#validation) lists. For a file it
 accepts it prints one line:
 
 ```
-{"version":1,"dimension":768,"measure":"cosine","records":1200,"removed":40,"segments":2,"groups":35,"int8":0,"sequence":3,"bytes":3904512,"tail":0,"sections":{"config":212}}
+{"version":1,"dimension":768,"measure":"cosine","records":1200,"removed":40,"segments":2,"groups":35,"int8":0,"sequence":3,"bytes":3904512,"tail":0,"sections":{"config":212},"attachments":0,"attached":0,"detached":0}
 ```
 
 | Field | Is |
@@ -250,6 +253,9 @@ accepts it prints one line:
 | `bytes` | where the root in use ends |
 | `tail` | the bytes of the file after that, which a writer that was interrupted left; they are no fault |
 | `sections` | the name of each section of the root and the length of its bytes |
+| `attachments` | the attachments of the index ([format.md](format.md#attachments)): the files whose bytes the index of a directory keeps |
+| `attached` | the bytes they are |
+| `detached` | the bytes of the blocks of attachments that the index names no longer; `compact` frees them |
 
 For a file it does not accept it ends with 3 and says the first thing
 that is wrong, and with 4 for a file it cannot read.
@@ -257,8 +263,9 @@ that is wrong, and with 4 for a file it cannot read.
 ## compact
 
 `aildb compact FILE` writes the index again as a file of one segment,
-without the records that were taken out, without the roots and
-segments that are no longer in use and without a tail, and puts it in
+without the records that were taken out, without the roots,
+segments and attachments that are no longer in use and without a
+tail, and puts it in
 the place of the old file. The records keep their order, unless the
 index had groups, which are then made again for the records that are
 left, and the sections keep their bytes; the sequence of the new file is 1. It prints:
@@ -273,12 +280,47 @@ in one step: a reader sees the old index or the new one
 ([durability.md](durability.md#a-new-file)).
 
 The memory a compaction takes does not grow with the index. The
-vectors, the names, the fields and the data of the records are read
-where the old file is mapped, as the new file is written, and none
-of them is held. It takes the lock of the index before it reads it,
+vectors, the names, the fields and the data of the records, and the
+attachments, are read where the old file is mapped, as the new file
+is written, and none of them is held. It takes the lock of the index before it reads it,
 so nothing that another writer publishes meanwhile is lost: a
 compaction while another process writes ends with 5. For an index
 with groups it holds the means, and keeps two numbers for each
 record in the files `FILE.tmp.of` and `FILE.tmp.order`, which it
 removes; the disk has room for the new file beside the old one, and
 for those.
+
+## original
+
+`aildb original FILE PATH -o OUTPUT` writes to the file `OUTPUT` the
+bytes that the index of a directory keeps of the file `PATH`
+([index.md](index.md#the-original-of-a-file)). `FILE` is the file of
+the index, or the directory that was indexed, and `PATH` is the path
+as the records have it in their field `path`: from that directory,
+with `/` between its names. The directory is not read and need not
+be there: the bytes are those of the index, as the file was when its
+records were made. It prints:
+
+```
+{"path":"books/2026.xlsx","bytes":48213,"sha256":"5f2c..."}
+```
+
+with the number of the bytes it wrote and their SHA-256, the whole
+64 digits. `OUTPUT` is made, or written over if it is there; it is
+not written when the command fails.
+
+The bytes are summed before they are written: bytes that have
+another CRC-32 than the root of the index says end the command with
+3. So does a file of which the index keeps no bytes, with a line
+that says which of four it is:
+
+| The line ends with | When |
+|---|---|
+| `the index has no file of that path` | no file of the index has the path |
+| `the file gave no record, and the bytes of such a file are not kept` | the file is one of the index and has no record: one that is no text, a blank one, one that its reader could not read |
+| `the index was made with --store off` | the index keeps no data and no original |
+| `the index has its records and not its bytes, which the next run of aildb index keeps` | an aildb before 0.4.0 wrote its records, or the file was written while a run read it |
+
+A file that is no index of a directory ends it with 3 too, `OUTPUT`
+that is the index itself with 2, and one that cannot be written
+with 4.
