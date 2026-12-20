@@ -654,7 +654,7 @@ directory of what is built that the configuration of cargo names is
 found as `target` is; `BIN` names a directory in which it is built
 already.
 
-On 2026-12-19, at the revision `a348484`, on an Intel Core
+On 2026-12-20, at the revision `23d6c75`, on an Intel Core
 i7-12700H with no graphics card asked, `make eval-media` with
 Qwen3-VL-Embedding-2B of 4 bits (`Q4_K_M`, SHA-256 `feec6d40...`)
 and its projector of 16 bits (`d35b24be...`) printed, for the 14
@@ -662,11 +662,11 @@ queries that something answers:
 
 | Window | Records | Bytes of the index | Indexed in | Most memory | Named within 1 | within 5 | Any answer within 1 | within 5 | Named first of its file | Of the first five, of a file before |
 |---|---|---|---|---|---|---|---|---|---|---|
-| none | 9 | 158,568 | 22.9 s | 2,802,104 kB | 4 | 6 | 8 | 8 | 6 | 0 |
-| 1 s | 24 | 283,240 | 44.8 s | 2,819,692 kB | 11 | 14 | 13 | 14 | 14 | 20 |
-| 2 s | 19 | 241,688 | 36.0 s | 2,802,368 kB | 11 | 14 | 13 | 14 | 14 | 21 |
-| 3 s | 17 | 225,064 | 28.6 s | 2,802,612 kB | 11 | 13 | 13 | 13 | 13 | 18 |
-| 5 s | 14 | 200,136 | 23.6 s | 2,802,940 kB | 8 | 11 | 10 | 11 | 11 | 13 |
+| none | 9 | 158,568 | 18.7 s | 2,802,172 kB | 4 | 6 | 8 | 8 | 6 | 0 |
+| 1 s | 25 | 291,544 | 46.4 s | 2,802,228 kB | 11 | 13 | 13 | 13 | 14 | 21 |
+| 2 s | 20 | 250,000 | 35.2 s | 2,802,328 kB | 11 | 14 | 13 | 14 | 14 | 21 |
+| 3 s | 18 | 233,376 | 30.7 s | 2,802,296 kB | 11 | 13 | 13 | 13 | 13 | 20 |
+| 5 s | 16 | 216,752 | 27.7 s | 2,802,232 kB | 9 | 12 | 11 | 12 | 12 | 17 |
 
 - Without a window the square that becomes blue, three of the four
   drawings and the diamond have no frame, and no score finds them:
@@ -677,21 +677,26 @@ queries that something answers:
   are not first among all records are the two of the red square,
   where the picture of a red square is first and the scene second,
   which is an answer too, and the black cross, which comes fourth
-  or fifth: the model scores nothing high for it, 0.085 for the
-  record that is first.
+  with a window of 2 seconds and sixth with one of 1: the model
+  scores nothing high for it, 0.085 for the record that is first,
+  and a window of 1 second has more records of other drawings
+  before it.
 - A window of 3 seconds has no frame of the cross, which is shown
   from the fourth second to the sixth, after a scene that began at
-  the third; one of 5 seconds has the cross, and none of the
-  triangle and the bar. What is shown for less than a window and
-  followed by another drawing may begin and end within one. The
-  diamond, which is shown for a second and gone, the picture white
-  again, has a frame with every window since the revision
-  `a348484`: at `c0fb270` the window of 5 seconds had none of it,
-  12 records and 9 of the 14 within 5; the other four rows had the
-  same records and places.
-- The windows of 1 and 2 seconds find the same; the second makes 19
-  records where the first makes 24. Two seconds is the window of
-  `aildb index` (`scene::WINDOW_MS`).
+  the third; one of 5 seconds has the cross and none of the
+  triangle. What is shown for less than a window and followed by
+  another drawing may begin and end within one.
+- What is shown and gone, the picture as before, and what is shown
+  until a video ends have a frame with every window since the
+  revisions `a348484` and `b5829c4`: at `c0fb270` the window of 5
+  seconds had no frame of the diamond, which is shown for a second,
+  nor of the bar, the last drawing of its video, 12 records and 9
+  of the 14 within 5. Every window has a record more for it than
+  at `a348484`, and two with 5 seconds.
+- Two seconds is the window of `aildb index`
+  (`scene::WINDOW_MS`): the one at which every scene that a query
+  names is within 5, with 20 records where a window of 1 second
+  makes 25.
 - The word that is stored on its side is first for its query with
   every window: its frame is turned before it is embedded.
 - The picture that no video has stays first for its query, and the
@@ -699,7 +704,7 @@ queries that something answers:
   0.134 with every window, where the least first score of the
   others is 0.085: a score does not tell them apart here either.
 - With a window, of the 80 first five results of the 16 queries,
-  13 to 21 are of the file of a result before them, where none was:
+  17 to 21 are of the file of a result before them, where none was:
   the scenes of one video come beside one another
   ([TODO.md](TODO.md)).
 - The time of a run has the loading of the model in it, and the
