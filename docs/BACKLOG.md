@@ -836,5 +836,9 @@ What is done, under the step of `TODO.md` it was an item of.
   has its scenes made again by the next run as one of the number 1
   has, with nothing heard (`docs/index.md`,
   `tests/index_seen_later.rs`).
+- [x] The reader `visual` has the number 4 (2026-12-20), for the
+  scene of what is shown until a cut: an index of the number 3 has
+  its scenes made again by the next run as the older ones have
+  (`docs/index.md`, `tests/index_seen_later.rs`).
 - [x] `release.yml` runs for a merge into `main`, for a tag and by
   hand, and for no pull request (2026-12-19, `docs/install.md`).

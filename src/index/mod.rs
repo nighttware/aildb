@@ -95,9 +95,12 @@ pub struct Options {
 }
 
 /// The number of the older reader of the pictures that a test says
-/// this run reads as, by the point `visual-1` or `visual-2`: the
-/// first cut a scene by the colours of the whole picture, which the
-/// test asks for with no window, and the second at a window alone.
+/// this run reads as, by the point `visual-1`, `visual-2` or
+/// `visual-3`: the first cut a scene by the colours of the whole
+/// picture, which the test asks for with no window, and the second
+/// at a window alone. The scenes of the third are not made, only
+/// its number is written: they were those of now but for a scene
+/// that ended at a cut.
 fn older_visual() -> Option<u64> {
     (1..audio::VISUAL_VERSION).find(|number| crate::hook::fails(&format!("visual-{number}")))
 }

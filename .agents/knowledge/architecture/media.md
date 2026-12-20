@@ -504,7 +504,7 @@ is added by the commit that first uses it.
   dropped. Not with the scenes of the first reader. A camera that
   turns fast may make such a cut each half second, which was not
   measured. Waits for review.
-- **The reader of the pictures has the number 3** (2026-12-19).
+- **The reader of the pictures has the number 3, then 4** (2026-12-19).
   The window and the scene of what is gone before it were written
   under the number 2, the second after builds of the first had
   made indexes: such an index kept its scenes, with no frame of
@@ -512,4 +512,10 @@ is added by the commit that first uses it.
   for a lower number. The number is 3 for the scenes as they are
   cut now, and a point of the tests, `visual-2`, writes the index
   of the second reader as `visual-1` does that of the first. No
-  release wrote the number 2.
+  release wrote the number 2. The number is 4 since 2026-12-20,
+  for the scene of what is shown until a cut: builds of the number
+  3 had made indexes within the day. The reader has a number more
+  each time the scenes of a video are cut otherwise, also between
+  two releases, since an index of a build is not told from one of
+  a release. `visual-3` writes the number alone, with the scenes
+  of now.

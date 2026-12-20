@@ -4,8 +4,9 @@
 //! another, what is said in them is not heard again, and no other
 //! file is read. And an index whose scenes the first reader of the
 //! pictures cut, read by this one: the scenes of its videos are
-//! made again, and nothing else is; and one of the second reader,
-//! which ended a scene at a window alone. The test says that the first
+//! made again, and nothing else is; one of the second reader,
+//! which ended a scene at a window alone; and one that says the
+//! number of the third. The test says that the first
 //! run decodes no video, or reads as one of those readers, by a point
 //! that is of the whole process, so it is alone in its file, which
 //! is compiled with the features `video`, `fake-embedder` and
@@ -170,7 +171,7 @@ fn the_scenes_that_the_first_reader_cut(top: &Path, both: &Options) {
     let new = mixed(top, "second");
     let fresh = run(&new, both, &mut |_| {}).unwrap();
     let (made, reader) = sources(&new);
-    assert_eq!((fresh.records, reader), (13, Some(3)));
+    assert_eq!((fresh.records, reader), (13, Some(4)));
 
     // no file is another: the four videos that have pictures are
     // read for them, and the one of which nothing was read is tried
@@ -183,7 +184,7 @@ fn the_scenes_that_the_first_reader_cut(top: &Path, both: &Options) {
     assert_eq!((second.embedded, second.transcribed_ms), (9, 0));
     assert_eq!(second.records, 13);
     let (now, reader) = sources(&before);
-    assert_eq!(reader, Some(3));
+    assert_eq!(reader, Some(4));
     assert_eq!(now, made);
     let names: Vec<&str> = now.iter().map(|r| r.0.as_str()).collect();
     assert!(!names.contains(&"square.mp4:visual:0-6000"), "{names:?}");
@@ -233,7 +234,7 @@ fn the_scenes_that_the_first_reader_cut(top: &Path, both: &Options) {
     assert!(part.embedded < 9, "{part:?}");
     let rest = run(&ended, &Options::default(), &mut |_| {}).unwrap();
     assert!(!rest.stopped);
-    assert_eq!(sources(&ended), (made, Some(3)));
+    assert_eq!(sources(&ended), (made, Some(4)));
     assert_eq!(said(&ended).incomplete, of_new.incomplete);
     let quiet = run(&ended, &Options::default(), &mut |_| {}).unwrap();
     assert_eq!((quiet.embedded, quiet.changed), (0, 0));
@@ -274,7 +275,7 @@ fn the_scenes_that_the_second_reader_cut(top: &Path, both: &Options) {
     let new = dir("of-three");
     let fresh = run(&new, both, &mut |_| {}).unwrap();
     let (made, reader) = sources(&new);
-    assert_eq!(reader, Some(3));
+    assert_eq!(reader, Some(4));
     assert_eq!(fresh.records, old.records + 2);
     assert_eq!(
         of(&made, "passing-1200.mp4"),
@@ -292,7 +293,7 @@ fn the_scenes_that_the_second_reader_cut(top: &Path, both: &Options) {
     // no word, picture or text
     let scenes = made.iter().filter(|r| r.0.contains(":visual:")).count();
     assert_eq!(second.embedded, scenes as u64);
-    assert_eq!(sources(&before), (made.clone(), Some(3)));
+    assert_eq!(sources(&before), (made.clone(), Some(4)));
     assert_eq!(
         (&second.skipped, &second.incomplete, second.originals),
         (&fresh.skipped, &fresh.incomplete, fresh.originals)
@@ -301,6 +302,33 @@ fn the_scenes_that_the_second_reader_cut(top: &Path, both: &Options) {
     assert_eq!((third.embedded, third.transcribed_ms), (0, 0));
     assert_eq!(third.changed, 0, "{third:?}");
     assert_eq!(sources(&before).0, made);
+}
+
+/// An index whose list says the third reader of the pictures, which
+/// gave no scene of what a video shows until a cut: its number is
+/// lower, so the scenes of its videos are made again, nothing is
+/// heard, and a run after it embeds nothing.
+fn the_scenes_that_the_third_reader_cut(top: &Path, both: &Options) {
+    let before = mixed(top, "of-third");
+    aildb::hook::fail(Some("visual-3"));
+    let old = run(&before, both, &mut |_| {}).unwrap();
+    aildb::hook::fail(None);
+    let (had, reader) = sources(&before);
+    assert_eq!(reader, Some(3));
+
+    let second = run(&before, &Options::default(), &mut |_| {}).unwrap();
+    let scenes = had.iter().filter(|r| r.0.contains(":visual:")).count();
+    assert!(scenes > 0);
+    assert_eq!(
+        (second.embedded, second.transcribed_ms),
+        (scenes as u64, 0),
+        "{second:?}"
+    );
+    assert_eq!((second.added, second.records), (0, old.records));
+    assert_eq!(sources(&before), (had.clone(), Some(4)));
+    let third = run(&before, &Options::default(), &mut |_| {}).unwrap();
+    assert_eq!((third.embedded, third.changed), (0, 0), "{third:?}");
+    assert_eq!(sources(&before), (had, Some(4)));
 }
 
 fn directory(top: &Path, name: &str) -> PathBuf {
@@ -400,4 +428,5 @@ fn the_videos_of_an_index_that_was_written_without_the_decoders() {
     a_video_that_was_not_read_at_all(top.path(), &both);
     the_scenes_that_the_first_reader_cut(top.path(), &both);
     the_scenes_that_the_second_reader_cut(top.path(), &both);
+    the_scenes_that_the_third_reader_cut(top.path(), &both);
 }

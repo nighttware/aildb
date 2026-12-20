@@ -454,7 +454,9 @@ detector, and a run hears its recordings and its videos again.
   and no scene of a square that is gone before it: the next run
   makes the scenes of its videos again, as many as a run on a new
   directory has, hears nothing, and leaves that index; a third
-  embeds nothing.
+  embeds nothing. And one whose list says the number 3: its scenes
+  are embedded again, nothing is heard, and the run after embeds
+  nothing.
 - `tools/media-fixtures.sh` wrote the files of `tests/media` with
   ffmpeg, which no test needs. FFmpeg is what the reader is
   compared with, and is not a part of aildb.

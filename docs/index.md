@@ -803,16 +803,18 @@ are published reads the video whole the next time, its sound too.
 An executable without the decoders that refreshes the index leaves
 the scenes it has, and after it they are read once more.
 
-The reading of the pictures has the number 3 since 2026-12-19, when
-a scene began to end at a window and where what was shown is gone,
-and a frame to be given as it is shown. An index whose list says
+The reading of the pictures has the number 4 since 2026-12-20. A
+scene began to end at a window and where what was shown is gone,
+and a frame to be given as it is shown, on 2026-12-19. An index whose list says
 the number 1 has one frame of a shot, however much changes in it,
 and the frames of a video that a telephone filmed upright on their
 side. One that says the number 2, which builds of that day alone
 wrote and no release did, has the window and the frames as they
 are shown, and no frame of what a video shows for less than a
-window, or from within its last window to its end. The same run
-reads the videos of either for their scenes again: the scenes it
+window, or from within its last window to its end; and one that
+says the number 3, of builds of those two days, none of what a
+video shows until a cut. The same run
+reads the videos of each for their scenes again: the scenes it
 had are taken out,
 those of now are embedded, what is said in the videos is not heard
 again, and no picture, text or recording is read. The index need
