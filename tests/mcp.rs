@@ -151,7 +151,8 @@ fn a_session_of_a_directory() {
         results[0],
         json!({"rank": 1, "score": 1, "name": "animals.txt:1-1",
                "fields": {"end": 1, "language": "text", "path": "animals.txt", "start": 1},
-               "text": "zebra giraffe elephant\n"})
+               "text": "zebra giraffe elephant\n",
+               "source": {"path": "animals.txt", "format": "text", "lines": [1, 1]}})
     );
     let text = r["content"][0]["text"].as_str().unwrap();
     assert!(
@@ -444,4 +445,160 @@ fn a_server_that_does_not_start() {
         "{}",
         r.err
     );
+}
+
+#[test]
+fn the_source_of_a_result_is_what_the_command_says() {
+    use common::{docx_h, docx_p, docx_table};
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    put(
+        &dir,
+        "notes/animals.txt",
+        b"first\n\nzebra giraffe elephant\n",
+    );
+    put(
+        &dir,
+        "manual.pdf",
+        &common::pdf_file(&[&["cover sheet title"], &["pump valve pressure"]]),
+    );
+    let book = common::xlsx_file(&[(
+        "Prices",
+        &[
+            (1, 0, "Fruit"),
+            (1, 1, "Price"),
+            (2, 0, "Apple"),
+            (2, 1, "1.5"),
+        ],
+    )]);
+    put(&dir, "prices.xlsx", &book);
+    let body = [
+        docx_h("The tools"),
+        docx_p("A list of them:"),
+        docx_table(&[&["Tool", "Use"], &["Hammer", "Drives a nail"]]),
+    ]
+    .concat();
+    put(&dir, "tools.docx", &common::docx_file(&body));
+    let mut picture = common::png_head(640, 480);
+    picture.extend_from_slice(b" sunset beach ");
+    put(&dir, "photos/sunset.png", &picture);
+    let mut other = common::jpeg_head(800, 600, 0xC0, 8);
+    other.extend_from_slice(b" mountain snow ");
+    put(&dir, "photos/peak.jpg", &other);
+    let given = dir.to_str().unwrap();
+    let r = aildb(top.path(), &["index", given, "-m", "fake-images:512"]);
+    assert_eq!(r.code, Some(0), "{}", r.err);
+
+    let mut session = Session::start(top.path(), &["-d", given, "--stale"]);
+    session.ask("initialize", json!({}));
+    let wanted = [
+        (
+            "zebra giraffe elephant",
+            json!({"path": "notes/animals.txt", "format": "text", "lines": [1, 3]}),
+            // the name of the record says the lines of a text
+            "1. notes/animals.txt:1-3 (score 0.8660254)\nfirst\n",
+        ),
+        (
+            "pump valve pressure",
+            json!({"path": "manual.pdf", "format": "pdf", "page": 2}),
+            "manual.pdf (pdf): page 2\n",
+        ),
+        (
+            "apple price",
+            json!({"path": "prices.xlsx", "format": "xlsx", "sheet": "Prices",
+                   "cells": "A1:B2", "rows": [1, 2]}),
+            "prices.xlsx (xlsx): sheet \"Prices\", cells A1:B2\n",
+        ),
+        (
+            "a list of them",
+            json!({"path": "tools.docx", "format": "docx", "blocks": [1, 2],
+                   "heading": "The tools"}),
+            "tools.docx (docx): blocks 1 to 2, under the heading \"The tools\"\n",
+        ),
+        (
+            "hammer drives a nail",
+            json!({"path": "tools.docx", "format": "docx", "blocks": [3, 3],
+                   "heading": "The tools", "table": {"number": 1, "rows": [1, 2]}}),
+            "tools.docx (docx): rows 1 to 2 of the table 1, under the heading \"The tools\"\n",
+        ),
+        (
+            "sunset beach",
+            json!({"path": "photos/sunset.png", "format": "png", "width": 640, "height": 480}),
+            "photos/sunset.png (png): a picture of 640 by 480 points\n",
+        ),
+        (
+            "mountain snow",
+            json!({"path": "photos/peak.jpg", "format": "jpeg", "width": 800, "height": 600}),
+            "photos/peak.jpg (jpeg): a picture of 800 by 600 points\n",
+        ),
+    ];
+    for (words, source, said) in &wanted {
+        // the tool of the server
+        let r = session.search(json!({"query": words, "limit": 1}));
+        assert_eq!(r["isError"], false, "{r}");
+        let result = &r["structuredContent"]["results"][0];
+        assert_eq!(&result["source"], source, "{words}");
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(said), "{words}: {text}");
+        // the command, which says the same of the same record
+        let line = aildb(
+            top.path(),
+            &[
+                "search", given, "--text", words, "--stale", "-k", "1", "--data",
+            ],
+        );
+        assert_eq!(line.code, Some(0), "{}", line.err);
+        let line: Json = serde_json::from_str(&line.out).unwrap();
+        assert_eq!(line["name"], result["name"], "{words}");
+        assert_eq!(&line["source"], source, "{words}");
+        assert_eq!(line["fields"], result["fields"], "{words}");
+        // a picture has no text, and no byte of its file is in a
+        // result: the original is asked of the index by the path
+        if source.get("width").is_some() {
+            assert_eq!(result["text"], Json::Null);
+            assert_eq!(line["data"], "");
+            assert!(!text.contains("sunset beach") && !text.contains("mountain snow"));
+        } else {
+            assert_eq!(result["text"], line["data"], "{words}");
+        }
+    }
+    // a search by a vector of the same index says the source too
+    let zeros = vec!["0"; 511].join(",");
+    let line = aildb(
+        top.path(),
+        &["search", given, "-x", &format!("1,{zeros}"), "-k", "1"],
+    );
+    let line: Json = serde_json::from_str(&line.out).unwrap();
+    assert!(line["source"]["path"].is_string(), "{line}");
+    session.end();
+
+    // a record of an index that is of no directory has no source,
+    // whatever its fields are
+    let records = common::write(
+        top.path(),
+        "r.jsonl",
+        b"{\"name\":\"east\",\"vector\":[1,0],\"fields\":{\"path\":\"a.txt\",\"language\":\"text\",\"start\":1,\"end\":2}}\n",
+    );
+    let file = top.path().join("i.aildb");
+    let built = aildb(
+        top.path(),
+        &[
+            "build",
+            file.to_str().unwrap(),
+            "-r",
+            records.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(built.code, Some(0), "{}", built.err);
+    let line = aildb(top.path(), &["search", file.to_str().unwrap(), "-x", "1,0"]);
+    let line: Json = serde_json::from_str(&line.out).unwrap();
+    assert!(line.get("source").is_none(), "{line}");
+    let mut session = Session::start(top.path(), &["-s", file.to_str().unwrap()]);
+    session.ask("initialize", json!({}));
+    let r = session.search(json!({"vector": [1, 0]}));
+    assert!(
+        r["structuredContent"]["results"][0].get("source").is_none(),
+        "{r}"
+    );
+    session.end();
 }

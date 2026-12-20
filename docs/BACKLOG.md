@@ -461,6 +461,15 @@ What is done, under the step of `TODO.md` it was an item of.
   server that misses the time Codex gives it to start gives the
   model no tool and no message, which is what a first trial through
   `wsl.exe` had shown (`docs/mcp.md`, 2026-12-07).
+- [x] The source of a result: the tool `search` and `aildb search`
+  give of a record of the index of a directory the same object
+  `source`, its path, the format it was read as and its place, the
+  lines of a text, the page of a PDF file, the sheet, cells and
+  rows of a workbook, the blocks, heading and table rows of a
+  document of Word, or the size of a picture
+  (`index::source::of`); the text of the tool says it in a line. A
+  picture has no text in a result, and no byte of a file is in one
+  (`docs/index.md`, `docs/mcp.md`, 2026-12-15).
 
 ## 8. The desktop interface
 

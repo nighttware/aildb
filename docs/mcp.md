@@ -58,11 +58,29 @@ as `structuredContent`:
 ```
 {"results":[{"rank":1,"score":0.8731268,"name":"src/store/reader.rs:41-80",
   "fields":{"end":80,"language":"rust","path":"src/store/reader.rs","start":41},
-  "text":"..."}]}
+  "text":"...",
+  "source":{"path":"src/store/reader.rs","format":"text","lines":[41,80]}}]}
 ```
 
 `text` is the data of the record, the text of a chunk for a
-directory, or `null` for an index that keeps none.
+directory, or `null` for an index that keeps none and for a picture,
+which has no text.
+
+`source` is of a record of the index of a directory: the file it is
+of and its place in it, the same object that `aildb search` prints
+of the record ([index.md](index.md#the-source-of-a-result)), and a
+line of the text says it in words, under the name of the record,
+but for a text, whose name has its lines:
+
+```
+1. prices.xlsx:Prices!A2:F40 (score 0.61)
+prices.xlsx (xlsx): sheet "Prices", cells A2:F40
+```
+
+No byte of a file is in a result. The bytes of a picture, a workbook
+or a document are in the index as the original of the path, which
+`aildb original` writes and a program that calls the library reads
+(`index::original`).
 
 A result may be of a PDF file of which the index has not every page
 ([index.md](index.md)). The `structuredContent` then has a second
@@ -137,6 +155,15 @@ A client that waits a set time for a server to start, as Codex does
 distribution has to be started first.
 
 ## What was checked
+
+One test of `tests/mcp.rs` indexes a text, a PDF file, a workbook, a
+document of Word with a table, a picture of PNG and one of JPEG, and
+asks the tool and `aildb search --text` for each: the `source` of
+the two is the same object, that of the format, the text of the
+tool says it in a line but for the text, a picture has no text in
+either, and a
+record of an index that `aildb build` made has no source though its
+fields are those of one.
 
 `tests/mcp.rs` starts the command with the engine of the tests and
 speaks the protocol on its pipes: the handshake and the list of the

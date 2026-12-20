@@ -60,14 +60,6 @@ open for review.
 - [ ] Index representative video frames and the audio transcript
   with timestamps so a result identifies a scene.
 
-## 7. The MCP server
-
-- [ ] **v0.4.0** Return the same source locations from the MCP
-  `search` tool and `aildb search --text`. Include the path and
-  format, plus the sheet and cell range or the position in the
-  document where applicable. Keep binary attachments out of text
-  results.
-
 ## 8. The desktop interface
 
 The window is the program `aildb-desktop`, in a repository of its

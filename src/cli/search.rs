@@ -133,6 +133,9 @@ pub fn run(args: &Args, out: &mut dyn Write) -> Result<()> {
     // every line is made before the first is printed: a record that
     // cannot be read leaves no part of a result on the output
     let mut lines = Vec::with_capacity(hits.len());
+    // a record of the index of a directory says where it is in its
+    // file
+    let sourced = aildb::index::of_directory(&index.root().sections);
     for (rank, hit) in hits.iter().enumerate() {
         let s = &index.segments()[hit.segment];
         let record = index.records(s)?.get(hit.record as usize)?;
@@ -155,6 +158,9 @@ pub fn run(args: &Args, out: &mut dyn Write) -> Result<()> {
             Json::from(record.name),
             Json::Object(fields)
         );
+        if sourced && let Some(source) = aildb::index::source::of(&record) {
+            line.push_str(&format!(",\"source\":{}", source.json()));
+        }
         if args.data {
             let text = match index.data(s)? {
                 Some(d) => std::str::from_utf8(d.get(hit.record as usize)?)

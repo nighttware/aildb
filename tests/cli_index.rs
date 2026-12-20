@@ -918,6 +918,7 @@ fn the_pictures_are_indexed_with_the_projector_of_a_model() {
         "name": "zebra.png",
         "rank": 1,
         "fields": {"height": 480, "language": "png", "path": "zebra.png", "width": 640},
+        "source": {"path": "zebra.png", "format": "png", "width": 640, "height": 480},
     });
     let found = common::aildb_env(
         &[

@@ -43,3 +43,18 @@ What was chosen for step 7 on 2026-12-06. It waits for review.
   checked.
 - **At most 100 results a call**, and the score written with the
   digits of a binary32 as the command prints it.
+- **A result says its source as one object, made in the library**
+  (2026-12-15). The fields of a record already had the place, each
+  format with its own keys, and a client had to know them all; the
+  record has no field for the format, which was read from
+  `language`, where a text has the language of its path. `source`
+  is made from the fields by `index::source::of`, which the command,
+  the server and a program that shows the file call, so the three
+  cannot differ, and no index is written again for it. It is given
+  only for an index that has the sections of a directory: a record
+  of `aildb build` with fields of those names is not a file. The
+  fields stay as they were, for the filters. Rejected: a field
+  `format` in each record, which makes every index anew for what
+  the fields say already. The names of the members (`lines`,
+  `page`, `cells`, `rows`, `blocks`, `table`) and the line in words
+  are choices. Waits for review.

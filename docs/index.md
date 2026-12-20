@@ -634,6 +634,29 @@ bytes than those the index was made with, too, and `aildb index`
 makes the index again. `aildb search DIRECTORY -x NUMBERS` searches the same file by
 a vector.
 
+## The source of a result
+
+A result of a search of the index of a directory says where its
+record is in its file, as the object `source`: in a line of `aildb
+search`, by words or by a vector, and in a result of the tool of
+the MCP server ([mcp.md](mcp.md)), which give the same object for
+the same record. It is made from the fields of the record
+(`index::source::of`), so that whoever shows a result need not know
+which fields a format has:
+
+| Format | `source` |
+|---|---|
+| a text | `{"path":"src/a.rs","format":"text","lines":[41,80]}`, its first and last line |
+| a PDF file | `{"path":"manual.pdf","format":"pdf","page":7}` |
+| a workbook | `{"path":"prices.xlsx","format":"xlsx","sheet":"Prices","cells":"A2:F40","rows":[2,40]}` |
+| a document of Word | `{"path":"tools.docx","format":"docx","blocks":[3,7],"heading":"The tools"}`, without `heading` under none, and for rows of a table with `"table":{"number":1,"rows":[2,9]}` |
+| a picture | `{"path":"photos/sunset.png","format":"png","width":640,"height":480}`, or `jpeg` |
+
+`format` is the reader that gave the record, and `text` for every
+text whatever its `language` is. A record of an index that is of no
+directory has no `source`. The object has no byte of the file: the
+file itself is [the original](#the-original-of-a-file) of `path`.
+
 ## What is not done yet
 
 A PDF file gives no record for a page that is a picture of text, and

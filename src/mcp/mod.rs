@@ -136,7 +136,7 @@ impl Server {
     fn tool(&self) -> Json {
         let what = match &self.target {
             Target::Directory { dir, .. } => format!(
-                "Semantic search of the files of the directory {}. A result is a chunk of a file: its path from that directory, its first and last line, and its text.",
+                "Semantic search of the files of the directory {}. A result is a chunk of a file with its text, or a picture, and its source: the path from that directory, the format (text, pdf, xlsx, docx, png, jpeg) and the place, which is lines, a page, the cells of a sheet, the blocks of a document under a heading, or the size of a picture.",
                 dir.display()
             ),
             Target::File { path, .. } => format!(
@@ -167,7 +167,7 @@ impl Server {
         properties.insert(
             "filters".into(),
             json!({"type": "array", "items": {"type": "string"},
-                   "description": "Only records that pass every filter: KEY=VALUE, KEY^=PREFIX, KEY<N, KEY<=N, KEY>N, KEY>=N. For a directory the keys are path, language, start and end, such as language=rust or path^=src/."}),
+                   "description": "Only records that pass every filter: KEY=VALUE, KEY^=PREFIX, KEY<N, KEY<=N, KEY>N, KEY>=N. For a directory the keys are path, language, start and end, and those of a format (sheet, heading, table, width, height), such as language=rust, language=xlsx or path^=src/."}),
         );
         properties.insert(
             "recall".into(),
@@ -252,6 +252,9 @@ impl Server {
         };
         let mut results = Vec::with_capacity(hits.len());
         let mut text = String::new();
+        // a record of the index of a directory says where it is in
+        // its file, as the command search says it
+        let sourced = index::of_directory(&index.root().sections);
         for (rank, hit) in hits.iter().enumerate() {
             let s = &index.segments()[hit.segment];
             let record = index.records(s)?.get(hit.record as usize)?;
@@ -277,6 +280,23 @@ impl Server {
                 record.name,
                 hit.score
             ));
+            let source = match sourced {
+                true => index::source::of(&record),
+                false => None,
+            };
+            // the name of a chunk of a text says its lines already
+            if let Some(s) = &source
+                && !matches!(s.place, index::source::Place::Lines { .. })
+            {
+                text.push_str(&s.line());
+                text.push('\n');
+            }
+            // the text of a chunk, and never the bytes of a file: a
+            // picture has none
+            let picture = source
+                .as_ref()
+                .is_some_and(|s| matches!(s.place, index::source::Place::Picture { .. }));
+            let data = data.filter(|_| !picture);
             if let Some(d) = data {
                 text.push_str(d);
                 if !d.ends_with('\n') {
@@ -284,13 +304,17 @@ impl Server {
                 }
             }
             text.push('\n');
-            results.push(json!({
+            let mut result = json!({
                 "rank": rank + 1,
                 "score": score,
                 "name": record.name,
                 "fields": fields,
                 "text": data,
-            }));
+            });
+            if let Some(s) = source {
+                result["source"] = s.json();
+            }
+            results.push(result);
         }
         if results.is_empty() {
             text.push_str("No record was found.\n");

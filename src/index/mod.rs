@@ -5,6 +5,7 @@ pub mod chunk;
 pub mod docx;
 pub mod extract;
 pub mod picture;
+pub mod source;
 pub mod state;
 pub mod tree;
 pub mod xlsx;
@@ -151,6 +152,13 @@ pub struct Partial {
     /// The numbers of the pages that the reader could not read, from
     /// 1 and in their order. A page without text is none of them.
     pub pages: Vec<u64>,
+}
+
+/// Whether the sections of a root are those of the index of a
+/// directory, whose records have a file and a place in it
+/// (`source::of`).
+pub fn of_directory(sections: &BTreeMap<String, Vec<u8>>) -> bool {
+    sections.contains_key(CONFIG) && sections.contains_key(MANIFEST)
 }
 
 /// The PDF files of which pages were not read, as the sections of the

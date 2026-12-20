@@ -124,6 +124,7 @@ the result:
 | `score` | the score of [format.md](format.md#scores): the cosine or the product, where higher is nearer, or the distance, where lower is nearer. It is written with the fewest digits that read back as the same binary32 |
 | `name` | the name of the record |
 | `fields` | its fields, in the order of their keys |
+| `source` | for a record of the index of a directory alone: the file the record is of and its place in it ([index.md](index.md#the-source-of-a-result)), after `fields` |
 | `data` | with `--data`: its data as a string, or `null` if the index keeps none or they are not UTF-8 |
 
 Without `-p` and `-r` the result is exact: the nearest records of the
