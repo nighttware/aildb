@@ -825,6 +825,11 @@ What is done, under the step of `TODO.md` it was an item of.
   end of the video has it. A square from 1.2 seconds to the end of
   a video of 1.9 had none (`docs/media.md`,
   `tests/index_window.rs`).
+- [x] What a video shows until a cut has a frame (2026-12-20): a
+  scene that ends at a cut while a frame is held ends where that
+  frame is, and one from there to the cut has it. A square from
+  1.2 seconds to a cut at 1.9 had none (`docs/media.md`,
+  `tests/index_window.rs`).
 - [x] The reader `visual` has the number 3 (2026-12-19): an index
   of the number 2, which builds of that day wrote with the window
   and without the frame of what is shown briefly or until the end,

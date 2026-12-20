@@ -201,6 +201,10 @@ A scene ends, and the next begins at that frame, where
   another without a cut, or
 - the scene is of 30 seconds (`MOST_MS`) and the frame is 0.1 or
   more from its first, or
+- more than half of the 64 parts of the frame are more than 0.1
+  from what they were in the frame before it, a cut that the
+  spread does not say, as from white to black, which differ in
+  their brightness alone and are a third apart by it, or
 - the scene is of 2 seconds (`WINDOW_MS`), the window, and a part
   of the frame is another than in the frame that is given of the
   scene.
@@ -216,7 +220,11 @@ was, so that what is near one of the two does not come and go at
 each frame. The last scene of a video ends so too where a frame is
 held when the video ends: no later frame says whether what it shows
 is gone, and no later scene would have it, so a thing that comes
-within the last window and is there until the end has a frame.
+within the last window and is there until the end has a frame. And
+so does a scene that ends at a cut, by one of the first four ends,
+while a frame is held: the scene after the cut is of another
+picture, and what came before the cut and was there until it has a
+scene from its frame to the cut.
 
 So a picture that stands still is one scene, however long, and one
 in which something changes, while its colours as a whole stay, is a
@@ -238,8 +246,9 @@ followed by another thing, and not by the picture of before, may
 still have no frame: the window ends the scene at the frame it is
 of. A picture in which a part goes back and forth at each frame
 that is looked at is a scene each half second, as one of cuts is,
-and a video whose picture changes until its end has one scene more
-than its windows, the last of less than a window.
+and a video whose picture changes until its end, or a shot until
+its cut, has one scene more than its windows, the last of less than
+a window.
 The numbers were
 chosen; what a window of 1, 2, 3 and 5 seconds finds is measured by
 `make eval-media` ([evaluation.md](evaluation.md)), and the first
@@ -267,7 +276,7 @@ since a frame is made of those before it. A run that is told to end
 is asked before each packet of the video.
 
 `scene::scenes_by` takes the window as a `scene::Policy`, whose
-`window_ms` of `None` is the scenes without the fourth end and the
+`window_ms` of `None` is the scenes without the last two ends and the
 one before a window, as they were before, and whose `brief` of
 `false` is the window without the end before it; `index::Options::scene_window_ms` gives it to a run,
 `None` for 2 seconds and 0 for no window. It is not kept in the
@@ -401,7 +410,12 @@ detector, and a run hears its recordings and its videos again.
   of what changes slowly or stands still; the square for the last
   seven tenths of a video of 1.9 seconds, a scene from the frame
   that has it to the end of the video, none without a window, and
-  none after a reading that is told to end at the scene before; a
+  none after a reading that is told to end at the scene before;
+  that video with a cut to black after it, the scene of the square
+  from its frame to the frame at which the cut is seen, and a
+  reading that is told to end at each of the three scenes, and the
+  same with a square so small that the cut is told by the parts of
+  the picture alone; a
   square that goes from the
   left to the right, with the same colours; one that goes from
   black to white in ten seconds, cut each window of 2, of 3, of 5

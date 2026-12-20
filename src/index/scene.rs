@@ -59,8 +59,8 @@ pub struct Policy {
     pub window_ms: Option<u64>,
     /// Whether, with a window, a scene also ends before it where
     /// what was shown is gone, and the last scene of a video where
-    /// what it shows at its end came. Without it a scene ends at a
-    /// cut or at a window alone.
+    /// what it shows at its end came, and so a scene before a cut.
+    /// Without it a scene ends at a cut or at a window alone.
     pub brief: bool,
 }
 
@@ -152,6 +152,21 @@ fn changed(a: &Look, b: &Look, by: f32) -> bool {
         .iter()
         .zip(&b.parts)
         .any(|(a, b)| (a - b).abs() > by)
+}
+
+/// Whether most parts of the picture are another thing in one
+/// frame than in the other: a cut that the colours of the whole
+/// picture do not say, as from white to black, which have the same
+/// two planes of colour.
+fn another(a: &Look, b: &Look) -> bool {
+    let each = PARTS * PARTS;
+    let parts = (0..each).filter(|part| {
+        (0..3).any(|plane| {
+            let at = plane * each + part;
+            (a.parts[at] - b.parts[at]).abs() > EVENT
+        })
+    });
+    parts.count() > each / 2
 }
 
 /// A picture as a file of PNG, with no side of more than `SIDE`
@@ -251,8 +266,9 @@ pub fn scenes(
 /// frame that showed the other thing, which is the frame of the
 /// scene that begins there, so that what is shown for less than a
 /// window and is gone has a frame; and the last scene of a video
-/// ends so too where such a frame is held when the video ends, so
-/// that what is shown until the end has one. Three frames are held, the one
+/// ends so too where such a frame is held when the video ends, and
+/// a scene that ends at a cut, so that what is shown until the end
+/// or until a cut has one. Three frames are held, the one
 /// that is looked at, the one that is given of the scene and the one
 /// that such a scene would begin with. `false` says
 /// that `each` said to end, or `stop` did, which is asked before
@@ -302,12 +318,25 @@ pub fn scenes_by(
         let from_first = apart(&scene.first, &looks);
         let cut = apart(&scene.last, &looks) > CUT
             || from_first > DRIFT
-            || (since >= MOST_MS && from_first >= SAME);
+            || (since >= MOST_MS && from_first >= SAME)
+            || (windowed && another(&scene.last, &looks));
         let window = policy
             .window_ms
             .is_some_and(|window| since >= window && changed(&scene.given, &looks, PART));
         if cut || window {
             let at = frame.time_ms;
+            // what came before a cut and was there until it: the
+            // scene ends where it came, and one from there to the
+            // cut has its frame, since the scene after is of
+            // another picture
+            if cut && let Some((shown, its)) = scene.event.take() {
+                let came = shown.time_ms;
+                if let Some(ended) = open.replace(Open::new(shown, its, true))
+                    && !each(ended.ended(came))?
+                {
+                    return Ok(false);
+                }
+            }
             if let Some(ended) = open.replace(Open::new(frame, looks, !cut))
                 && !each(ended.ended(at))?
             {

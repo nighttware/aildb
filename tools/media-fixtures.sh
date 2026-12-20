@@ -114,6 +114,15 @@ done
 # ends,
 # shellcheck disable=SC2086
 drawn "color=c=white:s=160x120:r=10:d=1.9,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='gte(t,1.2)'" $plain "$out/ending.mp4"
+# that video with two seconds of black after it, a cut,
+# shellcheck disable=SC2086
+drawn "color=c=white:s=160x120:r=10:d=1.9,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='gte(t,1.2)'[a];color=c=black:s=160x120:r=10:d=2[b];[a][b]concat=n=2:v=1:a=0[out0]" $plain "$out/before-cut.mp4"
+# and of 320 by 240 points, the square a 48th of the picture, with
+# which the colours of the whole picture are not far enough apart
+# across the cut for it to be told by them: white and black have
+# the same two planes of colour,
+# shellcheck disable=SC2086
+drawn "color=c=white:s=320x240:r=10:d=1.9,drawbox=x=20:y=20:w=40:h=40:t=fill:color=green:enable='gte(t,1.2)'[a];color=c=black:s=320x240:r=10:d=2[b];[a][b]concat=n=2:v=1:a=0[out0]" $plain "$out/before-black.mp4"
 # a square that is on the left for four seconds and on the right
 # for four, so that the picture has the same colours throughout,
 # shellcheck disable=SC2086

@@ -57,6 +57,7 @@ fn named(colour: &[u8]) -> &'static str {
         [r, g, b] if *r < 80 && *g > 90 && *b < 80 => "green",
         [r, g, b] if *r < 80 && *g < 80 && *b > 180 => "blue",
         [r, g, b] if *r > 200 && *g > 200 && *b > 200 => "white",
+        [r, g, b] if *r < 40 && *g < 40 && *b < 40 => "black",
         _ => "another",
     }
 }
@@ -200,6 +201,58 @@ fn what_is_shown_until_the_video_ends() {
         Err(aildb::error::Error::Invalid("it takes no scene".into()))
     });
     assert!(failed.is_err());
+}
+
+/// The same square, and a cut to black where that video ended: the
+/// scene before the cut ends where the square came, one from there
+/// to the cut has the frame with it, and the scene after the cut is
+/// of the black picture. The cut is at 1.9 seconds and is seen at
+/// the frame that is looked at after it, at 2. A reading that is
+/// told to end at the scene of the square gives none after it.
+#[test]
+fn what_is_shown_until_a_cut() {
+    let found = of("before-cut.mp4");
+    assert_eq!(
+        found,
+        [(0, 1500, 1000), (1500, 2000, 1500), (2000, 3900, 3000)]
+    );
+    assert_eq!(point("before-cut.mp4", found[0].2, 40, 40), "white");
+    assert_eq!(point("before-cut.mp4", found[1].2, 40, 40), "green");
+    assert_eq!(point("before-cut.mp4", found[1].2, 100, 100), "white");
+    assert_eq!(point("before-cut.mp4", found[2].2, 40, 40), "black");
+    assert_eq!(point("before-cut.mp4", 1900, 40, 40), "black");
+    assert_eq!(point("before-cut.mp4", 1800, 40, 40), "green");
+    let cut = [(0, 2000, 1000), (2000, 3900, 3000)];
+    assert_eq!(by("before-cut.mp4", NONE), cut);
+    let alone = Policy {
+        window_ms: Some(WINDOW_MS),
+        brief: false,
+    };
+    assert_eq!(by("before-cut.mp4", alone), cut);
+
+    for until in 1..=3 {
+        let mut video = Video::open(&kept("before-cut.mp4"), "mp4").unwrap();
+        let mut given: Vec<(u64, u64, u64)> = Vec::new();
+        let whole = scenes(&mut video, None, &mut |scene| {
+            given.push((scene.start_ms, scene.end_ms, scene.frame_ms));
+            Ok(given.len() < until)
+        })
+        .unwrap();
+        assert!(!whole, "{until}");
+        assert_eq!(given, found[..until], "{until}");
+    }
+    // a square of a 48th of the picture, with which the colours of
+    // the whole picture do not say the cut: most parts of the picture are another, so
+    // it is one, and the scenes are the same. Without a window the
+    // video is one scene
+    assert_eq!(of("before-black.mp4"), found);
+    assert_eq!(point("before-black.mp4", 1500, 40, 40), "green");
+    assert_eq!(point("before-black.mp4", 3000, 40, 40), "black");
+    assert_eq!(by("before-black.mp4", NONE), [(0, 3900, 1000)]);
+    // the scenes that end at a cut with nothing held are as they
+    // were
+    let three = [(0, 2000, 1000), (2000, 4000, 3000), (4000, 6000, 5000)];
+    assert_eq!(of("scenes.mp4"), three);
 }
 
 /// A square that goes from the left to the right: the picture has

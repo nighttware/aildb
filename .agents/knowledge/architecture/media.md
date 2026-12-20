@@ -486,9 +486,24 @@ is added by the commit that first uses it.
   it. A video whose picture changes until its end has one scene
   more for it, of less than a window, at the first frame that was
   0.1 from the frame of the scene, which for a slow change is not
-  where anything happened. Rejected: the same at a cut, where
-  another thing follows and each shot would have a scene more.
-  Waits for review.
+  where anything happened. Waits for review.
+- **And so is what is held at a cut** (2026-12-20). The same at a
+  cut was rejected on 2026-12-19 for the scene more of each shot
+  whose picture changes: a person who comes into a shot a second
+  before its cut was then in no record, the frames of the two
+  scenes being of before them and of the next shot. A scene that
+  ends at a cut ends where the frame that is held is, and one from
+  there to the cut has it. A shot that moves until its cut has a
+  scene more, of less than a window. A scene that ends at a window
+  drops what it held still: the frame at the window is of the
+  same shot. And a cut is also where more than half of the parts
+  of a frame are 0.1 from the frame before it: from a white
+  picture to a black one the spread of the values is a third apart,
+  under the 0.35 of a cut, since two of its three planes are the
+  same, and the scene ended at its window, with what it held
+  dropped. Not with the scenes of the first reader. A camera that
+  turns fast may make such a cut each half second, which was not
+  measured. Waits for review.
 - **The reader of the pictures has the number 3** (2026-12-19).
   The window and the scene of what is gone before it were written
   under the number 2, the second after builds of the first had
