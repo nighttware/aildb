@@ -1,0 +1,24 @@
+text	why did the shrink wrapper stop during the night	notes/handover.md	line=5
+text	which order is missing cartons and when do they arrive	notes/handover.md	line=14
+text	where is the key of the battery room	notes/handover.md	line=22
+page	how do I stop the compressor in normal use	manuals/compressor.pdf	page=2
+page	how is the oil level of the compressor checked	manuals/compressor.pdf	page=3
+page	at what temperature does the compressor stop with an alarm	manuals/compressor.pdf	page=4
+page	how often is the compressor oil changed	manuals/compressor.pdf	page=5
+cells	how many nitrile gloves are in stock and where	books/stock.xlsx	sheet=Stock,row=4
+cells	price of a forklift battery	books/stock.xlsx	sheet=Stock,row=9
+cells	which supplier delivers hydraulic oil	books/stock.xlsx	sheet=Suppliers,row=6
+cells	lead time of the supplier of gloves	books/stock.xlsx	sheet=Suppliers,row=3
+paragraph	how fast may a forklift drive inside the hall	letters/safety.docx	block=4
+paragraph	what to do with a leaking drum	letters/safety.docx	block=8
+paragraph	where do people gather when there is a fire	letters/safety.docx	block=15
+table	what must be worn in the cold room	letters/safety.docx	table=1,row=3
+table	protective equipment for the battery room	letters/safety.docx	table=1,row=4
+picture	a red circle	pictures/red-circle.png	-
+picture	a blue square	pictures/blue-square.png	-
+picture	a green triangle	pictures/green-triangle.png	-
+picture	a yellow star on a black background	pictures/yellow-star.png	-
+picture	black and white stripes	pictures/zebra-stripes.png	-
+picture	a chessboard pattern	pictures/checkerboard.png	-
+picture	an orange ring	pictures/orange-ring.png	-
+picture	a purple cross	pictures/purple-cross.png	-

@@ -1,0 +1,24 @@
+Screw compressor GA 30: operating manual
+Contents: starting, daily checks, alarms, service intervals.
+---
+Starting and stopping
+Open the outlet valve before the motor is started.
+Press the green button; the compressor loads after ten seconds.
+To stop, press the red button and wait for the unloading to end.
+Never stop the machine with the emergency button in normal use.
+---
+Daily checks
+Drain the condensate from the receiver every morning.
+The oil level is read with the machine stopped for five minutes.
+Its sight glass shows the level between the two marks.
+Look at the pressure gauge: the working pressure is 7.5 bar.
+---
+Alarms
+High outlet temperature: the machine stops at 110 degrees Celsius.
+Clean the oil cooler and check the fan before it is started again.
+Filter clogged: the lamp of the air filter lights at 50 millibar.
+---
+Service intervals
+The oil and its filter are changed every 4000 hours of work.
+The air filter is changed every 2000 hours, sooner in a dusty hall.
+The belts are tensioned again after the first 100 hours.

@@ -697,6 +697,20 @@ kinds of data part, so the data stay as they are.
 
 ## What was checked
 
+`tests/mixed_directory.rs` takes a directory of a text, a PDF file,
+a workbook, a document of Word, a picture of PNG and one of JPEG
+from its files to a result and back to a file, with the executable
+and the engine of the tests, on Linux, Windows and macOS where the
+workflow of a pull request runs it: the directory indexed and
+checked; a query in the words of each file, of which `aildb search
+--text` and the tool of `aildb mcp -d` give the same record, score
+and source, the path written with `/` and the place that of the
+format; a workbook that changed and a picture that went away, of
+which one chunk alone is embedded; and the index compacted, moved
+and left without its directory, of which a search by a vector says
+the five sources and `aildb original` writes the five files with
+their bytes and refuses the one that went away with status 3.
+
 `tests/index_image.rs` indexes pictures of PNG and of JPEG with the
 engine of the tests, whose model of images embeds the words that the
 bytes of a picture have: one record each with the path, the format

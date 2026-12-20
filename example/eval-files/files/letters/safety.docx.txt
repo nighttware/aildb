@@ -1,0 +1,19 @@
+Warehouse safety rules
+# Forklifts
+Only a driver with a valid licence moves a forklift, and the seat belt is fastened before it moves.
+The speed limit inside the hall is 8 kilometres an hour, and the horn is sounded at every crossing of aisles.
+No person is lifted on the forks, with or without a pallet.
+# Chemical storage
+Acids and alkalis are kept in separate cabinets, each over a tray that holds a spill.
+A drum that leaks is put in the overpack drum beside the door and the shift leader is told.
+The safety data sheet of every product is in the red folder at the entrance of the store.
+# Protective equipment
+What is worn in each area is in the table below.
+| Area | Equipment | Replaced
+| Packing hall | Safety shoes and gloves | Every six months
+| Cold room | Thermal jacket and insulated gloves | Every two years
+| Battery room | Face shield, apron and rubber gloves | After any splash
+| Loading dock | High visibility vest and safety shoes | Every year
+# Fire
+The extinguishers are checked on the first Monday of each month.
+The assembly point is the car park in front of gate 2.

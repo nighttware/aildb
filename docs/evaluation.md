@@ -477,6 +477,76 @@ that says an account is locked for 30 minutes
 (`[senha-erp.txt:15-20]`). A name in brackets says where a statement
 was taken from, and not that the passage says it.
 
+## A directory of several formats
+
+`make eval-files MODEL=FILE PROJECTOR=FILE` (`tools/eval-files.sh`)
+asks of a directory that is not of texts alone what a search in
+words finds in it, with a model that embeds images
+([embedding.md](embedding.md#a-model-of-images)). The directory is
+made for the run from `example/eval-files/files`, sources that a
+person reads, by `examples/eval_files.rs` and no other program: a
+note of 23 lines, a manual of five pages as a PDF file, a workbook
+of two sheets, of ten items and of five suppliers, a document of
+Word of four sections with a table of four rows, and eight pictures
+of PNG of 448 by 448 points, each a shape of one colour on white or
+on black. `example/eval-files/queries.tsv` has 24 queries, each with
+the path and the place that answers it: a line of the note, a page,
+a row of a sheet, a block of the document, a row of its table, or a
+picture. The place of a query is the rank, among all the records,
+of the first whose source ([index.md](index.md#the-source-of-a-result))
+is that path and has that place. The index is made with `--lines 6
+--bytes 400`, so that a sheet and a section are several records, and
+with no prefix.
+
+On 2026-12-16, on an Intel Core i7-12700H with 20 threads, on the
+processor (`AILDB_DEVICE=cpu`), at `68b2019`, with
+`Qwen3-VL-Embedding-2B-Q4_K_M.gguf`
+(`feec6d40b22cacd3860863fb2e2fa2c3d20e4842dd6a65f290a3d501ab44ed1e`)
+and `mmproj-Qwen3-VL-Embedding-2B-F16.gguf`
+(`d35b24beca8f743ed2ebd56fb357881b90457d2509fea5521cd71a28378f790a`),
+one run printed:
+
+| | |
+|---|---|
+| the files | 12, of 4829648 bytes together |
+| the records | 30, of which 8 are pictures |
+| the index made | in 36.81 s, with at most 4409404 KiB of memory |
+| the index, with the originals | 5086432 bytes |
+| the index, with `--store off` | 251496 bytes, made in 36.53 s |
+| a query embedded, the model loaded | 199.4 ms at the median |
+| a query searched | 0.041 ms at the median |
+
+| Kind | Queries | First | Within 3 | Mean of 1/place |
+|---|---|---|---|---|
+| a line of the text | 3 | 1 | 3 | 0.667 |
+| a page of the PDF file | 4 | 4 | 4 | 1.000 |
+| a row of a sheet | 4 | 1 | 4 | 0.625 |
+| a paragraph of the document | 3 | 2 | 2 | 0.722 |
+| a row of its table | 2 | 1 | 2 | 0.667 |
+| a picture | 8 | 5 | 7 | 0.762 |
+| all | 24 | 14 | 22 | 0.754 |
+
+Of the ten queries that had not their place first, seven had first
+the record `notes/handover.md:1-4`, the two headings the note begins
+with and no sentence, at scores of 0.28 to 0.60: three queries of a
+picture, two of a sheet and two of the note itself. A chunk of a
+few words that says nothing is near to much with this model; a
+least number of words for a chunk, or the heading kept with the
+lines under it, is to be tried (`docs/TODO.md`). `a yellow star on a
+black background` had its picture tenth, and `what to do with a
+leaking drum` its paragraph sixth, after a page of the manual. Each
+of the eight pictures was the first of the pictures for its words
+but for the star.
+
+The originals are nearly all of that index: the pictures are not
+packed, 602 KiB each, and the index keeps them as they are. The run
+with `--store off` embeds the same records, and takes as long.
+
+Thirty records and 24 queries say that the path works from each
+format to its place, and are no measure of the model: the corpus was
+written for the run, its pictures are drawn shapes, and no query is
+without an answer.
+
 ## What it says
 
 - The places are those of a model of general use on chunks of 40

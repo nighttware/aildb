@@ -1,0 +1,19 @@
+# Stock
+Code	Item	Location	Quantity	Unit price
+A-1001	Saline solution 500 ml	Aisle 3, shelf B	480	1.85
+A-1002	Sterile gauze, box of 100	Aisle 3, shelf C	220	4.10
+A-1003	Nitrile gloves, size M	Aisle 4, shelf A	950	6.75
+A-1004	Surgical masks, box of 50	Aisle 4, shelf B	1300	3.20
+B-2001	Pallet wrap film 23 micron	Aisle 9, floor	64	11.40
+B-2002	Carton box 40x30x20	Aisle 9, shelf A	3100	0.42
+B-2003	Packing tape, brown	Aisle 9, shelf D	410	1.05
+C-3001	Forklift battery 48 V	Battery room	3	2150.00
+C-3002	Hydraulic oil, 20 litre drum	Chemical store	14	58.90
+C-3003	Conveyor belt, 600 mm, per metre	Maintenance cage	35	27.30
+# Suppliers
+Supplier	City	Delivers	Lead time in days
+Medisul	Porto Alegre	Saline, gauze, masks	4
+Luvatex	Joinville	Gloves	7
+Embalar	Curitiba	Film, cartons, tape	3
+Tracbat	Sao Paulo	Forklift batteries	15
+Oleofort	Caxias do Sul	Hydraulic oil	6

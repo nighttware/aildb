@@ -22,6 +22,13 @@
 #                  texts of example/eval-pt and queries in their words,
 #                  in other words, by a code and without an answer; it
 #                  needs a model file and no network
+# make eval-files MODEL=FILE PROJECTOR=FILE [FEATURES=cuda]
+#                  the evaluation of a directory of several formats of
+#                  docs/evaluation.md: the files of example/eval-files,
+#                  a text, a PDF file, a workbook, a document of Word
+#                  and pictures, indexed with a model that embeds
+#                  images and searched in words; it needs the two
+#                  files of such a model and no network
 # make answer MODEL=FILE GENERATOR=FILE LLAMA=PROGRAM [FEATURES=cuda]
 #                  from a search to an answer, of docs/evaluation.md:
 #                  the texts of example/eval-pt searched for the
@@ -89,6 +96,9 @@ eval:
 eval-pt:
 	tools/eval-pt.sh $(MODEL)
 
+eval-files:
+	tools/eval-files.sh $(MODEL) $(PROJECTOR)
+
 answer:
 	tools/answer.sh $(MODEL) $(GENERATOR) $(LLAMA)
 
@@ -116,4 +126,4 @@ image:
 image-check:
 	MODEL=$(MODEL) tools/image-check.sh
 
-.PHONY: all test test-model bench eval eval-pt answer eval-large eval-text parts pdfs dist dist-check image image-check
+.PHONY: all test test-model bench eval eval-pt eval-files answer eval-large eval-text parts pdfs dist dist-check image image-check

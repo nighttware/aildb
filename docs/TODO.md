@@ -67,13 +67,12 @@ own since 2026-12-06; what is left of it is in its `docs/TODO.md`.
 
 ## 9. Measurements and evaluation
 
-- [ ] **v0.4.0** Test a directory with text, PDF, PNG, JPEG, Excel
-  and Word files on Linux, Windows and macOS with the test embedder.
-  Check the returned paths and locations through the CLI and MCP.
-- [ ] **v0.4.0** With a local multimodal model, measure the rank of
-  the expected picture, cell range, paragraph and table for queries
-  in words. Measure indexing time, peak memory, search latency and
-  index size with and without stored originals.
+- [ ] A chunk of a few words that says nothing, as the headings a
+  text begins with, came first for seven of 24 queries of `make
+  eval-files` with Qwen3-VL-Embedding-2B: try a least number of
+  words for a chunk, or the heading kept with the lines under it.
+- [ ] `make eval-files` with photographs, scanned pages and a
+  directory of a size that measures a model, and on a card.
 
 - [ ] The latency target waits for review: a warm search of
   1,000,000 records of 768 dimensions at the 99th percentile within
