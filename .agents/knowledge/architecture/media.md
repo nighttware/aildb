@@ -489,3 +489,12 @@ is added by the commit that first uses it.
   where anything happened. Rejected: the same at a cut, where
   another thing follows and each shot would have a scene more.
   Waits for review.
+- **The reader of the pictures has the number 3** (2026-12-19).
+  The window and the scene of what is gone before it were written
+  under the number 2, the second after builds of the first had
+  made indexes: such an index kept its scenes, with no frame of
+  what was shown briefly, since a run reads the videos again only
+  for a lower number. The number is 3 for the scenes as they are
+  cut now, and a point of the tests, `visual-2`, writes the index
+  of the second reader as `visual-1` does that of the first. No
+  release wrote the number 2.

@@ -94,6 +94,14 @@ pub struct Options {
     pub scene_window_ms: Option<u64>,
 }
 
+/// The number of the older reader of the pictures that a test says
+/// this run reads as, by the point `visual-1` or `visual-2`: the
+/// first cut a scene by the colours of the whole picture, which the
+/// test asks for with no window, and the second at a window alone.
+fn older_visual() -> Option<u64> {
+    (1..audio::VISUAL_VERSION).find(|number| crate::hook::fails(&format!("visual-{number}")))
+}
+
 /// What a run did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -1423,10 +1431,10 @@ pub fn run_with(
     if !decodes {
         readers.remove(audio::VISUAL);
     }
-    // and a test says that it reads them as the first reader of
-    // the pictures did, to make the index of an older executable
-    if decodes && crate::hook::fails("visual-1") {
-        readers.insert(audio::VISUAL.to_string(), 1);
+    // and a test says that it reads them as an older reader of the
+    // pictures did, to make the index of an older executable
+    if decodes && let Some(number) = older_visual() {
+        readers.insert(audio::VISUAL.to_string(), number);
     }
     // an index with a model of images that was written by an
     // executable that decodes none has the scenes of no video: the
@@ -2153,6 +2161,12 @@ pub fn run_with(
                                 window_ms: Some(window),
                                 ..scene::Policy::default()
                             },
+                        };
+                        // a test says that the scenes are those of
+                        // the second reader of the pictures
+                        let policy = scene::Policy {
+                            brief: policy.brief && older_visual() != Some(2),
+                            ..policy
                         };
                         let stop = options.stop.as_deref();
                         let whole = scene::scenes_by(&mut film, policy, stop, &mut |scene| {

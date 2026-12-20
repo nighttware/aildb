@@ -435,7 +435,12 @@ detector, and a run hears its recordings and its videos again.
   makes, record for record with its place, with what is said of
   the files that are not read whole and the bytes that are kept;
   a third reads nothing; and a run that is told to end while it
-  makes the scenes again is finished by the next.
+  makes the scenes again is finished by the next. And an index
+  that is written as the second reader wrote it, with the window
+  and no scene of a square that is gone before it: the next run
+  makes the scenes of its videos again, as many as a run on a new
+  directory has, hears nothing, and leaves that index; a third
+  embeds nothing.
 - `tools/media-fixtures.sh` wrote the files of `tests/media` with
   ffmpeg, which no test needs. FFmpeg is what the reader is
   compared with, and is not a part of aildb.

@@ -70,11 +70,13 @@ pub const VERSION: u64 = 2;
 /// that does not name it has the scenes of no video, whatever model
 /// it has, and its videos are read for them; and one of the number
 /// 1 has one frame of a shot however much changes in it, and the
-/// frames of a video that is shown turned as they are stored: its
+/// frames of a video that is shown turned as they are stored, and
+/// one of the number 2 no frame of what a video shows for less than
+/// a window, or from within its last window to its end: its
 /// videos are read for their scenes again, and what is said in them
 /// is not heard again.
 pub const VISUAL: &str = "visual";
-pub const VISUAL_VERSION: u64 = 2;
+pub const VISUAL_VERSION: u64 = 3;
 
 /// What `Sound::open` says of a file that has no sound, which is
 /// no part of it that is not read.
