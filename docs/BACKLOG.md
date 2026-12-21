@@ -792,6 +792,14 @@ What is done, under the step of `TODO.md` it was an item of.
   archives that the workflow built for the tag, each with its
   `.sha256`, in the release of that tag (2026-12-15).
   aildb-desktop 0.1.2 names the engine by that tag.
+- [x] The release of 0.4.0, which indexes workbooks of Excel,
+  documents of Word, pictures, recordings and videos, says the
+  source of a result and keeps the original of each file: the pull
+  requests 62 to 69 merged into `main`, the tag `v0.4.0` on the last
+  merge, `a60a2b0`, and the five archives that the workflow built
+  for that merge, each with its `.sha256`, in the release of that
+  tag (2026-12-20). aildb-desktop 0.2.0 names the engine by that
+  tag.
 - [x] A video read for its frames from the bytes that an index
   keeps of it, from a file that is open, and up to where it is told
   to end (2026-12-19): `Video::kept`, `Video::of`,
