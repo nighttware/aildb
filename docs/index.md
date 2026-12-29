@@ -989,6 +989,28 @@ bytes than those the index was made with, too, and `aildb index`
 makes the index again. `aildb search DIRECTORY -x NUMBERS` searches the same file by
 a vector.
 
+## A search by image
+
+```
+aildb search DIRECTORY --image FILE [--stale] [--gpu-layers N] [--device NAME] [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--min-score SCORE] [--data]
+```
+
+`FILE` is a picture of PNG or of JPEG. The file is read first, up
+to 64 MiB: one that cannot be read ends the command with status 4
+before the index is refreshed or the model is loaded, and one of
+more bytes than that, or whose bytes cannot be read as a PNG or
+JPEG picture within the limits of [a picture](#a-picture), ends it
+with status 3.
+
+The index is refreshed unless `--stale` is given, as for `--text`,
+and the picture is embedded by the model of the index with its
+projector and its `--image-tokens` (`Texts::query_image`), so the
+query lies in the same space as the pictures of the index. An index
+whose model was given no projector ends the search with status 7.
+`--image` is mutually exclusive with `--text`, `-q` and `-x`.
+Filters (`-f path^=equipment/`, `-f language=jpeg`), `-k` and
+`--min-score` work as in any search.
+
 ## The source of a result
 
 A result of a search of the index of a directory says where its
@@ -1435,8 +1457,9 @@ the place of one when the file before it is published.
 `tests/index_state.rs` are of the cut, of the files that are taken
 (a walk, links, a work tree of git made by the test, names beyond
 ASCII and a path of more than 260 bytes) and of the two sections.
-`tests/cli_index.rs` and `tests/cli_search_text.rs` run the two
-commands with the engine of the tests, and `tests/kill_index.rs` ends
+`tests/cli_index.rs`, `tests/cli_search_text.rs` and
+`tests/cli_search_image.rs` run the commands with the engine of the
+tests, and `tests/kill_index.rs` ends
 a run at the stop points of a publication and after a part was
 published.
 

@@ -1005,3 +1005,11 @@ refused by the command itself.
   loading it whole into memory. Rejected: a separate struct for
   image queries, which would load the model a second time beside
   `Texts`. Waits for review.
+- **`aildb search DIRECTORY --image FILE`.** Mutually exclusive
+  with `--text`, `-q` and `-x`, and takes `--stale`, `--gpu-layers`
+  and `--device` like `--text`. Reads the picture file with
+  `read_picture` before refreshing or loading the model so a
+  missing or oversized file fails immediately. Rejected: combining
+  `--image` and `--text` in one command before evaluating how a
+  multimodal prompt affects image-to-image scores. Waits for
+  review.
