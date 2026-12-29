@@ -2576,4 +2576,55 @@ impl Texts {
             )),
         }
     }
+
+    /// The vector of a query that is a picture of PNG or of JPEG,
+    /// embedded by the model of the index with its projector and its
+    /// `image_tokens`. Refuses an index whose model embeds no image
+    /// (`Error::Embedding`), and bytes that are no picture of PNG or
+    /// of JPEG or exceed the limits of a picture (`Error::Image`).
+    pub fn query_image(&mut self, bytes: &[u8]) -> Result<Vec<f32>> {
+        if !self.config.images() {
+            return Err(Error::Embedding(
+                "this index has no model of images: index it with --projector".into(),
+            ));
+        }
+        if bytes.len() as u64 > extract::MAX_PICTURE {
+            return Err(Error::Image(format!(
+                "the picture has {} bytes, and at most {} are read",
+                bytes.len(),
+                extract::MAX_PICTURE
+            )));
+        }
+        let size = picture::size(bytes).map_err(Error::Image)?;
+        picture::within(size).map_err(Error::Image)?;
+        let mut got = self.engine.embed_images(&[bytes])?;
+        match got.pop() {
+            Some(v) if got.is_empty() => Ok(v),
+            _ => Err(Error::Embedding(
+                "the engine gave other vectors than it was asked for".into(),
+            )),
+        }
+    }
+}
+
+/// The bytes of a picture file to pass to `Texts::query_image`, read
+/// up to `extract::MAX_PICTURE`: a file that cannot be read is
+/// `Error::Io` and one of more bytes than that is `Error::Image`,
+/// without reading the rest of it into memory.
+pub fn read_picture(path: &Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|e| Error::io(format!("cannot read {}", path.display()), e))?;
+    let mut bytes = Vec::new();
+    file.take(extract::MAX_PICTURE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::io(format!("cannot read {}", path.display()), e))?;
+    if bytes.len() as u64 > extract::MAX_PICTURE {
+        return Err(Error::Image(format!(
+            "{}: it has more than {} bytes, where at most so many are read of a picture",
+            path.display(),
+            extract::MAX_PICTURE
+        )));
+    }
+    Ok(bytes)
 }

@@ -1137,6 +1137,12 @@ refused with status 2, and an index of a model of texts keep
 another number without a record made again. `tests/index_state.rs`
 has a configuration of 576 written without the number and read as
 one, and `tests/cli_index.rs` the option of the command.
+`tests/index_image.rs` also checks `Texts::query_image` and
+`index::read_picture`: a query picture of PNG or of JPEG finds a
+similar picture of the index, non-picture bytes, corrupt bytes,
+dimensions outside the bounds and files over the size limit end
+with status 3, a missing file ends with status 4, and an index
+without a model of images ends with status 7.
 
 On 2026-12-15, on an Intel Core i7-12700H with 20 threads and
 `--device cpu`, the executable of `cargo build --release` of the

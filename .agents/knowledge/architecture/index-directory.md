@@ -1,6 +1,6 @@
 ---
 title: The index of a directory
-last-verified: 2026-12-16
+last-verified: 2026-12-29
 sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs
 status: current
 ---
@@ -988,3 +988,20 @@ refused by the command itself.
   of which half is its own text has room for a row, and the
   documents say "more than half" now. `tests/index_docx.rs` has the
   two lengths side by side. Waits for review.
+
+## A query that is a picture (2026-12-29)
+
+- **`Texts::query_image` and `index::read_picture`.** A program
+  that already holds `Texts` open for an indexed directory can
+  embed a PNG or JPEG query picture with the index's model,
+  projector and `image_tokens`, using the same `embed_images`
+  prompt that indexed the directory's pictures so image-to-image
+  similarity stays symmetric. Before calling the engine it checks
+  `config.images()` (`Error::Embedding`, status 7 when the index
+  has no projector) and enforces the same bounds as indexing
+  (`MAX_PICTURE`, `picture::size`, `picture::within`, returning
+  `Error::Image`, status 3). `index::read_picture` reads at most
+  `MAX_PICTURE + 1` bytes so an oversized file is refused without
+  loading it whole into memory. Rejected: a separate struct for
+  image queries, which would load the model a second time beside
+  `Texts`. Waits for review.
