@@ -92,9 +92,9 @@ fn refresh_directory(args: &Args) -> Result<()> {
     Ok(())
 }
 
-/// The vector of a query in words, from the engine of the index of
+/// The vector of a query in words and the verified index snapshot of
 /// the directory, which is refreshed first.
-fn words(args: &Args, text: &str) -> Result<Vec<f32>> {
+fn words(args: &Args, text: &str) -> Result<(Vec<f32>, Index)> {
     let dir = args.file;
     if !dir.is_dir() {
         return Err(Error::Usage(format!(
@@ -103,13 +103,13 @@ fn words(args: &Args, text: &str) -> Result<Vec<f32>> {
         )));
     }
     refresh_directory(args)?;
-    aildb::index::Texts::open(dir, &args.engine)?.query(text)
+    aildb::index::Texts::open(dir, &args.engine)?.query_with_index(dir, text)
 }
 
-/// The vector of a query picture, from the engine of the index of
+/// The vector of a query picture and the verified index snapshot of
 /// the directory, which is refreshed first. The picture file is read
 /// before the index is refreshed or the model is loaded.
-fn picture(args: &Args, path: &Path) -> Result<Vec<f32>> {
+fn picture(args: &Args, path: &Path) -> Result<(Vec<f32>, Index)> {
     let dir = args.file;
     if !dir.is_dir() {
         return Err(Error::Usage(format!(
@@ -120,7 +120,7 @@ fn picture(args: &Args, path: &Path) -> Result<Vec<f32>> {
     let bytes = aildb::index::read_picture(path)?;
     refresh_directory(args)?;
     aildb::index::Texts::open(dir, &args.engine)?
-        .query_image(&bytes)
+        .query_image_with_index(dir, &bytes)
         .map_err(|e| match e {
             Error::Image(why) => Error::Image(format!("{}: {why}", path.display())),
             other => other,
@@ -142,18 +142,20 @@ pub fn run(args: &Args, out: &mut dyn Write) -> Result<()> {
                 .into(),
         ));
     }
-    let (vector, file) = match (args.text, args.image) {
-        (Some(text), None) => (words(args, text)?, aildb::index::index_path(args.file)),
-        (None, Some(path)) => (picture(args, path)?, aildb::index::index_path(args.file)),
-        (None, None) if args.file.is_dir() => (vector(args)?, aildb::index::index_path(args.file)),
-        (None, None) => (vector(args)?, args.file.to_path_buf()),
+    let (vector, index) = match (args.text, args.image) {
+        (Some(text), None) => words(args, text)?,
+        (None, Some(path)) => picture(args, path)?,
+        (None, None) if args.file.is_dir() => (
+            vector(args)?,
+            Index::open(&aildb::index::index_path(args.file))?,
+        ),
+        (None, None) => (vector(args)?, Index::open(args.file)?),
         (Some(_), Some(_)) => {
             return Err(Error::Usage(
                 "--text and --image cannot be given together".into(),
             ));
         }
     };
-    let index = Index::open(&file)?;
     let hits = search(
         &index,
         &Query {

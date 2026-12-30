@@ -1004,8 +1004,13 @@ with status 3.
 
 The index is refreshed unless `--stale` is given, as for `--text`,
 and the picture is embedded by the model of the index with its
-projector and its `--image-tokens` (`Texts::query_image`), so the
-query lies in the same space as the pictures of the index. An index
+projector and its `--image-tokens` (`Texts::query_image_with_index`),
+so the query lies in the same space as the pictures of the index.
+Before scoring, the opened root's configuration is checked against
+the model, projector and `image_tokens` that embedded the query: a
+concurrent rebuild with another model or incompatible picture
+settings ends the search with status 3 instead of silently scoring
+records from another vector space. An index
 whose model was given no projector ends the search with status 7.
 `--image` is mutually exclusive with `--text`, `-q` and `-x`.
 Filters (`-f path^=equipment/`, `-f language=jpeg`), `-k` and
@@ -1457,8 +1462,9 @@ the place of one when the file before it is published.
 `tests/index_state.rs` are of the cut, of the files that are taken
 (a walk, links, a work tree of git made by the test, names beyond
 ASCII and a path of more than 260 bytes) and of the two sections.
-`tests/cli_index.rs`, `tests/cli_search_text.rs` and
-`tests/cli_search_image.rs` run the commands with the engine of the
+`tests/cli_index.rs`, `tests/cli_search_text.rs`,
+`tests/cli_search_image.rs` and `tests/index_query_race.rs` run the
+commands and concurrent-rebuild checks with the engine of the
 tests, and `tests/kill_index.rs` ends
 a run at the stop points of a publication and after a part was
 published.

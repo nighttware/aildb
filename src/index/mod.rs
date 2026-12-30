@@ -2605,6 +2605,49 @@ impl Texts {
             )),
         }
     }
+
+    /// Open the index of `dir` for scoring a vector that this `Texts`
+    /// just embedded, verifying that the opened root's configuration
+    /// still matches the embedding model, projector and picture token
+    /// settings used to compute the vector. A concurrent rebuild with
+    /// another model, projector or `image_tokens` is refused instead
+    /// of silently scoring records from another vector space.
+    pub fn open_matching(&self, dir: &Path) -> Result<Index> {
+        let path = index_path(dir);
+        let index = Index::open(&path)?;
+        let (current, _) = state(&index.root().sections, &path)?;
+        if current.model_sha256 != self.config.model_sha256
+            || current.images() != self.config.images()
+            || (self.config.images() && current.image_tokens != self.config.image_tokens)
+        {
+            return Err(Error::invalid(
+                "the index was rebuilt with another model while the query was embedded: run the search again",
+            ));
+        }
+        Ok(index)
+    }
+
+    /// Embed a query in words and open the matching index snapshot of
+    /// `dir` for scoring.
+    pub fn query_with_index(&mut self, dir: &Path, text: &str) -> Result<(Vec<f32>, Index)> {
+        let vector = self.query(text)?;
+        crate::hook::stop("after-query-embed");
+        let index = self.open_matching(dir)?;
+        Ok((vector, index))
+    }
+
+    /// Embed a query picture and open the matching index snapshot of
+    /// `dir` for scoring.
+    pub fn query_image_with_index(
+        &mut self,
+        dir: &Path,
+        bytes: &[u8],
+    ) -> Result<(Vec<f32>, Index)> {
+        let vector = self.query_image(bytes)?;
+        crate::hook::stop("after-query-embed");
+        let index = self.open_matching(dir)?;
+        Ok((vector, index))
+    }
 }
 
 /// The bytes of a picture file to pass to `Texts::query_image`, read
