@@ -7,7 +7,7 @@ and prints, and how it ends.
 aildb build FILE -r RECORDS [-v VECTORS] [-d N] [-m MEASURE] [--int8] [-g [N]]
 aildb search FILE (-q QUERY | -x NUMBERS) [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--no-int8] [--data]
 aildb index DIRECTORY [-m MODEL] [OPTIONS]
-aildb search DIRECTORY --text WORDS [--stale] [OPTIONS]
+aildb search DIRECTORY (--text WORDS | --image FILE) [--stale] [OPTIONS]
 aildb mcp (-d DIRECTORY | -s FILE [-m MODEL]) [OPTIONS]
 aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [--projector FILE] [--image-tokens N] [--image FILE]... [TEXT]...
 aildb devices
@@ -109,10 +109,11 @@ prints the nearest, nearest first.
 | `--data` | print the data of each record |
 | `--min-score SCORE` | print only the records of at least this score, for an index of the cosine or of the product ([A least score](#a-least-score)) |
 
-One of `-q` and `-x` is given, or `--text WORDS` for a directory that
-`aildb index` indexed ([index.md](index.md#a-search-by-text)). `FILE`
-may be such a directory for a query that is a vector too. A line of
-the result:
+One of `-q` and `-x` is given, or `--text WORDS` or `--image FILE`
+for a directory that `aildb index` indexed
+([index.md](index.md#a-search-by-text),
+[index.md](index.md#a-search-by-image)). `FILE` may be such a
+directory for a query that is a vector too. A line of the result:
 
 ```
 {"rank":1,"score":0.8731268,"name":"src/store/reader.rs","fields":{"end":80,"lang":"rust","start":41},"data":"..."}

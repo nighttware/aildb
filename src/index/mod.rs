@@ -2576,4 +2576,117 @@ impl Texts {
             )),
         }
     }
+
+    /// The vector of a query that is a picture of PNG or of JPEG,
+    /// embedded by the model of the index with its projector and its
+    /// `image_tokens`. Refuses an index whose model embeds no image
+    /// (`Error::Embedding`), and bytes that are no picture of PNG or
+    /// of JPEG or exceed the limits of a picture (`Error::Image`).
+    pub fn query_image(&mut self, bytes: &[u8]) -> Result<Vec<f32>> {
+        if !self.config.images() {
+            return Err(Error::Embedding(
+                "this index has no model of images: index it with --projector".into(),
+            ));
+        }
+        if bytes.len() as u64 > extract::MAX_PICTURE {
+            return Err(Error::Image(format!(
+                "the picture has {} bytes, and at most {} are read",
+                bytes.len(),
+                extract::MAX_PICTURE
+            )));
+        }
+        let size = picture::size(bytes).map_err(Error::Image)?;
+        picture::within(size).map_err(Error::Image)?;
+        let mut got = self.engine.embed_images(&[bytes])?;
+        match got.pop() {
+            Some(v) if got.is_empty() => Ok(v),
+            _ => Err(Error::Embedding(
+                "the engine gave other vectors than it was asked for".into(),
+            )),
+        }
+    }
+
+    /// Open the index of `dir` for scoring a text query vector that
+    /// this `Texts` just embedded, verifying that the opened root's
+    /// configuration still matches the model, projector, picture token
+    /// settings and text prefixes used to compute the vector.
+    pub fn open_matching(&self, dir: &Path) -> Result<Index> {
+        self.open_matching_kind(dir, true)
+    }
+
+    /// Open the index of `dir` for scoring a picture query vector that
+    /// this `Texts` just embedded, verifying that the opened root's
+    /// configuration still matches the model, projector and picture
+    /// token settings. Text prefixes are not checked because image
+    /// queries do not use them.
+    pub fn open_matching_image(&self, dir: &Path) -> Result<Index> {
+        self.open_matching_kind(dir, false)
+    }
+
+    fn open_matching_kind(&self, dir: &Path, check_prefixes: bool) -> Result<Index> {
+        let path = index_path(dir);
+        let index = Index::open(&path)?;
+        let (current, _) = state(&index.root().sections, &path)?;
+        if current.model_sha256 != self.config.model_sha256
+            || current.images() != self.config.images()
+            || (self.config.images() && current.image_tokens != self.config.image_tokens)
+        {
+            return Err(Error::invalid(
+                "the index was rebuilt with another model while the query was embedded: run the search again",
+            ));
+        }
+        if check_prefixes
+            && (current.query_prefix != self.config.query_prefix
+                || current.document_prefix != self.config.document_prefix)
+        {
+            return Err(Error::invalid(
+                "the index was rebuilt with another prefix while the query was embedded: run the search again",
+            ));
+        }
+        Ok(index)
+    }
+
+    /// Embed a query in words and open the matching index snapshot of
+    /// `dir` for scoring.
+    pub fn query_with_index(&mut self, dir: &Path, text: &str) -> Result<(Vec<f32>, Index)> {
+        let vector = self.query(text)?;
+        crate::hook::stop("after-query-embed");
+        let index = self.open_matching(dir)?;
+        Ok((vector, index))
+    }
+
+    /// Embed a query picture and open the matching index snapshot of
+    /// `dir` for scoring.
+    pub fn query_image_with_index(
+        &mut self,
+        dir: &Path,
+        bytes: &[u8],
+    ) -> Result<(Vec<f32>, Index)> {
+        let vector = self.query_image(bytes)?;
+        crate::hook::stop("after-query-embed");
+        let index = self.open_matching_image(dir)?;
+        Ok((vector, index))
+    }
+}
+
+/// The bytes of a picture file to pass to `Texts::query_image`, read
+/// up to `extract::MAX_PICTURE`: a file that cannot be read is
+/// `Error::Io` and one of more bytes than that is `Error::Image`,
+/// without reading the rest of it into memory.
+pub fn read_picture(path: &Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|e| Error::io(format!("cannot read {}", path.display()), e))?;
+    let mut bytes = Vec::new();
+    file.take(extract::MAX_PICTURE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::io(format!("cannot read {}", path.display()), e))?;
+    if bytes.len() as u64 > extract::MAX_PICTURE {
+        return Err(Error::Image(format!(
+            "{}: it has more than {} bytes, where at most so many are read of a picture",
+            path.display(),
+            extract::MAX_PICTURE
+        )));
+    }
+    Ok(bytes)
 }

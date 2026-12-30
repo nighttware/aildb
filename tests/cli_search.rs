@@ -253,7 +253,7 @@ fn queries_that_are_refused() {
         (
             &[],
             2,
-            "a search needs a query: -q FILE, -x NUMBERS or --text WORDS",
+            "a search needs a query: -q FILE, -x NUMBERS, --text WORDS or --image FILE",
         ),
         (
             &["-q", odd.to_str().unwrap()],

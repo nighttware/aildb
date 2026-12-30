@@ -972,9 +972,13 @@ aildb search DIRECTORY --text WORDS [--stale] [--gpu-layers N] [--device NAME] [
 
 The index is refreshed as `aildb index DIRECTORY` does it, the words
 are embedded by the model of the index with the prefix of a query
-before them, and the result is that of `aildb search`
-([usage.md](usage.md#search)), with `--data` the text of each chunk.
-The filters are of the fields above: `-f language=rust`,
+before them (`Texts::query_with_index`), and the result is that of
+`aildb search` ([usage.md](usage.md#search)), with `--data` the text
+of each chunk. Before scoring, the opened root's configuration is
+checked against the model, projector, `image_tokens` and text
+prefixes (`document_prefix` and `query_prefix`) that embedded the
+query: a concurrent rebuild with another model or prefix ends the
+search with status 3. The filters are of the fields above: `-f language=rust`,
 `-f path^=src/`.
 
 `--stale` searches the index as it is. Without it, if another run
@@ -988,6 +992,33 @@ search with status 3; a model file or a projector that has other
 bytes than those the index was made with, too, and `aildb index`
 makes the index again. `aildb search DIRECTORY -x NUMBERS` searches the same file by
 a vector.
+
+## A search by image
+
+```
+aildb search DIRECTORY --image FILE [--stale] [--gpu-layers N] [--device NAME] [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--min-score SCORE] [--data]
+```
+
+`FILE` is a picture of PNG or of JPEG. The file is read first, up
+to 64 MiB: one that cannot be read ends the command with status 4
+before the index is refreshed or the model is loaded, and one of
+more bytes than that, or whose bytes cannot be read as a PNG or
+JPEG picture within the limits of [a picture](#a-picture), ends it
+with status 3.
+
+The index is refreshed unless `--stale` is given, as for `--text`,
+and the picture is embedded by the model of the index with its
+projector and its `--image-tokens` (`Texts::query_image_with_index`),
+so the query lies in the same space as the pictures of the index.
+Before scoring, the opened root's configuration is checked against
+the model, projector and `image_tokens` that embedded the query: a
+concurrent rebuild with another model or incompatible picture
+settings ends the search with status 3 instead of silently scoring
+records from another vector space. An index
+whose model was given no projector ends the search with status 7.
+`--image` is mutually exclusive with `--text`, `-q` and `-x`.
+Filters (`-f path^=equipment/`, `-f language=jpeg`), `-k` and
+`--min-score` work as in any search.
 
 ## The source of a result
 
@@ -1137,6 +1168,12 @@ refused with status 2, and an index of a model of texts keep
 another number without a record made again. `tests/index_state.rs`
 has a configuration of 576 written without the number and read as
 one, and `tests/cli_index.rs` the option of the command.
+`tests/index_image.rs` also checks `Texts::query_image` and
+`index::read_picture`: a query picture of PNG or of JPEG finds a
+similar picture of the index, non-picture bytes, corrupt bytes,
+dimensions outside the bounds and files over the size limit end
+with status 3, a missing file ends with status 4, and an index
+without a model of images ends with status 7.
 
 On 2026-12-15, on an Intel Core i7-12700H with 20 threads and
 `--device cpu`, the executable of `cargo build --release` of the
@@ -1429,8 +1466,10 @@ the place of one when the file before it is published.
 `tests/index_state.rs` are of the cut, of the files that are taken
 (a walk, links, a work tree of git made by the test, names beyond
 ASCII and a path of more than 260 bytes) and of the two sections.
-`tests/cli_index.rs` and `tests/cli_search_text.rs` run the two
-commands with the engine of the tests, and `tests/kill_index.rs` ends
+`tests/cli_index.rs`, `tests/cli_search_text.rs`,
+`tests/cli_search_image.rs` and `tests/index_query_race.rs` run the
+commands and concurrent-rebuild checks with the engine of the
+tests, and `tests/kill_index.rs` ends
 a run at the stop points of a publication and after a part was
 published.
 

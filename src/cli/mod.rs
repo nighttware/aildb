@@ -109,13 +109,19 @@ enum Command {
         values: Option<String>,
         /// The query in words, for a directory that was indexed: the
         /// index is refreshed and its model embeds the words
-        #[arg(long, value_name = "WORDS", conflicts_with_all = ["query", "values"])]
+        #[arg(long, value_name = "WORDS", conflicts_with_all = ["query", "values", "image"])]
         text: Option<String>,
-        /// With --text, search the index as it is, without a refresh
+        /// The query as a picture of PNG or of JPEG, for a directory
+        /// that was indexed with a model of images: the index is
+        /// refreshed and its model embeds the picture
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["query", "values", "text"])]
+        image: Option<PathBuf>,
+        /// With --text or --image, search the index as it is, without
+        /// a refresh
         #[arg(long)]
         stale: bool,
-        /// With --text, the layers of the model that go to a graphics
-        /// card
+        /// With --text or --image, the layers of the model that go to
+        /// a graphics card
         #[arg(long, value_name = "N")]
         gpu_layers: Option<u32>,
         /// The device the model is computed on, a name of `aildb
@@ -345,6 +351,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             query,
             values,
             text,
+            image,
             stale,
             gpu_layers,
             device,
@@ -362,6 +369,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                 query: query.as_deref(),
                 values: values.as_deref(),
                 text: text.as_deref(),
+                image: image.as_deref(),
                 stale,
                 engine: aildb::embed::Options {
                     threads,

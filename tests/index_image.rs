@@ -842,3 +842,115 @@ fn the_most_tokens_of_a_picture_are_of_the_configuration() {
     assert_eq!((kept.rebuilt, kept.embedded), (false, 0));
     assert_eq!(tokens(&texts_dir), 256);
 }
+
+#[test]
+fn a_picture_query_finds_similar_pictures_and_refuses_bad_input() {
+    use aildb::index::read_picture;
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir_all(dir.join("equipment")).unwrap();
+    let pump = picture(png_head(640, 480), "centrifugal pump steel flange");
+    let valve = picture(
+        common::jpeg_begun(800, 600, 0xC0, 8),
+        "brass gate valve wheel",
+    );
+    std::fs::write(dir.join("equipment/pump.png"), &pump).unwrap();
+    std::fs::write(dir.join("equipment/valve.jpg"), &valve).unwrap();
+    std::fs::write(dir.join("notes.txt"), b"annual maintenance schedule\n").unwrap();
+
+    run(&dir, &options("fake-images:64"), &mut |_| {}).unwrap();
+
+    // a different picture that shares visual features finds the
+    // matching equipment picture first
+    let mut texts = Texts::open(&dir, &Default::default()).unwrap();
+    let query_png = picture(png_head(320, 240), "centrifugal pump flange angle");
+    let vector = texts.query_image(&query_png).unwrap();
+    let index = Index::open(&dir.join(".aildb")).unwrap();
+    let hits = search(
+        &index,
+        &Query {
+            vector: &vector,
+            limit: 1,
+            filters: &[],
+            integers: false,
+            probes: None,
+            recall: None,
+            threads: 0,
+        },
+    )
+    .unwrap();
+    let s = &index.segments()[hits[0].segment];
+    assert_eq!(
+        index
+            .records(s)
+            .unwrap()
+            .get(hits[0].record as usize)
+            .unwrap()
+            .name,
+        "equipment/pump.png"
+    );
+
+    let query_jpg = picture(
+        common::jpeg_begun(400, 300, 0xC0, 8),
+        "brass valve wheel closeup",
+    );
+    let vector = texts.query_image(&query_jpg).unwrap();
+    let hits = search(
+        &index,
+        &Query {
+            vector: &vector,
+            limit: 1,
+            filters: &[],
+            integers: false,
+            probes: None,
+            recall: None,
+            threads: 0,
+        },
+    )
+    .unwrap();
+    let s = &index.segments()[hits[0].segment];
+    assert_eq!(
+        index
+            .records(s)
+            .unwrap()
+            .get(hits[0].record as usize)
+            .unwrap()
+            .name,
+        "equipment/valve.jpg"
+    );
+
+    // bad picture bytes are refused as Error::Image (status 3)
+    for bad in [
+        b"not a picture at all".as_slice(),
+        &png_head(0, 100),
+        &png_head(70000, 70000),
+        &picture(png_head(64, 64), "unreadable-picture"),
+    ] {
+        let err = texts.query_image(bad).unwrap_err();
+        assert_eq!(err.status(), 3, "{err}");
+    }
+
+    // read_picture reads valid files, refuses missing files with
+    // status 4, and refuses files over MAX_PICTURE with status 3
+    let on_disk = top.path().join("query.png");
+    std::fs::write(&on_disk, &query_png).unwrap();
+    assert_eq!(read_picture(&on_disk).unwrap(), query_png);
+    let missing = read_picture(&top.path().join("none.png")).unwrap_err();
+    assert_eq!(missing.status(), 4, "{missing}");
+    let huge = top.path().join("huge.png");
+    let f = std::fs::File::create(&huge).unwrap();
+    f.set_len(aildb::index::extract::MAX_PICTURE + 1).unwrap();
+    drop(f);
+    let too_big = read_picture(&huge).unwrap_err();
+    assert_eq!(too_big.status(), 3, "{too_big}");
+
+    // an index without a model of images refuses query_image with
+    // status 7
+    let text_only = top.path().join("text_only");
+    std::fs::create_dir_all(&text_only).unwrap();
+    std::fs::write(text_only.join("a.txt"), b"hello world\n").unwrap();
+    run(&text_only, &options("fake:32"), &mut |_| {}).unwrap();
+    let mut texts_only = Texts::open(&text_only, &Default::default()).unwrap();
+    let err = texts_only.query_image(&query_png).unwrap_err();
+    assert_eq!(err.status(), 7, "{err}");
+}

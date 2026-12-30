@@ -850,3 +850,15 @@ What is done, under the step of `TODO.md` it was an item of.
   (`docs/index.md`, `tests/index_seen_later.rs`).
 - [x] `release.yml` runs for a merge into `main`, for a tag and by
   hand, and for no pull request (2026-12-19, `docs/install.md`).
+- [x] Query an indexed directory by a picture in the library
+  (2026-12-29): `Texts::query_image` embeds a PNG or JPEG picture
+  with the index's model, projector and `image_tokens` after
+  checking the picture size and header bounds, and
+  `index::read_picture` reads a picture file up to `MAX_PICTURE`
+  (`docs/index.md`, `tests/index_image.rs`).
+- [x] Search an indexed directory by a picture on the command line
+  (2026-12-29): `aildb search DIRECTORY --image FILE` reads the
+  picture before refreshing or loading the model, embeds it with
+  the index's multimodal model and supports all search options
+  including `-f`, `-k`, `--min-score` and `--stale`
+  (`docs/usage.md`, `docs/index.md`, `tests/cli_search_image.rs`).
