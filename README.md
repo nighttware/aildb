@@ -4,8 +4,6 @@ A local, file-based vector database in one executable. It turns data into embedd
 
 It is a command line, a server of the Model Context Protocol and a library for a program in Rust, for Linux, Windows and macOS. Its desktop client is a program of its own, [aildb-desktop](https://github.com/nighttware/aildb-desktop).
 
-Since its version 0.3.0 aildb is written in Rust. The versions before it were written in [AIL](https://github.com/CristianosLeite/ail), and their sources are in the history of this repository, at the tag `v0.2.3`; their files are not read: the file format and the interface were designed again.
-
 ## A directory, searched in words
 
 After the first command, which names the model once, a directory is searched in words and its index follows the files by itself, with no service and no watcher:
