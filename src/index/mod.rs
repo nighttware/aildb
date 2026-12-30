@@ -2606,13 +2606,24 @@ impl Texts {
         }
     }
 
-    /// Open the index of `dir` for scoring a vector that this `Texts`
-    /// just embedded, verifying that the opened root's configuration
-    /// still matches the embedding model, projector and picture token
-    /// settings used to compute the vector. A concurrent rebuild with
-    /// another model, projector or `image_tokens` is refused instead
-    /// of silently scoring records from another vector space.
+    /// Open the index of `dir` for scoring a text query vector that
+    /// this `Texts` just embedded, verifying that the opened root's
+    /// configuration still matches the model, projector, picture token
+    /// settings and text prefixes used to compute the vector.
     pub fn open_matching(&self, dir: &Path) -> Result<Index> {
+        self.open_matching_kind(dir, true)
+    }
+
+    /// Open the index of `dir` for scoring a picture query vector that
+    /// this `Texts` just embedded, verifying that the opened root's
+    /// configuration still matches the model, projector and picture
+    /// token settings. Text prefixes are not checked because image
+    /// queries do not use them.
+    pub fn open_matching_image(&self, dir: &Path) -> Result<Index> {
+        self.open_matching_kind(dir, false)
+    }
+
+    fn open_matching_kind(&self, dir: &Path, check_prefixes: bool) -> Result<Index> {
         let path = index_path(dir);
         let index = Index::open(&path)?;
         let (current, _) = state(&index.root().sections, &path)?;
@@ -2622,6 +2633,14 @@ impl Texts {
         {
             return Err(Error::invalid(
                 "the index was rebuilt with another model while the query was embedded: run the search again",
+            ));
+        }
+        if check_prefixes
+            && (current.query_prefix != self.config.query_prefix
+                || current.document_prefix != self.config.document_prefix)
+        {
+            return Err(Error::invalid(
+                "the index was rebuilt with another prefix while the query was embedded: run the search again",
             ));
         }
         Ok(index)
@@ -2645,7 +2664,7 @@ impl Texts {
     ) -> Result<(Vec<f32>, Index)> {
         let vector = self.query_image(bytes)?;
         crate::hook::stop("after-query-embed");
-        let index = self.open_matching(dir)?;
+        let index = self.open_matching_image(dir)?;
         Ok((vector, index))
     }
 }

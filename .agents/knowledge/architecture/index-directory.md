@@ -1014,12 +1014,15 @@ refused by the command itself.
   multimodal prompt affects image-to-image scores. Waits for
   review.
 - **Verify the scored root's configuration after embedding**
-  (2026-12-29). `Texts::open_matching`, `Texts::query_with_index`
-  and `Texts::query_image_with_index` check that the `Index` opened
-  for scoring still matches the `model_sha256`, `images()` and
-  `image_tokens` of the `Texts` that embedded the query, returning
-  `Error::Invalid` (status 3) if a concurrent rebuild replaced the
-  index with another model or incompatible picture token limit,
-  while allowing concurrent appends under the same configuration.
-  Covered deterministically via `after-query-embed` in
-  `tests/index_query_race.rs`.
+  (2026-12-29, updated 2026-12-30). `Texts::open_matching` (used by
+  `Texts::query_with_index`) checks that the `Index` opened for
+  scoring still matches the `model_sha256`, `images()`,
+  `image_tokens`, `document_prefix` and `query_prefix` of the
+  `Texts` that embedded the text query, returning `Error::Invalid`
+  (status 3) if a concurrent rebuild replaced the index with another
+  model or text prefix. `Texts::open_matching_image` (used by
+  `Texts::query_image_with_index`) checks `model_sha256`, `images()`
+  and `image_tokens` without checking text prefixes, since image
+  queries do not use them. Concurrent appends under the same
+  configuration continue to succeed. Covered deterministically via
+  `after-query-embed` in `tests/index_query_race.rs`.

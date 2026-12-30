@@ -972,9 +972,13 @@ aildb search DIRECTORY --text WORDS [--stale] [--gpu-layers N] [--device NAME] [
 
 The index is refreshed as `aildb index DIRECTORY` does it, the words
 are embedded by the model of the index with the prefix of a query
-before them, and the result is that of `aildb search`
-([usage.md](usage.md#search)), with `--data` the text of each chunk.
-The filters are of the fields above: `-f language=rust`,
+before them (`Texts::query_with_index`), and the result is that of
+`aildb search` ([usage.md](usage.md#search)), with `--data` the text
+of each chunk. Before scoring, the opened root's configuration is
+checked against the model, projector, `image_tokens` and text
+prefixes (`document_prefix` and `query_prefix`) that embedded the
+query: a concurrent rebuild with another model or prefix ends the
+search with status 3. The filters are of the fields above: `-f language=rust`,
 `-f path^=src/`.
 
 `--stale` searches the index as it is. Without it, if another run
