@@ -862,3 +862,6 @@ What is done, under the step of `TODO.md` it was an item of.
   the index's multimodal model and supports all search options
   including `-f`, `-k`, `--min-score` and `--stale`
   (`docs/usage.md`, `docs/index.md`, `tests/cli_search_image.rs`).
+- [x] Link the listing of the MCP server on Glama (2026-12-30):
+  `glama.json` names the maintainer who may claim it, and the
+  README has the link to it (`README.md`).
