@@ -73,6 +73,10 @@ $ aildb check index.aildb
 
 The measures are the cosine, the Euclidean distance and the inner product. A large index can keep its vectors as integers of 8 bits too (`--int8`) and in groups (`-g`), with which a search reads less and prints the same, or with `--recall` reads a part and may miss records. `aildb mcp` serves the search of a directory or of a file to a client such as Claude Code or Codex, with the model kept loaded between calls. [docs/usage.md](docs/usage.md) has every command, option, line of output and exit status.
 
+## Glama
+
+The MCP server has a page on [Glama](https://glama.ai/mcp/servers/nighttware/aildb), where its tool and its quality score are shown and it can be tried in the MCP Inspector before it is installed.
+
 ## More
 
 - [docs/usage.md](docs/usage.md): the commands in full
