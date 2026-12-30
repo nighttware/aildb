@@ -15,9 +15,9 @@ system, the engine of texts and images, the engine of speech and
 the decoders of video.
 
 ```
-sha256sum -c aildb-0.3.0-x86_64-linux.tar.gz.sha256
-tar -xzf aildb-0.3.0-x86_64-linux.tar.gz
-aildb-0.3.0-x86_64-linux/aildb --version
+sha256sum -c aildb-0.4.1-x86_64-linux.tar.gz.sha256
+tar -xzf aildb-0.4.1-x86_64-linux.tar.gz
+aildb-0.4.1-x86_64-linux/aildb --version
 ```
 
 The executable can be put anywhere; a directory of `PATH` lets it be

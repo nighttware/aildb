@@ -22,9 +22,9 @@ The index is one file, `~/src/project/.aildb`, with the model, the prefixes and 
 Take the archive of a [release](https://github.com/nighttware/aildb/releases) for the system, from the version 0.3.0 on, which has the one executable:
 
 ```
-sha256sum -c aildb-0.3.0-x86_64-linux.tar.gz.sha256
-tar -xzf aildb-0.3.0-x86_64-linux.tar.gz
-aildb-0.3.0-x86_64-linux/aildb --version
+sha256sum -c aildb-0.4.1-x86_64-linux.tar.gz.sha256
+tar -xzf aildb-0.4.1-x86_64-linux.tar.gz
+aildb-0.4.1-x86_64-linux/aildb --version
 ```
 
 Or build it from the sources, with Rust 1.90 or later, CMake, a C++ compiler and libclang, which the build of llama.cpp needs:
