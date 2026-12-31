@@ -4,6 +4,7 @@
 //! could be in the result (`docs/format.md`, "Integers").
 
 use crate::format::Measure;
+use multiversion::multiversion;
 
 /// The bytes before the integers: the scale as a binary32 and four
 /// zeros.
@@ -86,7 +87,7 @@ fn fold(l: [f32; LANES]) -> f32 {
 
 /// The partial sums of the products of `q` and `v`, in a function of
 /// its own for what `score.rs` says of its loops.
-#[inline(never)]
+#[multiversion(targets("x86_64+avx2"))]
 fn products(q: &[[f32; LANES]], v: &[[u8; LANES]]) -> [f32; LANES] {
     let mut l = [0f32; LANES];
     for (qs, vs) in q.iter().zip(v) {
@@ -99,7 +100,7 @@ fn products(q: &[[f32; LANES]], v: &[[u8; LANES]]) -> [f32; LANES] {
 
 /// The partial sums of the squares of the differences of `q` and `v`,
 /// whose step is `step`.
-#[inline(never)]
+#[multiversion(targets("x86_64+avx2"))]
 fn squares(q: &[[f32; LANES]], v: &[[u8; LANES]], step: f32) -> [f32; LANES] {
     let mut l = [0f32; LANES];
     for (qs, vs) in q.iter().zip(v) {

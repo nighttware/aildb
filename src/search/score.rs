@@ -4,6 +4,7 @@
 
 use crate::error::{Error, Result};
 use crate::format::Measure;
+use multiversion::multiversion;
 
 /// The number of partial sums.
 pub const LANES: usize = 16;
@@ -23,9 +24,13 @@ fn fold(l: [f32; LANES]) -> f32 {
 // sees a loop with what adds its partial sums together it takes the
 // sums apart and puts them together again at each turn, which takes
 // half as long again or twice as long.
+// Each is compiled twice for x86-64, and the first call takes the one
+// for what the processor has: AVX2, or what every x86-64 has. The sums
+// are the same to the bit, so FMA, which rounds once where a product
+// and a sum round twice, is not asked for.
 
 /// The partial sums of the products of `q` and `v`.
-#[inline(never)]
+#[multiversion(targets("x86_64+avx2"))]
 fn products(q: &[[f32; LANES]], v: &[[[u8; 4]; LANES]]) -> [f32; LANES] {
     let mut l = [0f32; LANES];
     for (qs, vs) in q.iter().zip(v) {
@@ -37,7 +42,7 @@ fn products(q: &[[f32; LANES]], v: &[[[u8; 4]; LANES]]) -> [f32; LANES] {
 }
 
 /// The partial sums of the squares of the differences of `q` and `v`.
-#[inline(never)]
+#[multiversion(targets("x86_64+avx2"))]
 fn squares(q: &[[f32; LANES]], v: &[[[u8; 4]; LANES]]) -> [f32; LANES] {
     let mut l = [0f32; LANES];
     for (qs, vs) in q.iter().zip(v) {

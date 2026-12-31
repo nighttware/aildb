@@ -903,3 +903,9 @@ What is done, under the step of `TODO.md` it was an item of.
   it took 301.94, on any processor and with the same bits
   (`tests/search_sums.rs`,
   [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
+- [x] The loops of the scores with AVX2 where the processor has it
+  (2026-12-31), chosen as the program runs and with the same bits as
+  without it: the exact search of a million records with one thread
+  takes 69.91 ms where it took 115.96, and a processor without AVX2
+  runs the other version (`tests/search_sums.rs`,
+  [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).

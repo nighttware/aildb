@@ -25,6 +25,16 @@ The figures are of 2026-12-31, on a 12th Gen Intel Core i7-12700H with
   them together at each turn, as the instructions of the executable
   show. It is so with the instructions that every x86-64 has, and the
   scores are the same to the bit (`tests/search_sums.rs`).
+- **AVX2 where the processor has it, chosen as the program runs**
+  (2026-12-31). The four loops are compiled for AVX2 and for what every
+  x86-64 has, and the first call of each chooses. The scores are the
+  same to the bit, and so are the files that `build` writes. The crate
+  `multiversion` does it, since a call that may only be made on some
+  processors is `unsafe`, which no source has for that. On ARM there is
+  one version, since what it needs is in every processor of 64 bits.
+- Not FMA, which rounds once where two instructions round twice: a
+  score would depend on the processor. Not AVX-512 and not the products
+  of integers of AVX-VNNI: with every thread the memory is the limit.
 - Tried and rejected: the elements after the last whole run in sums of
   their own, which changed nothing in the engine, and the sums added in
   pairs in the loop of the integers, which took 293.50 ms.
@@ -40,24 +50,35 @@ the versions in turns and in the other order for the second seed, in
 and the records read are the same in all. The p50 in ms, of 200 queries
 of each class at a million records and 100 at ten million:
 
-| records | threads | search | queries | before | after |
-|---|---|---|---|---|---|
-| 1,000,000 | 20 | recall 0.95 | near | 0.97 | 0.59 |
-| 1,000,000 | 20 | recall 0.95 | anywhere | 2.46 | 1.37 |
-| 1,000,000 | 20 | recall 0.99 | anywhere | 3.76 | 2.12 |
-| 1,000,000 | 20 | exact | anywhere | 30.99 | 20.01 |
-| 1,000,000 | 4 | recall 0.95 | anywhere | 3.68 | 1.87 |
-| 1,000,000 | 4 | exact | anywhere | 64.30 | 36.52 |
-| 1,000,000 | 1 | recall 0.95 | anywhere | 7.26 | 3.15 |
-| 1,000,000 | 1 | exact | anywhere | 224.42 | 115.96 |
-| 10,000,000 | 20 | recall 0.95 | near | 2.72 | 1.94 |
-| 10,000,000 | 20 | recall 0.95 | anywhere | 13.05 | 7.82 |
-| 10,000,000 | 20 | recall 0.99 | anywhere | 29.13 | 19.23 |
-| 10,000,000 | 20 | exact | anywhere | 301.94 | 180.95 |
+| records | threads | search | queries | before | loops apart | with AVX2 |
+|---|---|---|---|---|---|---|
+| 1,000,000 | 20 | recall 0.95 | near | 0.97 | 0.59 | 0.51 |
+| 1,000,000 | 20 | recall 0.95 | anywhere | 2.46 | 1.37 | 1.26 |
+| 1,000,000 | 20 | recall 0.99 | anywhere | 3.76 | 2.12 | 2.02 |
+| 1,000,000 | 20 | exact | anywhere | 30.99 | 20.01 | 19.62 |
+| 1,000,000 | 4 | recall 0.95 | anywhere | 3.68 | 1.87 | 1.16 |
+| 1,000,000 | 4 | exact | anywhere | 64.30 | 36.52 | 23.87 |
+| 1,000,000 | 1 | recall 0.95 | anywhere | 7.26 | 3.15 | 2.99 |
+| 1,000,000 | 1 | exact | anywhere | 224.42 | 115.96 | 69.91 |
+| 10,000,000 | 20 | recall 0.95 | near | 2.72 | 1.94 | 1.44 |
+| 10,000,000 | 20 | recall 0.95 | anywhere | 13.05 | 7.82 | 7.69 |
+| 10,000,000 | 20 | recall 0.99 | anywhere | 29.13 | 19.23 | 18.30 |
+| 10,000,000 | 20 | exact | anywhere | 301.94 | 180.95 | 180.19 |
 
 With 1 and 4 threads there are 60 queries of each class. The p99 of a
-recall of 0.95 at ten million, anywhere, went from 55.18 ms to 35.58.
+recall of 0.95 at ten million, anywhere, went from 55.18 ms to 35.58, and to 35.73
+with AVX2, which gives the more the fewer the threads.
 
 The exact search at ten million now reads about 42 GB of integers a
 second, and reading alone reads about 43: with every thread the memory
 is what is left.
+
+## A processor without AVX2
+
+The executable was run on a Nehalem of 2008 that `qemu-x86_64` 10.2.1
+simulates, with 3,000 records of 100 dimensions. For `cosine`, `dot`
+and `l2` the file that `build --int8 -g` writes there is the one it
+writes here, byte for byte, and the exact search and that with
+`-r 0.95` print the same lines. How long it takes there was not
+measured: a simulated processor says nothing of it. The column of the
+loops apart is what this processor does without AVX2.
