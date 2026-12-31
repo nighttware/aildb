@@ -944,3 +944,11 @@ What is done, under the step of `TODO.md` it was an item of.
   where it took 10.65, and in 16 segments 5.15 where it took 17.97, and
   finds 0.954 or more (`docs/format.md`, `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] Two to sixteen segments at ten million records, queries that arrive
+  at a rate, an exact search in place of the last steps, and the engine
+  of the models without AVX, measured (2026-12-31): four segments find
+  the least, eight to sixteen searches at once keep the longest waits
+  from growing, the exact search gains 2 ms at the most and is not made,
+  and the engine without AVX takes ten times as long
+  ([recall-width.md](../.agents/knowledge/testing/recall-width.md),
+  [readers.md](../.agents/knowledge/testing/readers.md)).

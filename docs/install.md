@@ -128,8 +128,9 @@ The engine of the models, llama.cpp and whisper.cpp, is compiled for
 AVX, AVX2, BMI2, F16C and FMA, which processors of Intel have since
 2013 and of AMD since 2015, though not in every model. On another, a
 command that needs a model says which of them the processor has not
-and ends with 7. An executable for such a processor, whose engine is
-slower, is built from the sources with
+and ends with 7. An executable for such a processor, whose engine
+takes some ten times as long to embed a text, is built from the
+sources with
 
 ```
 GGML_AVX=OFF GGML_AVX2=OFF GGML_BMI2=OFF GGML_F16C=OFF GGML_FMA=OFF \

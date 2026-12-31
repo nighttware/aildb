@@ -720,7 +720,53 @@ mean of the two:
   were found, and the width 1.1 with at most 16 groups of the table, which
   found 0.929 at a million in one segment and 0.926 near in 16.
 
+## Two to sixteen segments at ten million records
+
+The ten million records of the bench in an order at random, cut into 2,
+4, 8 and 16 equal segments, and the index of one segment as `build` wrote
+it; `cosine`, the seeds 0, 1 and 2, 150 queries of each class, one after
+another, `92a5b56`, 2026-12-31, in `build/bench-recall-runs/l2/ten`:
+
+| segments | 0.95, found anywhere | p50 ms | p99 ms | 0.99, found | p50 ms | p99 ms | exact, p50 ms | 0.95 near, p50 ms |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 0.9353 | 7.32 | 39.15 | 0.9873 | 20.85 | 68.16 | 183.09 | 1.86 |
+| 2 | 0.8920 | 11.19 | 105.48 | 0.9640 | 41.48 | 104.22 | 183.73 | 1.87 |
+| 4 | 0.8320 | 14.44 | 66.92 | 0.9513 | 61.41 | 126.62 | 184.86 | 2.82 |
+| 8 | 0.8813 | 29.82 | 89.76 | 0.9887 | 87.93 | 136.14 | 188.00 | 5.39 |
+| 16 | 0.9033 | 46.13 | 114.14 | 0.9980 | 105.80 | 149.22 | 196.24 | 8.25 |
+
+- **Four segments find the least**, and not sixteen; the time grows with
+  each segment. Every layout is below 0.95 for a query unlike the
+  records: the end is not the cause, since `ce0ae81`, with two steps of
+  64 groups, finds 0.8187 to 0.9353 in the same files. The width is.
+- A query near the records finds 0.9993 or more in each.
+- `compact` of 16 segments took 634.1 s. By the medians, for queries that
+  come one at a time and are unlike the records, that is what some 16,300
+  searches for 0.95 or 7,500 for 0.99 gain by it, and some 99,000 for
+  queries near the records. It needs room on the disk for a second index
+  while it runs.
+
+## An exact search in place of the last steps
+
+Where a query of another domain reads most of an index, a search for 0.99
+takes as long as the exact one. Tried in a prototype, 2026-12-31, in 16
+segments of passages by `cosine`: once the groups that may hold a record
+have a share of all the records, all of them are read at once, or all
+that is left of the index, which makes the result exact. For 0.99, p50
+and p99 in ms, in `build/bench-recall-runs/l2/fall`:
+
+| queries | in steps | all that may, at 0.3 | all that is left, at 0.3 | exact |
+|---|---|---|---|---|
+| of the collection, 238 | 10.60, 26.36 | 10.66, 24.27 | 10.65, 24.31 | 23.08, 23.95 |
+| Portuguese, others, 150 | 22.53, 26.09 | 21.08, 24.57 | 23.22, 24.37 | 22.56, 23.60 |
+| Spanish, 149 | 24.38, 26.21 | 22.59, 24.16 | 23.40, 24.67 | 22.54, 23.48 |
+
+**Rejected**: it gains 2 ms at the most, and for 0.95 it makes the median
+of the queries in Portuguese 13.83 or 22.56 ms where it is 9.67. The
+steps cost little; what takes the time is that most of the records may be
+among the nearest.
+
 ## What was not measured
 
-Two to eight segments at ten million, and records whose lengths differ
-that are not made by the bench.
+Two to eight segments with passages, and records whose lengths differ that
+are not made by the bench.
