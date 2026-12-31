@@ -17,7 +17,8 @@
 //! the groups of the table times `more` and its share times `margin`;
 //! the row of 1 and of the margin of the engine (`search::width_of`) is
 //! the rule of the engine, and the run ends if it does not read as many
-//! records as the engine did. A record of a
+//! records as the engine did. In an index of one segment the rule is
+//! in rounds, as the engine's is (`search::in_rounds`). A record of a
 //! group that is read is always found, so the shares are what the
 //! engine would find.
 //!
@@ -38,7 +39,7 @@ use aildb::build::{Input, build};
 use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
-use aildb::search::{Query, score, search_counted, width_of};
+use aildb::search::{Query, in_rounds, score, search_counted, width_of};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{Lcg, env, milliseconds};
 use rayon::prelude::*;
@@ -163,7 +164,8 @@ struct Seen {
 struct Read {
     records: u64,
     share: f64,
-    /// The distance of the last of the nearest in the first groups.
+    /// The distance of the last of the nearest when it chose for the
+    /// last time.
     bound: f64,
     /// For each exact answer, whether its group was read.
     found: Vec<bool>,
@@ -194,57 +196,76 @@ fn read(
         held += seen[i].range.1;
     }
     let width = q.len() * 4;
-    let mut near: Vec<(f64, f64)> = seen
-        .par_iter()
-        .zip(&begins)
-        .filter(|(_, begins)| **begins)
-        .flat_map_iter(|(g, _)| {
-            let v = index.vectors(&index.segments()[g.segment]);
-            let run = &v[g.range.0 as usize * width..(g.range.0 + g.range.1) as usize * width];
-            let mut far: Vec<(f64, f64)> = run
-                .chunks_exact(width)
-                .map(|v| {
-                    let far = -f64::from(score::dot(q, v));
-                    (far, (g.expected - far) / g.scale)
-                })
-                .collect();
-            far.sort_by(|a, b| a.0.total_cmp(&b.0));
-            far.truncate(answers.len());
-            far
-        })
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.truncate(answers.len());
-    let bound = match near.len() == answers.len() {
-        true => near[near.len() - 1].0,
-        false => f64::INFINITY,
+    // the nearest records of a group, each with its share
+    let nearest = |g: &Seen| -> Vec<(f64, f64)> {
+        let v = index.vectors(&index.segments()[g.segment]);
+        let run = &v[g.range.0 as usize * width..(g.range.0 + g.range.1) as usize * width];
+        let mut far: Vec<(f64, f64)> = run
+            .chunks_exact(width)
+            .map(|v| {
+                let far = -f64::from(score::dot(q, v));
+                (far, (g.expected - far) / g.scale)
+            })
+            .collect();
+        far.sort_by(|a, b| a.0.total_cmp(&b.0));
+        far.truncate(answers.len());
+        far
     };
-    let share = near.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
-    let share = share.min(1.0);
-    margins
-        .iter()
-        .map(|margin| {
+    // those of each group that a margin has read, kept for the others
+    let mut known: Vec<Option<Vec<(f64, f64)>>> = vec![None; seen.len()];
+    let mut reads = Vec::new();
+    for margin in margins {
+        let mut on = begins.clone();
+        let mut now: Vec<usize> = (0..seen.len()).filter(|i| on[*i]).collect();
+        let mut near: Vec<(f64, f64)> = Vec::new();
+        let (share, bound) = loop {
+            let new: Vec<usize> = now
+                .iter()
+                .copied()
+                .filter(|i| known[*i].is_none())
+                .collect();
+            let lists: Vec<_> = new.par_iter().map(|i| nearest(&seen[*i])).collect();
+            for (i, list) in new.into_iter().zip(lists) {
+                known[i] = Some(list);
+            }
+            for i in &now {
+                near.extend(known[*i].iter().flatten());
+            }
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            near.truncate(answers.len());
+            let bound = match near.len() == answers.len() {
+                true => near[near.len() - 1].0,
+                false => f64::INFINITY,
+            };
+            let share = near.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
+            let share = share.min(1.0);
             let wide = (share * margin).min(1.0).max(share);
-            let mut found = vec![false; answers.len()];
-            let mut records = 0;
-            for (g, begins) in seen.iter().zip(&begins) {
-                if !begins && g.expected - wide * g.scale > bound {
-                    continue;
-                }
-                records += g.range.1;
-                for (f, (segment, record)) in found.iter_mut().zip(answers) {
-                    *f |= *segment == g.segment
-                        && (g.range.0..g.range.0 + g.range.1).contains(record);
-                }
+            now = (0..seen.len())
+                .filter(|i| !on[*i] && seen[*i].expected - wide * seen[*i].scale <= bound)
+                .collect();
+            for i in &now {
+                on[*i] = true;
             }
-            Read {
-                records,
-                share,
-                bound,
-                found,
+            if now.is_empty() || !in_rounds(index) {
+                break (share, bound);
             }
-        })
-        .collect()
+        };
+        let mut found = vec![false; answers.len()];
+        let mut records = 0;
+        for (g, _) in seen.iter().zip(&on).filter(|(_, on)| **on) {
+            records += g.range.1;
+            for (f, (segment, record)) in found.iter_mut().zip(answers) {
+                *f |= *segment == g.segment && (g.range.0..g.range.0 + g.range.1).contains(record);
+            }
+        }
+        reads.push(Read {
+            records,
+            share,
+            bound,
+            found,
+        });
+    }
+    reads
 }
 
 fn share_of(found: &[bool]) -> f64 {

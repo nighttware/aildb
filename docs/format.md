@@ -489,7 +489,10 @@ an `s` above 0 is taken `1.1 + 3.75 * (SHARE - 0.95)` times as great,
 never less than it was and still at most 1: 1.1 times for the share
 0.95 and 1.25 times for 0.99. A group that was not read is read if the
 product with its mean plus `s` times its scale is not below the
-product of the `k`-th record found.
+product of the `k`-th record found. In an index of one segment the
+search then takes `s` and the `k`-th record again, from all that it has
+read, and reads the groups they ask for, until they ask for none; in an
+index of several it reads on once.
 
 For `l2` the mean alone does not say where the records are: the
 squared distance of the query and a record is that of the query and

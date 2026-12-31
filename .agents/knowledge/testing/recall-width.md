@@ -12,11 +12,13 @@ and then those that the share it measured says may hold a record
 (`docs/format.md`). For a query unlike every record it stopped too
 early. In an index of one segment with `cosine` or `dot` that share is
 now taken wider, the more the more is asked for: 1.1 times for 0.95,
-1.25 times for 0.99. It waits for review.
+1.25 times for 0.99, and it is taken again after each round of groups
+until none is left that may hold a record. Both wait for review.
 
 The figures are of 2026-12-30 and 2026-12-31, on a 12th Gen Intel Core
 i7-12700H with 20 threads and 61 GB of memory, Linux 7.0, rustc 1.99.0,
-the engine of `5b66f97` before and the same with the width after.
+the engine of `5b66f97` before and the same with the width after
+(`6066092`); "in rounds" is that with the rounds.
 
 ## The decisions
 
@@ -41,6 +43,25 @@ the engine of `5b66f97` before and the same with the width after.
   records, which reads 2,100 and finds all, and would still find less
   than 0.95 for the others. A compaction gives back what they lose:
   0.698 in 16 segments, 0.866 after `compact`, before the width.
+- **The groups are chosen again after each round** (2026-12-31). The
+  width that is enough grows with the index, and the share measured in
+  the first groups does not. Taken again from all that was read, with
+  the same width, it does: a query like the records chooses nothing
+  the second time and reads what it read. It is no cheaper way to a
+  share: for as much found it reads about what a greater width reads
+  in one round. It is of one segment with `cosine` or `dot`.
+- **`build` does not measure the width** (2026-12-31). Tried in a
+  prototype, with queries that a build can make from the records, the
+  width being the least with which they find what is asked for.
+  Rejected, since none of them stood for the queries of both
+  collections. For 0.95 at ten million records the queries of the
+  bench unlike the records needed 1.30: sums of 64 records about their
+  mean asked for 2.05, which reads 4,504,949 records, and random
+  directions for 1.40, but those are what the bench itself asks with.
+  With the word vectors random directions asked for 1.25 where the
+  words needed none, 216,140 records read against 129,405. Records,
+  as they are or with noise, asked for 1.00 for 0.95 in every index
+  they were tried in, of 100,000 and of a million records.
 - **`l2` is as it was**: its rule is another and was not measured.
 
 ## A million records, 768 dimensions
@@ -90,14 +111,56 @@ each:
 | 0.99 | anywhere | before | 5.08 | 37.06 | 0.7940 | 100092 |
 | 0.99 | anywhere | after | 13.43 | 107.43 | 0.9350 | 540256 |
 
-**The width does not reach the share that is asked for at ten million**
-for a query unlike every record. Half of what was missed needed a share
+**The width alone does not reach the share that is asked for at ten
+million** for a query unlike every record. Half of what was missed needed a share
 1.14 times as great and a tenth more than 1.41 times: the width that is
-enough grows with the index, and a number in the source does not. A
-width measured by `build` for each index, with queries unlike its
-records, was not tried.
+enough grows with the index, and a number in the source does not.
+
+## In rounds
+
+The same searches with the width in one round and in rounds, one run
+after the other, always in that order, from the lines of each query.
+A million records, the seeds 0, 1 and 2, 450 queries of each class:
+
+| recall | queries | | p50 ms | p99 ms | found | records read |
+|---|---|---|---|---|---|---|
+| 0.95 | near | one round | 1.13 | 1.99 | 1.0000 | 1350 |
+| 0.95 | near | in rounds | 1.17 | 2.10 | 1.0000 | 1350 |
+| 0.95 | anywhere | one round | 2.65 | 6.17 | 0.9489 | 26696 |
+| 0.95 | anywhere | in rounds | 3.25 | 8.81 | 0.9667 | 41570 |
+| 0.99 | near | one round | 1.48 | 2.28 | 1.0000 | 2236 |
+| 0.99 | near | in rounds | 1.54 | 2.30 | 1.0000 | 2236 |
+| 0.99 | anywhere | one round | 3.50 | 8.84 | 0.9916 | 64825 |
+| 0.99 | anywhere | in rounds | 4.51 | 10.90 | 0.9938 | 91541 |
+
+Ten million records, the seeds 0 and 1, 200 queries of each class:
+
+| recall | queries | | p50 ms | p99 ms | found | records read |
+|---|---|---|---|---|---|---|
+| 0.95 | near | one round | 3.81 | 6.15 | 1.0000 | 4210 |
+| 0.95 | near | in rounds | 4.11 | 6.05 | 1.0000 | 4210 |
+| 0.95 | anywhere | one round | 6.96 | 49.91 | 0.8535 | 206770 |
+| 0.95 | anywhere | in rounds | 11.79 | 71.15 | 0.9355 | 447128 |
+| 0.99 | near | one round | 4.25 | 6.10 | 1.0000 | 4210 |
+| 0.99 | near | in rounds | 4.64 | 6.56 | 1.0000 | 4210 |
+| 0.99 | anywhere | one round | 14.23 | 90.91 | 0.9330 | 542701 |
+| 0.99 | anywhere | in rounds | 35.97 | 125.80 | 0.9895 | 1275926 |
+
+At ten million the shares found in rounds are 0.905 to 0.961 and 0.978
+to 0.997 in 95 of 100 draws of the queries. The exact search of the
+queries anywhere takes 306.25 ms there.
+
+The word vectors, the first of two runs of each:
+
+| recall | | p50 ms | p99 ms | found | read |
+|---|---|---|---|---|---|
+| 0.95 | one round | 1.61 | 13.53 | 0.9876 | 0.1451 |
+| 0.95 | in rounds | 1.75 | 14.15 | 0.9894 | 0.1740 |
+| 0.99 | one round | 4.67 | 14.29 | 0.9990 | 0.4138 |
+| 0.99 | in rounds | 4.75 | 14.51 | 0.9992 | 0.4202 |
 
 ## What was not measured
 
-Passages of text with the width, more than one seed at ten million, and
-`dot` but for the records that a test counts.
+Passages of text with the width or in rounds, more than two seeds at
+ten million, whether the greater median of the queries near the records
+is of the rounds or of the order of the runs, and `dot` but for the records that a test counts.

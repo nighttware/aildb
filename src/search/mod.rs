@@ -201,9 +201,11 @@ fn place_of(measure: Measure, length: f64, mean: f32, radius: f32, spread: f64) 
 /// most 1. With `cosine` and `dot` in an index of one segment it is
 /// taken greater, the more the more is asked for (`width_of`), since
 /// the records that are found first say too little of how near one of
-/// another group can be. The groups of the table are read whole before
-/// the others are chosen, so which thread scored what changes nothing
-/// of the choice.
+/// another group can be, and it is taken again from all that was read
+/// after each round of groups, until no group is left that may hold a
+/// record (`in_rounds`). The groups of the table, and those of a
+/// round, are read whole before the others are chosen, so which thread
+/// scored what changes nothing of the choice.
 struct Reach {
     share: f64,
 }
@@ -219,6 +221,16 @@ pub fn width_of(index: &Index, recall: f32) -> f64 {
         (Measure::Cosine | Measure::Dot, 1) => (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(1.0),
         _ => 1.0,
     }
+}
+
+/// Whether a search of `index` by `recall` chooses the groups it reads
+/// on again after it has read those it chose: in an index of one
+/// segment with `cosine` or `dot`. The more groups an index has, the
+/// farther the first ones are from what a query unlike every record
+/// finds in the end, and a query that is like the records chooses none
+/// the second time.
+pub fn in_rounds(index: &Index) -> bool {
+    index.header().measure != Measure::L2 && index.segments().len() == 1
 }
 
 impl Reach {
@@ -564,24 +576,40 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
             })
             .unwrap_or(units.len());
         let (mut top, mut counts) = run(&tasks_of(&units[..split]), f32::INFINITY)?;
-        let bound = top.bound().unwrap_or(f32::INFINITY);
         let width = query.recall.map_or(1.0, |r| width_of(index, r));
-        let reach = Reach::new(&units[..split], &top, width);
-        let rest: Vec<Unit> = units[split..]
-            .iter()
-            .filter(|u| match u.group {
-                Some(group) => reach.can(group, bound),
-                None => u.least <= bound,
-            })
-            .cloned()
-            .collect();
+        let mut left = units.split_off(split);
+        let mut taken = units;
         if !(by_share && measure == Measure::L2) {
-            let (more, read) = run(&tasks_of(&rest), bound)?;
-            top.merge(more);
-            counts.passed += read.passed;
-            counts.scored += read.scored;
+            let again = by_share && in_rounds(index);
+            loop {
+                let bound = top.bound().unwrap_or(f32::INFINITY);
+                let reach = Reach::new(&taken, &top, width);
+                let (now, later): (Vec<Unit>, Vec<Unit>) =
+                    left.into_iter().partition(|u| match u.group {
+                        Some(group) => reach.can(group, bound),
+                        None => u.least <= bound,
+                    });
+                if now.is_empty() {
+                    break;
+                }
+                let (more, read) = run(&tasks_of(&now), bound)?;
+                top.merge(more);
+                counts.passed += read.passed;
+                counts.scored += read.scored;
+                if !again {
+                    break;
+                }
+                taken.extend(now);
+                left = later;
+            }
             return Ok((top, counts));
         }
+        let bound = top.bound().unwrap_or(f32::INFINITY);
+        let reach = Reach::new(&taken, &top, width);
+        left.retain(|u| match u.group {
+            Some(group) => reach.can(group, bound),
+            None => u.least <= bound,
+        });
         // with `recall` and `l2` the groups of the table are those of
         // the nearest means, which need not hold the nearest records,
         // and what they gave bounds little. The groups that are left
@@ -590,7 +618,7 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
         // nearest records found so far say which of them can still
         // hold one. The groups of one step are read whole before the
         // next are chosen.
-        let mut rest: Vec<(f64, Unit)> = rest
+        let mut rest: Vec<(f64, Unit)> = left
             .into_iter()
             .map(|u| (u.group.map_or(f64::from(u.least), |g| reach.least(g)), u))
             .collect();

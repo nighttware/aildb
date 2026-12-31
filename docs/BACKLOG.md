@@ -870,3 +870,8 @@ What is done, under the step of `TODO.md` it was an item of.
   is asked for in an index of one segment (`docs/format.md`,
   `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` in rounds (2026-12-31): in an index of one
+  segment with `cosine` or `dot` the groups to read are chosen again
+  from all that was read, until none may hold a record
+  (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

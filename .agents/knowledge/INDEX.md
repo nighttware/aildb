@@ -14,7 +14,7 @@ The pages here are about aildb in Rust. The decisions of aildb in AIL, which thi
 
 ## testing
 - [Measurements and evaluation](testing/measurements.md) — what the bench times and what it leaves out, queries near and anywhere, a run on an idle machine, the corpora taken as they were
-- [What a search by recall misses](testing/recall-width.md) — why a query unlike the records found less than was asked for, the share widened by what is asked for in one segment, what it costs at a million records and with word vectors, and that it is not enough at ten million
+- [What a search by recall misses](testing/recall-width.md) — why a query unlike the records found less than was asked for, the share widened by what is asked for in one segment, the groups chosen again after each round, why `build` does not measure the width, and what it costs at one and at ten million records and with word vectors
 - [The two builds of the tests](testing/features.md) — every test once as the executable is distributed and once with `fake-embedder` and `failpoints`; what each feature adds and how a test shows that the usual build has neither
 
 ## status
