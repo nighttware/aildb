@@ -888,3 +888,8 @@ What is done, under the step of `TODO.md` it was an item of.
   are read the most promising first, and the search ends after two
   steps that find nothing (`docs/format.md`, `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] The groups of a segment ranked by all the threads (2026-12-31):
+  in an index of ten million records a search by `recall` 0.95 for a
+  query like the records takes 2.93 ms where it took 3.94, and reads
+  the same (`src/search/groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

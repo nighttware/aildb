@@ -254,6 +254,52 @@ With word vectors several segments lose nothing, before or after: what
 they lose at a million records of the bench is of queries that are
 unlike every record.
 
+## Where the time goes
+
+A copy of `7216db0` with a clock around each part, the seed 7, 100
+queries of each class, the mean of each in ms. The clock is not in the
+source:
+
+| index | recall | queries | whole | ranking the groups | choosing | reading the integers | reading the vectors |
+|---|---|---|---|---|---|---|---|
+| ten million | 0.95 | anywhere | 18.38 | 2.55 | 0.195 | 14.56 | 0.72 |
+| a million | 0.95 | anywhere | 3.53 | | | 2.45 | |
+| a million, 16 segments | 0.95 | anywhere | 8.50 | 2.04 | 0.50 | 5.06 | |
+| a million, 16 segments | 0.99 | anywhere | 16.44 | 2.23 | 0.97 | 12.03 | |
+| ten million | 0.95 | near | 3.31 | 1.60 | | | |
+| a million | 0.95 | near | 1.14 | 0.48 | | | |
+| a million, 16 segments | 0.95 | near | 2.29 | 1.50 | | | |
+
+The share, which looks up the group of each record found, took 0.023 ms
+of the 18.38. So:
+
+- **The buffers of a step are not kept for the next, and a record found
+  does not carry its group** (2026-12-31). Both were proposed; neither
+  has a cost to take away.
+- **The groups of a segment are ranked by all the threads**
+  (2026-12-31), 64 at least by each, and one vector of zeros serves
+  them all in place of one for each group. Ranking was half of the
+  search of a query like the records at ten million.
+
+Before and after, one run after the other, the one that began changing
+with the seed, the seeds 0 and 1, in `build/bench-recall-runs/ranked`.
+The shares and the records read are the same:
+
+| index | recall | queries | p50 ms | p95 ms | p99 ms |
+|---|---|---|---|---|---|
+| a million | 0.95 | near | 1.12 → 0.98 | 1.67 → 1.56 | 2.00 → 1.92 |
+| a million | 0.95 | anywhere | 3.14 → 2.57 | 6.32 → 5.68 | 8.31 → 7.39 |
+| a million | 0.99 | near | 1.54 → 1.09 | 2.21 → 1.69 | 2.53 → 1.90 |
+| a million | 0.99 | anywhere | 4.38 → 4.04 | 8.73 → 8.66 | 10.54 → 10.43 |
+| a million, 16 segments | 0.95 | near | 3.35 → 3.11 | 4.25 → 4.05 | 4.77 → 4.59 |
+| a million, 16 segments | 0.95 | anywhere | 7.60 → 7.29 | 15.71 → 15.54 | 17.33 → 18.92 |
+| a million, 16 segments | 0.99 | near | 4.57 → 4.12 | 7.05 → 6.75 | 7.73 → 7.25 |
+| a million, 16 segments | 0.99 | anywhere | 15.77 → 15.22 | 24.53 → 22.59 | 27.47 → 24.30 |
+| ten million | 0.95 | near | 3.94 → 2.93 | 5.68 → 3.94 | 5.96 → 4.28 |
+| ten million | 0.95 | anywhere | 12.76 → 11.09 | 48.98 → 48.20 | 63.04 → 63.21 |
+| ten million | 0.99 | near | 4.50 → 3.17 | 5.96 → 4.24 | 6.47 → 4.56 |
+| ten million | 0.99 | anywhere | 30.00 → 29.87 | 102.74 → 101.81 | 124.00 → 124.34 |
+
 ## What was not measured
 
 Passages of text with the width or in rounds, more than two seeds at
