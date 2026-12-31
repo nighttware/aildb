@@ -84,18 +84,40 @@ fn fold(l: [f32; LANES]) -> f32 {
     l.iter().sum()
 }
 
-/// The product of the query and a vector of integers, in steps: the
-/// product of the vector as the integers have it is this times the
-/// scale over 127.
-fn dot(q: &[f32], v: &[u8]) -> f32 {
+/// The partial sums of the products of `q` and `v`, in a function of
+/// its own for what `score.rs` says of its loops.
+#[inline(never)]
+fn products(q: &[[f32; LANES]], v: &[[u8; LANES]]) -> [f32; LANES] {
     let mut l = [0f32; LANES];
-    let (qw, qr) = q.as_chunks::<LANES>();
-    let (vw, vr) = v.as_chunks::<LANES>();
-    for (qs, vs) in qw.iter().zip(vw) {
+    for (qs, vs) in q.iter().zip(v) {
         for j in 0..LANES {
             l[j] += qs[j] * (vs[j] as i8 as f32);
         }
     }
+    l
+}
+
+/// The partial sums of the squares of the differences of `q` and `v`,
+/// whose step is `step`.
+#[inline(never)]
+fn squares(q: &[[f32; LANES]], v: &[[u8; LANES]], step: f32) -> [f32; LANES] {
+    let mut l = [0f32; LANES];
+    for (qs, vs) in q.iter().zip(v) {
+        for j in 0..LANES {
+            let d = qs[j] - (vs[j] as i8 as f32) * step;
+            l[j] += d * d;
+        }
+    }
+    l
+}
+
+/// The product of the query and a vector of integers, in steps: the
+/// product of the vector as the integers have it is this times the
+/// scale over 127.
+fn dot(q: &[f32], v: &[u8]) -> f32 {
+    let (qw, qr) = q.as_chunks::<LANES>();
+    let (vw, vr) = v.as_chunks::<LANES>();
+    let mut l = products(qw, vw);
     for (j, (x, y)) in qr.iter().zip(vr).enumerate() {
         l[j] += x * (*y as i8 as f32);
     }
@@ -105,15 +127,9 @@ fn dot(q: &[f32], v: &[u8]) -> f32 {
 /// The square of the distance of the query and a vector of integers
 /// whose step is `step`.
 fn squared_distance(q: &[f32], v: &[u8], step: f32) -> f32 {
-    let mut l = [0f32; LANES];
     let (qw, qr) = q.as_chunks::<LANES>();
     let (vw, vr) = v.as_chunks::<LANES>();
-    for (qs, vs) in qw.iter().zip(vw) {
-        for j in 0..LANES {
-            let d = qs[j] - (vs[j] as i8 as f32) * step;
-            l[j] += d * d;
-        }
-    }
+    let mut l = squares(qw, vw, step);
     for (j, (x, y)) in qr.iter().zip(vr).enumerate() {
         let d = x - (*y as i8 as f32) * step;
         l[j] += d * d;

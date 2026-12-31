@@ -18,18 +18,44 @@ fn fold(l: [f32; LANES]) -> f32 {
     (b[0] + b[2]) + (b[1] + b[3])
 }
 
-/// The product of the query `q` and the vector in the bytes `v`, four
-/// for each element.
-pub fn dot(q: &[f32], v: &[u8]) -> f32 {
+// The loops over the whole runs of `LANES` elements are functions of
+// their own that are never put into their callers: where the compiler
+// sees a loop with what adds its partial sums together it takes the
+// sums apart and puts them together again at each turn, which takes
+// half as long again or twice as long.
+
+/// The partial sums of the products of `q` and `v`.
+#[inline(never)]
+fn products(q: &[[f32; LANES]], v: &[[[u8; 4]; LANES]]) -> [f32; LANES] {
     let mut l = [0f32; LANES];
-    let (vc, _) = v.as_chunks::<4>();
-    let (qw, qr) = q.as_chunks::<LANES>();
-    let (vw, vr) = vc.as_chunks::<LANES>();
-    for (qs, vs) in qw.iter().zip(vw) {
+    for (qs, vs) in q.iter().zip(v) {
         for j in 0..LANES {
             l[j] += qs[j] * f32::from_le_bytes(vs[j]);
         }
     }
+    l
+}
+
+/// The partial sums of the squares of the differences of `q` and `v`.
+#[inline(never)]
+fn squares(q: &[[f32; LANES]], v: &[[[u8; 4]; LANES]]) -> [f32; LANES] {
+    let mut l = [0f32; LANES];
+    for (qs, vs) in q.iter().zip(v) {
+        for j in 0..LANES {
+            let d = qs[j] - f32::from_le_bytes(vs[j]);
+            l[j] += d * d;
+        }
+    }
+    l
+}
+
+/// The product of the query `q` and the vector in the bytes `v`, four
+/// for each element.
+pub fn dot(q: &[f32], v: &[u8]) -> f32 {
+    let (vc, _) = v.as_chunks::<4>();
+    let (qw, qr) = q.as_chunks::<LANES>();
+    let (vw, vr) = vc.as_chunks::<LANES>();
+    let mut l = products(qw, vw);
     for (j, (x, y)) in qr.iter().zip(vr).enumerate() {
         l[j] += x * f32::from_le_bytes(*y);
     }
@@ -39,16 +65,10 @@ pub fn dot(q: &[f32], v: &[u8]) -> f32 {
 /// The sum of the squares of the differences of `q` and the vector in
 /// `v`: the square of their distance.
 pub fn squared_distance(q: &[f32], v: &[u8]) -> f32 {
-    let mut l = [0f32; LANES];
     let (vc, _) = v.as_chunks::<4>();
     let (qw, qr) = q.as_chunks::<LANES>();
     let (vw, vr) = vc.as_chunks::<LANES>();
-    for (qs, vs) in qw.iter().zip(vw) {
-        for j in 0..LANES {
-            let d = qs[j] - f32::from_le_bytes(vs[j]);
-            l[j] += d * d;
-        }
-    }
+    let mut l = squares(qw, vw);
     for (j, (x, y)) in qr.iter().zip(vr).enumerate() {
         let d = x - f32::from_le_bytes(*y);
         l[j] += d * d;

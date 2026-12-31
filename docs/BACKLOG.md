@@ -897,3 +897,9 @@ What is done, under the step of `TODO.md` it was an item of.
   sixteen segments (2026-12-31): 0.9962 found for 0.95 in one segment
   and 0.9798 in 16
   ([recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] The loops of the scores (2026-12-31): each over whole runs of 16
+  elements is a function of its own, which the compiler does not take
+  apart. The exact search of ten million records takes 180.95 ms where
+  it took 301.94, on any processor and with the same bits
+  (`tests/search_sums.rs`,
+  [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
