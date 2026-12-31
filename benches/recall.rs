@@ -1,0 +1,514 @@
+//! What a search by `recall` finds and misses: `make bench-recall`.
+//!
+//! The records are those of `benches/search.rs`, written as an index
+//! of one segment, as one of `SEGMENTS` segments and as that one after
+//! `compact`. The files stay in `DIR` and are used again by a run of
+//! the same `N`, `D`, `CENTRES`, `MEASURE` and `SEGMENTS`.
+//!
+//! For each file the exact answers are found once, and then the same
+//! queries are searched in a row for each share of `RECALLS` and each
+//! number of `PROBES`, with no exact search between two of them: the
+//! first table. An interval is of the shares of 1000 draws of the
+//! queries of the class, 95 of 100 of them.
+//!
+//! The second table is no search of the engine: it computes from the
+//! groups part which groups a rule would read and counts the exact
+//! answers that lie in them. The rule is that of `search::Reach`, with
+//! the groups of the table times `more` and its share times `margin`;
+//! the row of 1 and of the margin of the engine (`search::width_of`) is
+//! the rule of the engine, and the run ends if it does not read as many
+//! records as the engine did. A record of a
+//! group that is read is always found, so the shares are what the
+//! engine would find.
+//!
+//! The third is of the records that the engine's rule missed for the
+//! first share of `RECALLS`: the place of their group among those of
+//! its segment, the groups that the table took there, and by how much
+//! the share would have to be greater to read it.
+//!
+//! `DIR/<layout>.csv` has a line for each query of the first table.
+
+mod common;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use aildb::build::{Input, build};
+use aildb::format::Measure;
+use aildb::format::rows::Rows;
+use aildb::search::groups::{arrange, count_within};
+use aildb::search::{Query, score, search_counted, width_of};
+use aildb::store::{Index, NewSegment, Writer, compact};
+use common::{Lcg, env, milliseconds};
+use rayon::prelude::*;
+
+/// The numbers of the variable `name`, separated by commas.
+fn list<T: std::str::FromStr>(name: &str, default: &str) -> Vec<T> {
+    env(name, default.to_string())
+        .split(',')
+        .filter(|x| !x.trim().is_empty())
+        .map(|x| x.trim().parse().ok().unwrap_or_else(|| panic!("{name}")))
+        .collect()
+}
+
+/// The records and the vectors of `benches/search.rs`, and the numbers
+/// after them.
+fn generate(records: &Path, vectors: &Path, n: usize, middle: &[Vec<f32>], rng: &mut Lcg) {
+    let create = |path| std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let (mut r, mut v) = (create(records), create(vectors));
+    for i in 0..n {
+        let c = &middle[rng.next() as usize % middle.len()];
+        for x in c {
+            v.write_all(&(x + rng.noise() * 0.35).to_le_bytes())
+                .unwrap();
+        }
+        writeln!(
+            r,
+            "{{\"name\":\"r{i}\",\"fields\":{{\"language\":\"l{}\",\"path\":\"dir{}/f{i}\",\"n\":{i}}}}}",
+            i % 8,
+            i % 16
+        )
+        .unwrap();
+    }
+    r.flush().unwrap();
+    v.flush().unwrap();
+}
+
+/// The records of the index `from`, of one segment and no groups, as
+/// `segments` equal segments, each with integers and groups.
+fn cut(from: &Path, to: &Path, segments: usize) {
+    let source = Index::open(from).unwrap();
+    let (whole, header) = (&source.segments()[0], source.header());
+    let all = source.records(whole).unwrap();
+    let vectors = source.vectors(whole);
+    let (d, n) = (header.dimension as usize, vectors.len() / 4);
+    let n = n / d;
+    let rows = Rows::whole(d * 4, vectors);
+    let mut writer = Writer::create(to, header).unwrap();
+    for k in 0..segments {
+        let (first, end) = (k * n / segments, (k + 1) * n / segments);
+        let part = Rows::whole(d * 4, &vectors[first * d * 4..end * d * 4]);
+        let want = count_within(end - first, end);
+        let arranged = arrange(&part, d, want, header.measure, None).unwrap();
+        let order = || arranged.order.iter().map(|i| first + i as usize);
+        let runs: Vec<&[u8]> = order().map(|i| rows.row(i)).collect();
+        let records: Vec<_> = order().map(|i| all.get(i).unwrap().to_owned()).collect();
+        writer
+            .add(&NewSegment {
+                vectors: &runs,
+                records: &records,
+                data: None,
+                integers: true,
+                groups: Some(&arranged.part),
+            })
+            .unwrap();
+    }
+    writer.publish().unwrap();
+}
+
+/// The file `path`, made by `make` under another name if it is not
+/// there, so that a run that ends early leaves no part of one.
+fn kept(path: PathBuf, make: impl FnOnce(&Path)) -> PathBuf {
+    if !path.exists() {
+        let part = path.with_extension("part");
+        let _ = std::fs::remove_file(&part);
+        let started = Instant::now();
+        make(&part);
+        std::fs::rename(&part, &path).unwrap();
+        let seconds = started.elapsed().as_secs_f64();
+        eprintln!("{} in {seconds:.1} s", path.display());
+    }
+    path
+}
+
+type Place = (usize, u64);
+
+/// The shares found for the queries of one class, and the 2.5th and
+/// the 97.5th percentile of the mean of as many drawn from them.
+fn interval(shares: &[f64]) -> (f64, f64, f64) {
+    let mean = |sum: f64| sum / shares.len() as f64;
+    let mut rng = Lcg(0xb007);
+    let mut drawn: Vec<f64> = (0..1000)
+        .map(|_| {
+            let one = |_| shares[rng.next() as usize % shares.len()];
+            mean((0..shares.len()).map(one).sum())
+        })
+        .collect();
+    drawn.sort_by(f64::total_cmp);
+    (mean(shares.iter().sum()), drawn[25], drawn[974])
+}
+
+/// `near` and `anywhere` as columns.
+fn classes(shares: &[f64]) -> String {
+    let of = |k: usize| {
+        let class: Vec<f64> = shares.iter().skip(k).step_by(2).copied().collect();
+        let (mean, low, high) = interval(&class);
+        format!("{mean:.3} ({low:.3} to {high:.3})")
+    };
+    format!("{} | {}", of(0), of(1))
+}
+
+/// A group as the rule of the engine sees it for one query.
+struct Seen {
+    segment: usize,
+    /// Its place among the groups of its segment, the nearest first.
+    place: usize,
+    range: (u64, u64),
+    expected: f64,
+    scale: f64,
+}
+
+/// What a rule read for one query.
+struct Read {
+    records: u64,
+    share: f64,
+    /// The distance of the last of the nearest in the first groups.
+    bound: f64,
+    /// For each exact answer, whether its group was read.
+    found: Vec<bool>,
+}
+
+/// The rule of `search::Reach` for the products, with the first groups
+/// of each segment `more` times as many and the share times `margin`.
+fn read(
+    index: &Index,
+    seen: &[Seen],
+    take: &[usize],
+    q: &[f32],
+    answers: &[Place],
+    (more, margins): (usize, &[f64]),
+) -> Vec<Read> {
+    // the groups of the table, and where those have fewer records than
+    // are asked for, the most promising of the others until they have
+    let by_table = |g: &Seen| g.place < take[g.segment] * more;
+    let mut held: u64 = seen.iter().filter(|g| by_table(g)).map(|g| g.range.1).sum();
+    let mut rest: Vec<usize> = (0..seen.len()).filter(|i| !by_table(&seen[*i])).collect();
+    rest.sort_by(|a, b| seen[*a].expected.total_cmp(&seen[*b].expected));
+    let mut begins: Vec<bool> = seen.iter().map(by_table).collect();
+    for i in rest {
+        if held >= answers.len() as u64 {
+            break;
+        }
+        begins[i] = true;
+        held += seen[i].range.1;
+    }
+    let width = q.len() * 4;
+    let mut near: Vec<(f64, f64)> = seen
+        .par_iter()
+        .zip(&begins)
+        .filter(|(_, begins)| **begins)
+        .flat_map_iter(|(g, _)| {
+            let v = index.vectors(&index.segments()[g.segment]);
+            let run = &v[g.range.0 as usize * width..(g.range.0 + g.range.1) as usize * width];
+            let mut far: Vec<(f64, f64)> = run
+                .chunks_exact(width)
+                .map(|v| {
+                    let far = -f64::from(score::dot(q, v));
+                    (far, (g.expected - far) / g.scale)
+                })
+                .collect();
+            far.sort_by(|a, b| a.0.total_cmp(&b.0));
+            far.truncate(answers.len());
+            far
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.truncate(answers.len());
+    let bound = match near.len() == answers.len() {
+        true => near[near.len() - 1].0,
+        false => f64::INFINITY,
+    };
+    let share = near.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
+    let share = share.min(1.0);
+    margins
+        .iter()
+        .map(|margin| {
+            let wide = (share * margin).min(1.0).max(share);
+            let mut found = vec![false; answers.len()];
+            let mut records = 0;
+            for (g, begins) in seen.iter().zip(&begins) {
+                if !begins && g.expected - wide * g.scale > bound {
+                    continue;
+                }
+                records += g.range.1;
+                for (f, (segment, record)) in found.iter_mut().zip(answers) {
+                    *f |= *segment == g.segment
+                        && (g.range.0..g.range.0 + g.range.1).contains(record);
+                }
+            }
+            Read {
+                records,
+                share,
+                bound,
+                found,
+            }
+        })
+        .collect()
+}
+
+fn share_of(found: &[bool]) -> f64 {
+    found.iter().filter(|f| **f).count() as f64 / found.len() as f64
+}
+
+fn percentile(sorted: &[f64], share: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * share).round() as usize]
+}
+
+fn main() {
+    let n: usize = env("N", 100_000);
+    let d: usize = env("D", 768);
+    let centres: usize = env("CENTRES", 256);
+    let asked: usize = env("QUERIES", 200);
+    let seed: u64 = env("SEED", 0);
+    let limit: usize = env("K", 10);
+    let segments: usize = env("SEGMENTS", 16).clamp(1, n);
+    let recalls: Vec<f32> = list("RECALLS", "0.95,0.90,0.97,0.99");
+    let probes: Vec<usize> = list("PROBES", "");
+    let margins: Vec<f64> = list("MARGINS", "1,1.1,1.25,1.5,2");
+    let more: Vec<usize> = list("MORE", "1,2,4");
+    let measure = Measure::from_name(&env("MEASURE", "cosine".to_string())).expect("MEASURE");
+    assert!(
+        measure != Measure::L2,
+        "the rule computed is not that of l2"
+    );
+    assert!(asked >= 2 && more.first() == Some(&1));
+
+    let dir = PathBuf::from(env("DIR", "build/bench-recall".to_string()))
+        .join(format!("{n}-{d}-{centres}-{}", measure.name()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rng = Lcg(0x5eed);
+    let middle: Vec<Vec<f32>> = (0..centres)
+        .map(|_| (0..d).map(|_| rng.noise()).collect())
+        .collect();
+    let (records, vectors) = (dir.join("records.jsonl"), dir.join("vectors.f32"));
+    // the numbers after the records, from which `benches/search.rs`
+    // makes its queries: written last, so that it says the two are whole
+    let state = kept(dir.join("state"), |part| {
+        generate(&records, &vectors, n, &middle, &mut rng);
+        std::fs::write(part, rng.0.to_string()).unwrap();
+    });
+    let input = |groups: bool| Input {
+        records: &records,
+        vectors: Some(&vectors),
+        dimension: Some(d as u32),
+        measure,
+        integers: groups,
+        groups: groups.then_some(0),
+    };
+    let one = kept(dir.join("one.aildb"), |part| {
+        build(part, &input(true)).unwrap();
+    });
+    let mut layouts = vec![("1 segment".to_string(), one)];
+    if segments > 1 {
+        let several = kept(dir.join(format!("{segments}.aildb")), |part| {
+            let plain = dir.join("plain.aildb");
+            build(&plain, &input(false)).unwrap();
+            cut(&plain, part, segments);
+            std::fs::remove_file(&plain).unwrap();
+        });
+        let again = kept(dir.join(format!("{segments}-compacted.aildb")), |part| {
+            std::fs::copy(&several, part).unwrap();
+            compact(part).unwrap();
+        });
+        layouts.push((format!("{segments} segments"), several));
+        layouts.push((format!("{segments} compacted"), again));
+    }
+
+    let mut rng = match seed {
+        0 => Lcg(std::fs::read_to_string(state).unwrap().parse().unwrap()),
+        s => Lcg(s),
+    };
+    let queries: Vec<Vec<f32>> = (0..asked)
+        .map(|i| match i % 2 {
+            0 => {
+                let c = &middle[rng.next() as usize % centres];
+                c.iter().map(|x| x + rng.noise() * 0.35).collect()
+            }
+            _ => (0..d).map(|_| rng.noise()).collect(),
+        })
+        .collect();
+    println!(
+        "{n} records of {d} dimensions about {centres} centres, measure {}, {asked} queries of the seed {seed}, the {limit} nearest, {} threads",
+        measure.name(),
+        std::thread::available_parallelism().map_or(1, |t| t.get()),
+    );
+
+    let mut searched = String::new();
+    let mut ruled = String::new();
+    let mut missed = String::new();
+    for (name, file) in &layouts {
+        let index = Index::open(file).unwrap();
+        let ask = |vector, recall, probes| Query {
+            vector,
+            limit,
+            filters: &[],
+            threads: 0,
+            integers: true,
+            probes,
+            recall,
+        };
+        let places = |q: &Query| -> (Vec<Place>, u64, u64) {
+            let (hits, counts) = search_counted(&index, q).unwrap();
+            let of = hits.iter().map(|h| (h.segment, h.record)).collect();
+            (of, counts.passed, counts.scored)
+        };
+        let exact: Vec<Vec<Place>> = queries
+            .iter()
+            .map(|q| places(&ask(q, None, None)).0)
+            .collect();
+        let csv = dir.join(format!("{}.csv", name.replace(' ', "-")));
+        let mut csv = std::io::BufWriter::new(std::fs::File::create(csv).unwrap());
+        writeln!(csv, "seed,query,class,search,ms,found,read,scored").unwrap();
+        // what the engine read for the first share, to compare with
+        // the rule that is computed
+        let mut by_engine: Vec<u64> = Vec::new();
+        let asks = std::iter::once((None, None))
+            .chain(recalls.iter().map(|r| (Some(*r), None)))
+            .chain(probes.iter().map(|p| (None, Some(*p))));
+        for (recall, probes) in asks {
+            let text = match (recall, probes) {
+                (Some(r), _) => format!("recall {r}"),
+                (_, Some(p)) => format!("probes {p}"),
+                _ => "exact".to_string(),
+            };
+            for q in queries.iter().take(8) {
+                places(&ask(q, recall, probes));
+            }
+            let (mut times, mut shares) = (Vec::new(), Vec::new());
+            let mut sums = (0u64, 0u64);
+            for (i, q) in queries.iter().enumerate() {
+                let started = Instant::now();
+                let (got, passed, scored) = places(&ask(q, recall, probes));
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                let found: Vec<bool> = exact[i].iter().map(|p| got.contains(p)).collect();
+                let class = ["near", "anywhere"][i % 2];
+                let share = share_of(&found);
+                writeln!(
+                    csv,
+                    "{seed},{i},{class},{text},{ms:.4},{share:.3},{passed},{scored}"
+                )
+                .unwrap();
+                times.push(ms);
+                shares.push(share);
+                sums = (sums.0 + passed, sums.1 + scored);
+                if recall == Some(recalls[0]) {
+                    by_engine.push(passed);
+                }
+            }
+            let (p50, p99) = milliseconds(times);
+            searched += &format!(
+                "| {name} | {text} | {p50:.2} | {p99:.2} | {} | {} | {} |\n",
+                classes(&shares),
+                sums.0 / asked as u64,
+                sums.1 / asked as u64
+            );
+        }
+        csv.flush().unwrap();
+
+        // the rules, computed from the groups
+        let groups: Vec<_> = index
+            .segments()
+            .iter()
+            .map(|s| index.groups(s).unwrap().unwrap())
+            .collect();
+        let width = width_of(&index, recalls[0]);
+        let take: Vec<usize> = groups.iter().map(|g| g.probes_for(recalls[0])).collect();
+        let mut table = vec![vec![(Vec::new(), [0u64; 2]); margins.len()]; more.len()];
+        let mut lost: Vec<(f64, f64, f64)> = Vec::new();
+        for (i, q) in queries.iter().enumerate() {
+            let mut q = q.clone();
+            if measure == Measure::Cosine {
+                score::normalize(&mut q).unwrap();
+            }
+            let length = q.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt();
+            let seen: Vec<Seen> = groups
+                .par_iter()
+                .enumerate()
+                .flat_map_iter(|(segment, g)| {
+                    let ranked = g.ranked(measure, &q);
+                    let of = move |(place, r): (usize, aildb::search::groups::Ranked)| Seen {
+                        segment,
+                        place,
+                        range: g.range(r.group),
+                        expected: f64::from(r.mean),
+                        // a group of one record has no radius
+                        scale: (length * f64::from(g.radius(r.group))).max(f64::MIN_POSITIVE),
+                    };
+                    ranked.into_iter().enumerate().map(of)
+                })
+                .collect();
+            for (m, times) in more.iter().enumerate() {
+                let all = read(&index, &seen, &take, &q, &exact[i], (*times, &margins));
+                if m == 0 {
+                    let all = read(&index, &seen, &take, &q, &exact[i], (1, &[width]));
+                    assert_eq!(
+                        all[0].records, by_engine[i],
+                        "the rule computed is not that of the engine: {name}, query {i}"
+                    );
+                    for (found, (segment, record)) in all[0].found.iter().zip(&exact[i]) {
+                        if !found {
+                            let g = seen
+                                .iter()
+                                .find(|g| {
+                                    g.segment == *segment
+                                        && (g.range.0..g.range.0 + g.range.1).contains(record)
+                                })
+                                .unwrap();
+                            let needed = (g.expected - all[0].bound) / g.scale;
+                            lost.push((
+                                (g.place + 1) as f64,
+                                take[*segment] as f64,
+                                needed / all[0].share,
+                            ));
+                        }
+                    }
+                }
+                for (cell, one) in table[m].iter_mut().zip(all) {
+                    cell.0.push(share_of(&one.found));
+                    cell.1[i % 2] += one.records;
+                }
+            }
+        }
+        for (times, row) in more.iter().zip(&table) {
+            for (margin, (shares, records)) in margins.iter().zip(row) {
+                ruled += &format!(
+                    "| {name} | {times} | {margin} | {} | {} | {} |\n",
+                    classes(shares),
+                    records[0] / asked.div_ceil(2) as u64,
+                    records[1] / (asked / 2) as u64
+                );
+            }
+        }
+        let count: usize = groups.iter().map(|g| g.len()).sum();
+        let of = |f: fn(&(f64, f64, f64)) -> f64, digits: usize| {
+            let mut all: Vec<f64> = lost.iter().map(f).collect();
+            all.sort_by(f64::total_cmp);
+            match all.is_empty() {
+                true => "- | - | -".to_string(),
+                false => [0.5, 0.9, 1.0]
+                    .map(|p| format!("{:.digits$}", percentile(&all, p)))
+                    .join(" | "),
+            }
+        };
+        missed += &format!(
+            "| {name} | {count} | {} to {} | {} | {} | {} |\n",
+            take.iter().min().unwrap(),
+            take.iter().max().unwrap(),
+            lost.len(),
+            of(|l| l.0, 0),
+            of(|l| l.2, 2),
+        );
+    }
+    println!(
+        "\n| index | search | p50 ms | p99 ms | found near | found anywhere | records read | scored |\n|---|---|---|---|---|---|---|---|\n{searched}"
+    );
+    println!(
+        "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}",
+        recalls[0]
+    );
+    println!(
+        "The records missed, recall {}: the place of their group and the share needed over the one measured, each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|\n{missed}",
+        recalls[0]
+    );
+}

@@ -198,15 +198,31 @@ fn place_of(measure: Measure, length: f64, mean: f32, radius: f32, spread: f64) 
 /// nearest. The share is of this query: one that is like the records
 /// of a group finds them no nearer than expected, and reads few other
 /// groups, and one that is unlike every record reads many. It is at
-/// most 1. The groups of the table are read whole before the others
-/// are chosen, so which thread scored what changes nothing of the
-/// choice.
+/// most 1. With `cosine` and `dot` in an index of one segment it is
+/// taken greater, the more the more is asked for (`width_of`), since
+/// the records that are found first say too little of how near one of
+/// another group can be. The groups of the table are read whole before
+/// the others are chosen, so which thread scored what changes nothing
+/// of the choice.
 struct Reach {
     share: f64,
 }
 
+/// What the share of `Reach` is multiplied by in a search of `index`
+/// by `recall`: 1.1 for 0.95, 1.25 for 0.99, on the line through the
+/// two, and never less than 1. It is of an index of one segment with
+/// `cosine` or `dot`. In several segments, whose groups are more and
+/// say less of their records, such a width would read many groups for
+/// a query that has all its nearest records already.
+pub fn width_of(index: &Index, recall: f32) -> f64 {
+    match (index.header().measure, index.segments().len()) {
+        (Measure::Cosine | Measure::Dot, 1) => (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(1.0),
+        _ => 1.0,
+    }
+}
+
 impl Reach {
-    fn new(taken: &[Unit], top: &TopK) -> Reach {
+    fn new(taken: &[Unit], top: &TopK, width: f64) -> Reach {
         let mut most: Option<f64> = None;
         for found in top.kept() {
             let of = taken.iter().find(|u| {
@@ -222,8 +238,11 @@ impl Reach {
                 most = Some(most.map_or(share, |m| m.max(share)));
             }
         }
+        let share = most.unwrap_or(0.0).min(1.0);
         Reach {
-            share: most.unwrap_or(0.0).min(1.0),
+            // a share below 0, of records that are all farther than
+            // expected, is not widened: that would read less
+            share: (share * width).min(1.0).max(share),
         }
     }
 
@@ -546,7 +565,8 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
             .unwrap_or(units.len());
         let (mut top, mut counts) = run(&tasks_of(&units[..split]), f32::INFINITY)?;
         let bound = top.bound().unwrap_or(f32::INFINITY);
-        let reach = Reach::new(&units[..split], &top);
+        let width = query.recall.map_or(1.0, |r| width_of(index, r));
+        let reach = Reach::new(&units[..split], &top, width);
         let rest: Vec<Unit> = units[split..]
             .iter()
             .filter(|u| match u.group {

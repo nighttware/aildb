@@ -9,9 +9,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aildb::format::Measure;
+use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within, default_count, permute, reorder};
 use aildb::search::{Counts, Hit, Query, search_counted};
-use aildb::store::{Index, compact};
+use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{aildb, on, write};
 
 struct Numbers(u64);
@@ -281,6 +282,103 @@ fn recall_reads_on_where_the_table_is_not_enough() {
         let (_, one) = run(&index, &vectors[7], 10, Some(1), None);
         let largest = (0..groups.len()).map(|g| groups.range(g).1).max().unwrap();
         assert!(one.passed <= largest);
+    }
+}
+
+/// How many records a search by `recall` for the product `q` is to
+/// read, as `docs/format.md` says it, with the share times `width`.
+fn read_by_the_rule(index: &Index, q: &[f32], limit: usize, recall: f32, width: f64) -> u64 {
+    let product = |v: &[u8]| f64::from(aildb::search::score::dot(q, v));
+    let length = q.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt();
+    // the groups of the table, and of the others the product with the
+    // mean, the scale and the number of records
+    let (mut found, mut others, mut read) = (Vec::new(), Vec::new(), 0);
+    for s in index.segments() {
+        let groups = index.groups(s).unwrap().unwrap();
+        let mut order: Vec<(f64, usize)> = (0..groups.len())
+            .map(|g| (product(groups.mean(g)), g))
+            .collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (place, (mean, g)) in order.into_iter().enumerate() {
+            let scale = length * f64::from(groups.radius(g));
+            let (first, count) = groups.range(g);
+            if place >= groups.probes_for(recall) {
+                others.push((mean, scale, count));
+                continue;
+            }
+            read += count;
+            let rows = index.vectors(s).chunks_exact(q.len() * 4);
+            for v in rows.skip(first as usize).take(count as usize) {
+                found.push((product(v), (product(v) - mean) / scale));
+            }
+        }
+    }
+    assert!(found.len() >= limit, "the groups of the table are enough");
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(limit);
+    let share = found.iter().map(|f| f.1).fold(f64::MIN, f64::max).min(1.0);
+    let share = if share > 0.0 {
+        (share * width).min(1.0)
+    } else {
+        share
+    };
+    let last = found[limit - 1].0;
+    let more = others.iter().filter(|o| o.0 + share * o.1 >= last);
+    read + more.map(|o| o.2).sum::<u64>()
+}
+
+#[test]
+fn recall_reads_wider_in_one_segment_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut numbers = Numbers(25);
+    let (text, _) = records(&mut numbers);
+    let file = write(dir.path(), "r.jsonl", text.as_bytes());
+    let path = build(dir.path(), "g", &file, Measure::Dot, &["-g", "40"]);
+    let one = Index::open(&path).unwrap();
+    // the same segment twice
+    let twice = dir.path().join("twice");
+    let s = &one.segments()[0];
+    let all = one.records(s).unwrap();
+    let named: Vec<_> = (0..COUNT).map(|i| all.get(i).unwrap().to_owned()).collect();
+    let rows = Rows::whole(DIMENSION * 4, one.vectors(s));
+    let arranged = arrange(&rows, DIMENSION, 40, Measure::Dot, None).unwrap();
+    let order = || arranged.order.iter().map(|i| i as usize);
+    let runs: Vec<&[u8]> = order().map(|i| rows.row(i)).collect();
+    let named: Vec<_> = order().map(|i| named[i].clone()).collect();
+    let mut writer = Writer::create(&twice, one.header()).unwrap();
+    for _ in 0..2 {
+        writer
+            .add(&NewSegment {
+                vectors: &runs,
+                records: &named,
+                data: None,
+                integers: true,
+                groups: Some(&arranged.part),
+            })
+            .unwrap();
+    }
+    writer.publish().unwrap();
+    let two = Index::open(&twice).unwrap();
+    assert_eq!((one.segments().len(), two.segments().len()), (1, 2));
+    // the width that each share is given in one segment, and that a
+    // query is found which it makes read more
+    for (recall, width) in [(0.5, 1.0), (0.95, 1.1), (0.97, 1.175), (0.99, 1.25)] {
+        let mut wider = 0;
+        for round in 0..40 {
+            let q: Vec<f32> = (0..DIMENSION).map(|_| numbers.unit()).collect();
+            let (_, r) = run(&one, &q, 10, None, Some(recall));
+            let said = read_by_the_rule(&one, &q, 10, recall, width);
+            assert_eq!(r.passed, said, "one segment, {recall}, {round}");
+            wider += usize::from(said > read_by_the_rule(&one, &q, 10, recall, 1.0));
+            let (_, r) = run(&two, &q, 10, None, Some(recall));
+            let said = read_by_the_rule(&two, &q, 10, recall, 1.0);
+            assert_eq!(r.passed, said, "two segments, {recall}, {round}");
+        }
+        assert_eq!(
+            wider > 0,
+            width > 1.0,
+            "{recall}: {wider} queries read more"
+        );
     }
 }
 

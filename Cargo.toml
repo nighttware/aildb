@@ -71,6 +71,10 @@ codegen-units = 1
 name = "search"
 harness = false
 
+[[bench]]
+name = "recall"
+harness = false
+
 [dev-dependencies]
 tempfile = "3.27.0"
 

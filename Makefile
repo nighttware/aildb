@@ -16,6 +16,11 @@
 # make bench [N=100000] [D=768] [CENTRES=256] [QUERIES=200] [MEASURE=cosine] [RECALL=0.95] [SEGMENTS=16]
 #                  the measurements of docs/performance.md, on
 #                  vectors that are generated
+# make bench-recall [N=100000] [CENTRES=256] [QUERIES=200] [SEGMENTS=16]
+#                  what a search by recall misses, in one segment, in
+#                  several and after compact; the indexes stay in
+#                  build/bench-recall. Of the environment: SEED, K,
+#                  RECALLS, PROBES, MARGINS, MORE, DIR
 # make eval MODEL=FILE [CORPORA="ail aildb hiredis"] [FEATURES=cuda]
 #                  the retrieval evaluation of docs/evaluation.md; it
 #                  needs git, the network the first time, and a
@@ -104,6 +109,9 @@ test-model:
 bench:
 	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) RECALL=$(RECALL) SEGMENTS=$(SEGMENTS) $(CARGO) bench --bench search
 
+bench-recall:
+	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) SEGMENTS=$(SEGMENTS) $(CARGO) bench --bench recall
+
 eval:
 	tools/eval.sh $(MODEL) $(CORPORA)
 
@@ -143,4 +151,4 @@ image:
 image-check:
 	MODEL=$(MODEL) tools/image-check.sh
 
-.PHONY: all test test-model bench eval eval-pt eval-files eval-media answer eval-large eval-text parts pdfs dist dist-check image image-check
+.PHONY: all test test-model bench bench-recall eval eval-pt eval-files eval-media answer eval-large eval-text parts pdfs dist dist-check image image-check

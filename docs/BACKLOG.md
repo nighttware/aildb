@@ -865,3 +865,8 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] Link the listing of the MCP server on Glama (2026-12-30):
   `glama.json` names the maintainer who may claim it, and the
   README has the link to it (`README.md`).
+- [x] What a search by `recall` misses (2026-12-31): `make
+  bench-recall`, and the share by which it reads on widened by what
+  is asked for in an index of one segment (`docs/format.md`,
+  `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

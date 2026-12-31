@@ -483,10 +483,13 @@ For `cosine` and `dot` a record is expected at the product of the
 query and the mean of its group, and the scale is the length of the
 query times the radius. Each of the `k` nearest records found so far
 has a greater product than expected by a share of the scale of its
-own group; a group whose scale is 0 is not counted. With `s` for the
-greatest of those shares, and at most 1, a group that was not read is
-read if the product with its mean plus `s` times its scale is not
-below the product of the `k`-th record found.
+own group; a group whose scale is 0 is not counted. Let `s` be the
+greatest of those shares, and at most 1. In an index of one segment
+an `s` above 0 is taken `1.1 + 3.75 * (SHARE - 0.95)` times as great,
+never less than it was and still at most 1: 1.1 times for the share
+0.95 and 1.25 times for 0.99. A group that was not read is read if the
+product with its mean plus `s` times its scale is not below the
+product of the `k`-th record found.
 
 For `l2` the mean alone does not say where the records are: the
 squared distance of the query and a record is that of the query and
