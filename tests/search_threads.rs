@@ -226,9 +226,8 @@ fn the_same_rounds_on_any_number_of_threads() {
                 }
             }
             // the groups it begins with are the first
-            let rounds = layout.len() == 1 || measure == Measure::L2;
             assert!(
-                if rounds { most > 2 } else { most <= 2 },
+                most > 2,
                 "{}, {layout:?}: at most {most} rounds",
                 measure.name()
             );

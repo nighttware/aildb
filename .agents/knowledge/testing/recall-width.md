@@ -10,15 +10,16 @@ status: current
 A search with `--recall` reads the groups of the table of a segment
 and then those that the share it measured says may hold a record
 (`docs/format.md`). For a query unlike every record it stopped too
-early. In an index of one segment with `cosine` or `dot` that share is
-now taken wider, the more the more is asked for: 1.1 times for 0.95,
-1.25 times for 0.99, and it is taken again after each round of groups
-until none is left that may hold a record. Both wait for review.
+early. With `cosine` or `dot` that share is now taken wider, the more
+the more is asked for: 1.1 times for 0.95, 1.25 times for 0.99. The
+groups are then read in steps, the most promising first, chosen again
+before each step, until none may hold a record or two steps have found
+nothing. It waits for review.
 
 The figures are of 2026-12-30 and 2026-12-31, on a 12th Gen Intel Core
 i7-12700H with 20 threads and 61 GB of memory, Linux 7.0, rustc 1.99.0,
 the engine of `5b66f97` before and the same with the width after
-(`6066092`); "in rounds" is that with the rounds.
+(`6066092`); "in rounds" is `623beae`, "in steps" what followed it.
 
 ## The decisions
 
@@ -46,18 +47,30 @@ the engine of `5b66f97` before and the same with the width after
   for 0.95 at a million, and `--recall` changed little. Rejected: 1.25
   for every share, which made a search of word vectors with 0.95 take
   2.07 ms where it took 1.40 ms, for 0.994 found where 0.981 were.
-- **Several segments are read as before** (2026-12-30). In 16 segments
-  a width of 1.25 would read about 29,000 records for a query like the
-  records, which reads 2,100 and finds all, and would still find less
-  than 0.95 for the others. A compaction gives back what they lose:
-  0.698 in 16 segments, 0.866 after `compact`, before the width.
+- **Several segments were read as before, and are not any more**
+  (2026-12-30, changed 2026-12-31). A width of 1.25 in one round would
+  read about 29,000 records in 16 segments, by the rule computed, for
+  a query like the records, and still find less than 0.95 for the
+  others. In steps it finds 0.9784 for them, and a query like the
+  records, which finds all either way, reads 21,284 for 0.99 and 2,266
+  for 0.95.
+- **Steps in place of rounds** (2026-12-31). A round read every group
+  that might hold a record at once. The first 64, then 128 and so on,
+  the most promising first, find as much and read less, since what the
+  first find leaves out others, and two steps that find nothing are
+  taken for the end. Chosen on queries of the seed 3 and on every
+  fourth word: a first step of 32 found less in 16 segments (0.950
+  against 0.975 for the width 1.25), one quiet step in place of two
+  found much less (0.898), and widths of 1.5 and 2 read 58,764 and
+  63,497 records for a query like the records. A step of which no
+  record passes the filters says nothing and is not counted.
 - **The groups are chosen again after each round** (2026-12-31). The
   width that is enough grows with the index, and the share measured in
   the first groups does not. Taken again from all that was read, with
   the same width, it does: a query like the records chooses nothing
   the second time and reads what it read. It is no cheaper way to a
   share: for as much found it reads about what a greater width reads
-  in one round. It is of one segment with `cosine` or `dot`.
+  in one round.
 - **`build` does not measure the width** (2026-12-31). Tried in a
   prototype, with queries that a build can make from the records, the
   width being the least with which they find what is asked for.
@@ -167,8 +180,81 @@ The word vectors, the first of two runs of each:
 | 0.99 | one round | 4.67 | 14.29 | 0.9990 | 0.4138 |
 | 0.99 | in rounds | 4.75 | 14.51 | 0.9992 | 0.4202 |
 
+## In steps
+
+One run after the other, the one that began changing with the seed,
+nothing else running, each found in `build/bench-recall-runs`. The
+exact search of the queries anywhere took 35.24 ms at the median at a
+million records and 336.34 ms at ten million, more than in the tables
+above, so that the times of two tables do not compare. A million
+records, the seeds 0, 1 and 2, 450 queries of each class:
+
+| segments | recall | queries | | p50 ms | p95 ms | p99 ms | found | records read |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 0.95 | near | rounds | 1.18 | 1.82 | 2.07 | 1.0000 | 1350 |
+| 1 | 0.95 | near | steps | 1.12 | 1.76 | 2.28 | 1.0000 | 1350 |
+| 1 | 0.95 | anywhere | rounds | 3.27 | 6.76 | 8.99 | 0.9667 | 41570 |
+| 1 | 0.95 | anywhere | steps | 3.10 | 6.47 | 8.35 | 0.9667 | 41236 |
+| 1 | 0.99 | near | rounds | 1.60 | 2.33 | 2.64 | 1.0000 | 2236 |
+| 1 | 0.99 | near | steps | 1.57 | 2.29 | 2.68 | 1.0000 | 2236 |
+| 1 | 0.99 | anywhere | rounds | 4.82 | 9.71 | 12.09 | 0.9938 | 91541 |
+| 1 | 0.99 | anywhere | steps | 4.57 | 9.54 | 10.90 | 0.9938 | 89638 |
+| 16 | 0.95 | near | one round, no width | 2.96 | 3.48 | 3.77 | 1.0000 | 2087 |
+| 16 | 0.95 | near | steps | 3.62 | 4.56 | 5.23 | 1.0000 | 2266 |
+| 16 | 0.95 | anywhere | one round, no width | 3.48 | 6.70 | 8.36 | 0.6967 | 30186 |
+| 16 | 0.95 | anywhere | steps | 8.52 | 17.43 | 19.93 | 0.9013 | 138058 |
+| 16 | 0.99 | near | one round, no width | 3.00 | 3.70 | 4.07 | 1.0000 | 2463 |
+| 16 | 0.99 | near | steps | 4.66 | 7.43 | 8.19 | 1.0000 | 21284 |
+| 16 | 0.99 | anywhere | one round, no width | 3.58 | 6.95 | 9.03 | 0.7122 | 33730 |
+| 16 | 0.99 | anywhere | steps | 16.58 | 25.17 | 26.74 | 0.9784 | 311414 |
+
+The 16 segments after `compact`, in steps, find 0.9584 for 0.95 with a
+p50 of 3.08 ms and 0.9871 for 0.99 with 4.75 ms. A compaction is still
+what serves a query unlike the records.
+
+Ten million records, one segment, the seeds 0 and 1, 200 queries:
+
+| recall | queries | | p50 ms | p95 ms | p99 ms | found | records read |
+|---|---|---|---|---|---|---|---|
+| 0.95 | near | rounds | 4.21 | 6.00 | 6.83 | 1.0000 | 4210 |
+| 0.95 | near | steps | 4.21 | 5.88 | 6.35 | 1.0000 | 4210 |
+| 0.95 | anywhere | rounds | 13.58 | 57.18 | 82.79 | 0.9355 | 447128 |
+| 0.95 | anywhere | steps | 12.64 | 53.78 | 68.31 | 0.9355 | 411284 |
+| 0.99 | near | rounds | 4.97 | 6.44 | 6.70 | 1.0000 | 4210 |
+| 0.99 | near | steps | 4.74 | 6.45 | 6.89 | 1.0000 | 4210 |
+| 0.99 | anywhere | rounds | 39.16 | 114.38 | 142.80 | 0.9895 | 1275926 |
+| 0.99 | anywhere | steps | 32.44 | 110.06 | 134.61 | 0.9895 | 1192402 |
+
+The word vectors, the first of two runs of each: in one segment; cut
+in the order of the file into 16 equal segments and into 8 of which
+each is half of the one before; and 16 of the records in the order of
+their groups, as texts of one subject come together. The second runs
+have the same shares and medians within 0.07 ms:
+
+| index | recall | | p50 ms | p99 ms | found | read |
+|---|---|---|---|---|---|---|
+| 1 | 0.95 | before | 1.83 | 15.41 | 0.9894 | 0.1740 |
+| 1 | 0.95 | steps | 1.79 | 15.04 | 0.9887 | 0.1315 |
+| 1 | 0.99 | before | 5.13 | 15.87 | 0.9992 | 0.4202 |
+| 1 | 0.99 | steps | 5.09 | 15.96 | 0.9982 | 0.3248 |
+| 16 | 0.95 | before | 2.93 | 16.23 | 0.9888 | 0.1087 |
+| 16 | 0.95 | steps | 2.76 | 10.21 | 0.9889 | 0.0700 |
+| 16 | 0.99 | before | 4.89 | 16.37 | 0.9968 | 0.2150 |
+| 16 | 0.99 | steps | 5.07 | 8.45 | 0.9966 | 0.1736 |
+| 8 halves | 0.95 | before | 2.38 | 15.30 | 0.9896 | 0.1210 |
+| 8 halves | 0.95 | steps | 2.41 | 12.46 | 0.9931 | 0.0946 |
+| 8 halves | 0.99 | before | 4.74 | 15.68 | 0.9976 | 0.2471 |
+| 8 halves | 0.99 | steps | 4.86 | 9.53 | 0.9982 | 0.2207 |
+| 16 by group | 0.95 | before | 2.26 | 12.57 | 0.9800 | 0.0585 |
+| 16 by group | 0.95 | steps | 2.29 | 9.81 | 0.9888 | 0.0478 |
+| 16 by group | 0.99 | before | 3.36 | 14.59 | 0.9948 | 0.1163 |
+| 16 by group | 0.99 | steps | 3.35 | 6.59 | 0.9942 | 0.0954 |
+
+With word vectors several segments lose nothing, before or after: what
+they lose at a million records of the bench is of queries that are
+unlike every record.
+
 ## What was not measured
 
 Passages of text with the width or in rounds, more than two seeds at
-ten million, whether the greater median of the queries near the records
-is of the rounds or of the order of the runs, and `dot` but for the records that a test counts.
+ten million, and `dot` but for the records that a test counts.

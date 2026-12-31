@@ -18,8 +18,7 @@
 //! the row of 1 and of the margin of the engine (`search::width_of`) is
 //! the rule of the engine, and the run ends if, for a query and a share
 //! of `RECALLS`, it does not read the groups that the engine read and
-//! find the answers that the engine found. In an index of one segment the rule is
-//! in rounds, as the engine's is (`search::in_rounds`). A record of a
+//! find the answers that the engine found. A record of a
 //! group that is read is always found, so the shares are what the
 //! engine would find.
 //!
@@ -42,7 +41,7 @@ use aildb::build::{Input, build};
 use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
-use aildb::search::{Query, in_rounds, score, search_counted, search_traced, width_of};
+use aildb::search::{FIRST_STEP, QUIET, Query, score, search_counted, search_traced, width_of};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{Lcg, Run, env, milliseconds};
 use rayon::prelude::*;
@@ -269,7 +268,9 @@ fn read(
         let mut on = begins.clone();
         let mut now: Vec<usize> = (0..seen.len()).filter(|i| on[*i]).collect();
         let mut near: Vec<Near> = Vec::new();
-        let (share, bound) = loop {
+        let (mut step, mut quiet) = (FIRST_STEP, 0);
+        let (mut share, mut bound, mut first) = (0.0, f64::INFINITY, true);
+        while !now.is_empty() {
             let new: Vec<usize> = now
                 .iter()
                 .copied()
@@ -279,28 +280,42 @@ fn read(
             for (i, list) in new.into_iter().zip(lists) {
                 known[i] = Some(list);
             }
+            let last = near.get(answers.len() - 1).map(|x| x.2);
             for i in &now {
+                on[*i] = true;
                 near.extend(known[*i].iter().flatten());
             }
             near.sort_by(before);
             near.truncate(answers.len());
-            let bound = match near.len() == answers.len() {
+            let full = near.len() == answers.len();
+            quiet = match !first && full && near.last().map(|x| x.2) == last {
+                true => quiet + 1,
+                false => 0,
+            };
+            first = false;
+            if quiet == QUIET {
+                break;
+            }
+            bound = match full {
                 true => near[near.len() - 1].0,
                 false => f64::INFINITY,
             };
             let most = near.iter().filter_map(|x| x.1).reduce(f64::max);
-            let share = most.unwrap_or(0.0).min(1.0);
+            share = most.unwrap_or(0.0).min(1.0);
             let wide = (share * margin).min(1.0).max(share);
+            let least = |i: usize| seen[i].expected - wide * seen[i].scale;
             now = (0..seen.len())
-                .filter(|i| !on[*i] && seen[*i].expected - wide * seen[*i].scale <= bound)
+                .filter(|i| !on[*i] && least(*i) <= bound)
                 .collect();
-            for i in &now {
-                on[*i] = true;
-            }
-            if now.is_empty() || !in_rounds(index) {
-                break (share, bound);
-            }
-        };
+            now.sort_by(|a, b| {
+                let place = |i: usize| (seen[i].segment, seen[i].group);
+                least(*a)
+                    .total_cmp(&least(*b))
+                    .then(place(*a).cmp(&place(*b)))
+            });
+            now.truncate(step);
+            step *= 2;
+        }
         let mut found = vec![false; answers.len()];
         let mut records = 0;
         for (g, _) in seen.iter().zip(&on).filter(|(_, on)| **on) {
@@ -502,7 +517,7 @@ fn main() {
             .iter()
             .map(|s| index.groups(s).unwrap().unwrap())
             .collect();
-        let width = width_of(&index, recalls[0]);
+        let width = width_of(measure, recalls[0]);
         let take: Vec<usize> = groups.iter().map(|g| g.probes_for(recalls[0])).collect();
         let mut table = vec![vec![(Vec::new(), [0u64; 2]); margins.len()]; more.len()];
         let mut lost: Vec<(f64, f64, f64)> = Vec::new();
@@ -536,7 +551,7 @@ fn main() {
             // engine reads and finds
             for recall in &recalls {
                 let take: Vec<usize> = groups.iter().map(|g| g.probes_for(*recall)).collect();
-                let width = width_of(&index, *recall);
+                let width = width_of(measure, *recall);
                 let rule = read(&index, &seen, &take, &q, &exact[i], (1, &[width]));
                 let asked = ask(&queries[i], Some(*recall), None);
                 let (hits, counts, rounds) = search_traced(&index, &asked).unwrap();

@@ -883,3 +883,8 @@ What is done, under the step of `TODO.md` it was an item of.
   (`tests/bench_runs.rs`), its rule compared with the engine by the
   groups read and the records found for every share, and the same
   rounds on any number of threads (`tests/search_threads.rs`).
+- [x] A search by `recall` in steps (2026-12-31): with `cosine` or
+  `dot`, in any number of segments, the groups that may hold a record
+  are read the most promising first, and the search ends after two
+  steps that find nothing (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

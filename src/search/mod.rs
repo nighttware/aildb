@@ -206,40 +206,34 @@ fn place_of(measure: Measure, length: f64, mean: f32, radius: f32, spread: f64) 
 /// nearest. The share is of this query: one that is like the records
 /// of a group finds them no nearer than expected, and reads few other
 /// groups, and one that is unlike every record reads many. It is at
-/// most 1. With `cosine` and `dot` in an index of one segment it is
-/// taken greater, the more the more is asked for (`width_of`), since
-/// the records that are found first say too little of how near one of
-/// another group can be, and it is taken again from all that was read
-/// after each round of groups, until no group is left that may hold a
-/// record (`in_rounds`). The groups of the table, and those of a
-/// round, are read whole before the others are chosen, so which thread
-/// scored what changes nothing of the choice.
+/// most 1. With `cosine` and `dot` it is taken greater, the more the
+/// more is asked for (`width_of`), since the records that are found
+/// first say too little of how near one of another group can be, and it
+/// is taken again from all that was read before each step of groups.
+/// The groups of the table, and those of a step, are read whole before
+/// the next are chosen, so which thread scored what changes nothing of
+/// the choice.
 struct Reach {
     share: f64,
 }
 
-/// What the share of `Reach` is multiplied by in a search of `index`
-/// by `recall`: 1.1 for 0.95, 1.25 for 0.99, on the line through the
-/// two, and never less than 1. It is of an index of one segment with
-/// `cosine` or `dot`. In several segments, whose groups are more and
-/// say less of their records, such a width would read many groups for
-/// a query that has all its nearest records already.
-pub fn width_of(index: &Index, recall: f32) -> f64 {
-    match (index.header().measure, index.segments().len()) {
-        (Measure::Cosine | Measure::Dot, 1) => (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(1.0),
-        _ => 1.0,
+/// What the share of `Reach` is multiplied by in a search by `recall`:
+/// with `cosine` or `dot` 1.1 for 0.95, 1.25 for 0.99, on the line
+/// through the two, and never less than 1. With `l2` it is not.
+pub fn width_of(measure: Measure, recall: f32) -> f64 {
+    match measure {
+        Measure::Cosine | Measure::Dot => (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(1.0),
+        Measure::L2 => 1.0,
     }
 }
 
-/// Whether a search of `index` by `recall` chooses the groups it reads
-/// on again after it has read those it chose: in an index of one
-/// segment with `cosine` or `dot`. The more groups an index has, the
-/// farther the first ones are from what a query unlike every record
-/// finds in the end, and a query that is like the records chooses none
-/// the second time.
-pub fn in_rounds(index: &Index) -> bool {
-    index.header().measure != Measure::L2 && index.segments().len() == 1
-}
+/// How many groups a search by `recall` with `cosine` or `dot` reads on
+/// in its first step; each step after it has twice as many.
+pub const FIRST_STEP: usize = 64;
+
+/// After how many steps in a row that changed nothing of the nearest
+/// records such a search ends.
+pub const QUIET: usize = 2;
 
 impl Reach {
     fn new(taken: &[Unit], top: &TopK, width: f64) -> Reach {
@@ -608,41 +602,65 @@ fn searched(
             .unwrap_or(units.len());
         note(&units[..split]);
         let (mut top, mut counts) = run(&tasks_of(&units[..split]), f32::INFINITY)?;
-        let width = query.recall.map_or(1.0, |r| width_of(index, r));
+        let width = query.recall.map_or(1.0, |r| width_of(measure, r));
         let mut left = units.split_off(split);
         let mut taken = units;
-        if !(by_share && measure == Measure::L2) {
-            let again = by_share && in_rounds(index);
-            loop {
+        let can = |reach: &Reach, u: &Unit, bound: f32| match u.group {
+            Some(group) => reach.can(group, bound),
+            None => u.least <= bound,
+        };
+        // with `recall` and a product the groups that may hold one of
+        // the nearest records are read the most promising first, in
+        // steps, and are chosen again before each step from all that
+        // was read. Steps that find nothing end the search: the groups
+        // after them promise less. A step says nothing while fewer
+        // records than were asked for are found, or if no record of it
+        // passes the filters.
+        if by_share && measure != Measure::L2 {
+            let (mut step, mut quiet) = (FIRST_STEP, 0);
+            while quiet < QUIET {
                 let bound = top.bound().unwrap_or(f32::INFINITY);
                 let reach = Reach::new(&taken, &top, width);
-                let (now, later): (Vec<Unit>, Vec<Unit>) =
-                    left.into_iter().partition(|u| match u.group {
-                        Some(group) => reach.can(group, bound),
-                        None => u.least <= bound,
-                    });
+                let (mut now, later): (Vec<Unit>, Vec<Unit>) =
+                    left.into_iter().partition(|u| can(&reach, u, bound));
+                left = later;
                 if now.is_empty() {
                     break;
                 }
+                let least = |u: &Unit| u.group.map_or(f64::from(u.least), |g| reach.least(g));
+                now.sort_by(|a, b| {
+                    least(a)
+                        .total_cmp(&least(b))
+                        .then((a.n, a.number).cmp(&(b.n, b.number)))
+                });
+                left.extend(now.split_off(step.min(now.len())));
+                step *= 2;
                 note(&now);
+                let before = top.bound().and(top.last().copied());
                 let (more, read) = run(&tasks_of(&now), bound)?;
                 top.merge(more);
                 counts.passed += read.passed;
                 counts.scored += read.scored;
-                if !again {
-                    break;
-                }
                 taken.extend(now);
-                left = later;
+                if top.bound().is_some() && top.last().copied() == before {
+                    quiet += usize::from(read.passed > 0);
+                } else {
+                    quiet = 0;
+                }
             }
             return Ok((top, counts));
         }
         let bound = top.bound().unwrap_or(f32::INFINITY);
         let reach = Reach::new(&taken, &top, width);
-        left.retain(|u| match u.group {
-            Some(group) => reach.can(group, bound),
-            None => u.least <= bound,
-        });
+        left.retain(|u| can(&reach, u, bound));
+        if !by_share {
+            note(&left);
+            let (more, read) = run(&tasks_of(&left), bound)?;
+            top.merge(more);
+            counts.passed += read.passed;
+            counts.scored += read.scored;
+            return Ok((top, counts));
+        }
         // with `recall` and `l2` the groups of the table are those of
         // the nearest means, which need not hold the nearest records,
         // and what they gave bounds little. The groups that are left

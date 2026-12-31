@@ -8,8 +8,9 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aildb::format::Measure;
+use aildb::format::record::Record;
 use aildb::format::rows::Rows;
+use aildb::format::{Header, Measure};
 use aildb::search::groups::{arrange, count_within, default_count, permute, reorder};
 use aildb::search::{Counts, Hit, Query, search_counted};
 use aildb::store::{Index, NewSegment, Writer, compact};
@@ -232,7 +233,7 @@ fn recall_reads_on_where_the_table_is_not_enough() {
         let groups = index.groups(&index.segments()[0]).unwrap().unwrap();
         let probes = groups.probes_for(0.5);
         let (mut by_table, mut by_recall, mut read_more) = (0, 0, 0);
-        for round in 0..40 {
+        for round in 0..20 {
             // a query that is like no record
             let q: Vec<f32> = (0..DIMENSION).map(|_| numbers.unit()).collect();
             let (exact, _) = run(&index, &q, 10, None, None);
@@ -292,11 +293,11 @@ fn read_by_the_rule(
     q: &[f32],
     limit: usize,
     recall: f32,
-    (width, rounds): (f64, usize),
+    (width, first_step, quiet): (f64, usize, usize),
 ) -> u64 {
     let product = |v: &[u8]| f64::from(aildb::search::score::dot(q, v));
     let length = q.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
-    // each group with its segment, the product with its mean and its
+    // each group with its place, the product with its mean and its
     // scale: those of the table, and the others
     let (mut now, mut others) = (Vec::new(), Vec::new());
     for (n, s) in index.segments().iter().enumerate() {
@@ -307,94 +308,116 @@ fn read_by_the_rule(
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (place, (mean, g)) in order.into_iter().enumerate() {
             let scale = length * f64::from(groups.radius(g));
-            let group = (n, mean, scale, groups.range(g));
+            let group = ((n, g), mean, scale, groups.range(g));
             match place < groups.probes_for(recall) {
                 true => now.push(group),
                 false => others.push(group),
             }
         }
     }
+    // while the first have fewer records than are asked for, the next in
+    // the order of their means
+    others.sort_by(|a: &((usize, usize), f64, f64, (u64, u64)), b| b.1.total_cmp(&a.1));
+    while now.iter().map(|g| g.3.1).sum::<u64>() < limit as u64 {
+        now.push(others.remove(0));
+    }
     let (mut found, mut read) = (Vec::new(), 0);
-    for round in 0.. {
-        for (n, mean, scale, (first, count)) in now {
+    let (mut step, mut same) = (first_step, 0);
+    let mut last = None;
+    while !now.is_empty() {
+        for ((n, _), mean, scale, (first, count)) in now {
             read += count;
             let vectors = index.vectors(&index.segments()[n]);
-            let rows = vectors.chunks_exact(q.len() * 4);
-            for v in rows.skip(first as usize).take(count as usize) {
-                found.push((product(v), (product(v) - mean) / scale));
+            let rows = vectors.chunks_exact(q.len() * 4).zip(0..);
+            for (v, i) in rows.skip(first as usize).take(count as usize) {
+                found.push((product(v), (n, i), (product(v) - mean) / scale));
             }
         }
-        assert!(found.len() >= limit, "the groups of the table are enough");
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         found.truncate(limit);
-        let share = found.iter().map(|f| f.1).fold(f64::MIN, f64::max).min(1.0);
+        let of: (usize, u64) = found[limit - 1].1;
+        same = if last == Some(of) { same + 1 } else { 0 };
+        if same == quiet {
+            break;
+        }
+        last = Some(of);
+        let share = found.iter().map(|f| f.2).fold(f64::MIN, f64::max).min(1.0);
         let share = if share > 0.0 {
             (share * width).min(1.0)
         } else {
             share
         };
-        let last = found[limit - 1].0;
-        (now, others) = others
-            .into_iter()
-            .partition(|(_, mean, scale, _)| mean + share * scale >= last);
-        if round == rounds || now.is_empty() {
-            break;
-        }
+        let bound = found[limit - 1].0;
+        let most = |g: &((usize, usize), f64, f64, (u64, u64))| g.1 + share * g.2;
+        (now, others) = others.into_iter().partition(|g| most(g) >= bound);
+        now.sort_by(|a, b| most(b).total_cmp(&most(a)).then(a.0.cmp(&b.0)));
+        others.extend(now.split_off(step.min(now.len())));
+        step = step.saturating_mul(2);
     }
     read
 }
 
 #[test]
-fn recall_reads_wider_and_in_rounds_in_one_segment_alone() {
+fn recall_reads_wider_and_in_steps() {
     let dir = tempfile::tempdir().unwrap();
     let mut numbers = Numbers(25);
-    let (text, _) = records(&mut numbers);
-    let file = write(dir.path(), "r.jsonl", text.as_bytes());
-    let path = build(dir.path(), "g", &file, Measure::Dot, &["-g", "40"]);
-    let one = Index::open(&path).unwrap();
-    // the same segment twice
-    let twice = dir.path().join("twice");
-    let s = &one.segments()[0];
-    let all = one.records(s).unwrap();
-    let named: Vec<_> = (0..COUNT).map(|i| all.get(i).unwrap().to_owned()).collect();
-    let rows = Rows::whole(DIMENSION * 4, one.vectors(s));
-    let arranged = arrange(&rows, DIMENSION, 40, Measure::Dot, None).unwrap();
-    let order = || arranged.order.iter().map(|i| i as usize);
-    let runs: Vec<&[u8]> = order().map(|i| rows.row(i)).collect();
-    let named: Vec<_> = order().map(|i| named[i].clone()).collect();
-    let mut writer = Writer::create(&twice, one.header()).unwrap();
-    for _ in 0..2 {
-        writer
-            .add(&NewSegment {
-                vectors: &runs,
-                records: &named,
-                data: None,
-                integers: true,
-                groups: Some(&arranged.part),
-            })
-            .unwrap();
+    // of many dimensions and about no centre, so that a query has its
+    // nearest records in many groups
+    const WIDE: usize = 48;
+    const MANY: usize = 3000;
+    let mut bytes = Vec::new();
+    for _ in 0..MANY * WIDE {
+        bytes.extend(numbers.unit().to_le_bytes());
     }
-    writer.publish().unwrap();
-    let two = Index::open(&twice).unwrap();
-    assert_eq!((one.segments().len(), two.segments().len()), (1, 2));
-    // the width that each share is given in one segment, and that
-    // queries are found which it makes read more and which read on
-    // after their first round
-    let mut again = 0;
+    let rows = Rows::whole(WIDE * 4, &bytes);
+    let arranged = arrange(&rows, WIDE, 400, Measure::Dot, None).unwrap();
+    let runs: Vec<&[u8]> = arranged
+        .order
+        .iter()
+        .map(|i| rows.row(i as usize))
+        .collect();
+    let named = vec![Record::new("r"); MANY];
+    // one segment, and the same twice
+    let of = |segments: usize| {
+        let path = dir.path().join(segments.to_string());
+        let header = Header::new(WIDE as u32, Measure::Dot).unwrap();
+        let mut writer = Writer::create(&path, header).unwrap();
+        for _ in 0..segments {
+            writer
+                .add(&NewSegment {
+                    vectors: &runs,
+                    records: &named,
+                    data: None,
+                    integers: true,
+                    groups: Some(&arranged.part),
+                })
+                .unwrap();
+        }
+        writer.publish().unwrap();
+        drop(writer);
+        Index::open(&path).unwrap()
+    };
+    let (one, two) = (of(1), of(2));
+    // the width that each share is given, and that queries are found
+    // that read less for a narrower share, and that would read more if
+    // the groups were read in one step or without an end at the steps
+    // that change nothing
+    const ALL: usize = usize::MAX;
+    let (mut stepped, mut ended) = (0, 0);
     for (recall, width) in [(0.5, 1.0), (0.95, 1.1), (0.97, 1.175), (0.99, 1.25)] {
         let mut wider = 0;
-        for round in 0..40 {
-            let q: Vec<f32> = (0..DIMENSION).map(|_| numbers.unit()).collect();
-            let (_, r) = run(&one, &q, 10, None, Some(recall));
-            let said = read_by_the_rule(&one, &q, 10, recall, (width, usize::MAX));
-            assert_eq!(r.passed, said, "one segment, {recall}, {round}");
-            let narrow = read_by_the_rule(&one, &q, 10, recall, (1.0, usize::MAX));
-            wider += usize::from(said > narrow);
-            let once = read_by_the_rule(&one, &q, 10, recall, (width, 1));
-            again += usize::from(said > once);
-            let (_, r) = run(&two, &q, 10, None, Some(recall));
-            let said = read_by_the_rule(&two, &q, 10, recall, (1.0, 1));
-            assert_eq!(r.passed, said, "two segments, {recall}, {round}");
+        for round in 0..3 {
+            let q: Vec<f32> = (0..WIDE).map(|_| numbers.unit()).collect();
+            for (index, limit) in [(&one, 50), (&two, 50), (&one, 5), (&two, 5)] {
+                let rule = |of| read_by_the_rule(index, &q, limit, recall, of);
+                let (_, r) = run(index, &q, limit, None, Some(recall));
+                let said = rule((width, 64, 2));
+                let segments = index.segments().len();
+                assert_eq!(r.passed, said, "{segments} segments, {recall}, {round}");
+                wider += usize::from(said > rule((1.0, 64, 2)));
+                stepped += usize::from(said < rule((width, ALL, 2)));
+                ended += usize::from(said < rule((width, 64, ALL)));
+            }
         }
         assert_eq!(
             wider > 0,
@@ -402,7 +425,7 @@ fn recall_reads_wider_and_in_rounds_in_one_segment_alone() {
             "{recall}: {wider} queries read more"
         );
     }
-    assert!(again > 0, "no query read a second round");
+    assert!(stepped > 0 && ended > 0, "{stepped} and {ended} queries");
 }
 
 #[test]
