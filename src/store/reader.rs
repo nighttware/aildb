@@ -453,8 +453,6 @@ impl Segment {
 }
 
 impl Segment {
-    /// The runs of records that the root did not take out: the first
-    /// of each and how many.
     /// The runs of `live_ranges` that are within the records `first`
     /// to `first + count - 1`.
     pub fn live_within(&self, first: u64, count: u64) -> Vec<(u64, u64)> {
@@ -463,11 +461,13 @@ impl Segment {
             .into_iter()
             .filter_map(|(a, n)| {
                 let (lo, hi) = (a.max(first), (a + n).min(end));
-                (lo < hi).then_some((lo, hi - lo))
+                (lo < hi).then(|| (lo, hi - lo))
             })
             .collect()
     }
 
+    /// The runs of records that the root did not take out: the first
+    /// of each and how many.
     pub fn live_ranges(&self) -> Vec<(u64, u64)> {
         let mut out = Vec::with_capacity(self.reference.removed.len() + 1);
         let mut at = 0;

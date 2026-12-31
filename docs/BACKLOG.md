@@ -875,3 +875,6 @@ What is done, under the step of `TODO.md` it was an item of.
   from all that was read, until none may hold a record
   (`docs/format.md`, `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] The search of a segment with groups and removed records in a
+  build that checks its sums (2026-12-31): it ended where a group lay
+  outside a run of the records left (`tests/store_reader.rs`).
