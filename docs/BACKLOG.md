@@ -920,3 +920,9 @@ What is done, under the step of `TODO.md` it was an item of.
   passages. `NORMS=S` gives the records of `make bench-recall` lengths
   (`benches/recall.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] What many readers, `build` and little memory do to a search
+  (2026-12-31): eight readers of a process take all the processor gives,
+  `build` of a million passages takes less than half the time it took,
+  and an index of 39 GB is searched by `recall` 0.95 in 8 GB of memory
+  ([readers.md](../.agents/knowledge/testing/readers.md),
+  [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).

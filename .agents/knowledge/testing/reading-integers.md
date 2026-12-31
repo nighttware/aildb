@@ -82,3 +82,36 @@ writes here, byte for byte, and the exact search and that with
 `-r 0.95` print the same lines. How long it takes there was not
 measured: a simulated processor says nothing of it. The column of the
 loops apart is what this processor does without AVX2.
+
+## `build` with the same loops
+
+The groups are made with the same distance of vectors. `aildb build
+--int8 -g` of the million passages of 768 dimensions of
+[recall-width.md](recall-width.md), the two in turns: 72.04 and 58.47 s
+before (`39ee1e6`), 32.77 and 24.15 s after with AVX2 (`12800cf`). The
+two files are the same, byte for byte.
+
+## Less memory than the index
+
+The index of ten million records in one segment, 39 GB of which 7.7 are
+integers, searched under `MemoryMax` of systemd, its file put out of
+memory before each. The 200 queries of a recall of 0.95 and then 8 of
+the exact search, both the second time they are searched, 2026-12-31, in
+`build/bench-recall-runs/memory`; `anywhere`:
+
+| memory | recall 0.95, p50 ms | p99 ms | read from the disk for a query | exact, p50 ms | read from the disk for a query |
+|---|---|---|---|---|---|
+| 4 GB | 52.07 | 203.17 | 94.7 MB | 2803.06 | 6371.3 MB |
+| 8 GB | 23.96 | 79.56 | 18.6 MB | 185.78 | 12.4 MB |
+| 16 GB | 6.33 | 35.27 | 0 | 181.10 | 0 |
+| 32 GB | 6.27 | 35.40 | 0 | 181.30 | 0 |
+| no limit | 7.17 | 42.78 | 0 | 220.19 | 0 |
+
+- The process has 59 MB of its own at the most; the rest is the file,
+  which the system takes out of memory and reads again.
+- The queries together touched 13 GB of the 39. What an exact search
+  needs in memory is the integers: with less, it reads nearly all of
+  them from the disk each time.
+- The first search of a group reads it from the disk: 100 queries on a
+  file that is not in memory took 17.30 ms at the median near the
+  records and 54.45 anywhere, with 16 GB.
