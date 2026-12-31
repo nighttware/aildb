@@ -10,11 +10,13 @@ status: current
 A search with `--recall` reads the groups of the table of a segment
 and then those that the share it measured says may hold a record
 (`docs/format.md`). For a query unlike every record it stopped too
-early. With `cosine` or `dot` that share is now taken wider, the more
-the more is asked for: 1.1 times for 0.95, 1.25 times for 0.99. The
-groups are then read in steps, the most promising first, chosen again
-before each step, until none may hold a record or, below 0.99, two
-steps have found nothing. It waits for review.
+early. That share is now taken wider, the more the more is asked for:
+1.1 times for 0.95, 1.25 times for 0.99. The groups are then read in
+steps, the most promising first, chosen again before each step, until
+none may hold a record or, below 0.99, a step has found nothing. A step
+has more groups where the index has more of them for its records. The
+sections below are in the order in which it came to this; the last ones
+say what the rule is now. It waits for review.
 
 The figures are of 2026-12-30 and 2026-12-31, on a 12th Gen Intel Core
 i7-12700H with 20 threads and 61 GB of memory, Linux 7.0, rustc 1.99.0,
@@ -83,7 +85,11 @@ the engine of `5b66f97` before and the same with the width after
   words needed none, 216,140 records read against 129,405. Records,
   as they are or with noise, asked for 1.00 for 0.95 in every index
   they were tried in, of 100,000 and of a million records.
-- **`l2` is as it was**: its rule is another and was not measured.
+- **`l2` was left as it was, and has the same rule since 2026-12-31**
+  (below, "`l2` in the same steps").
+- **One step that finds nothing ends the search, and a step is as large
+  as the groups are small** (2026-12-31, "Steps as large as the groups
+  are small"). It was two steps of a fixed number of groups.
 
 ## A million records, 768 dimensions
 
@@ -544,6 +550,116 @@ the i7-12700H with 20 threads, `build/bench-recall-runs/no-end`; for
 - The times of the bench at a million are of two executables run in
   turns, whose exact search differed by a seventh with the same code;
   the records read are what tells them apart.
+
+## `l2` in the same steps
+
+A search by `recall` with `l2` measured its share once, in the groups of
+the table, did not take it wider, and left out for good what that share
+did not reach. The records it missed at a million, in one segment, for
+the seed 0, 50 queries `anywhere` and 0.95: 20 were in groups that the
+first choice left out, 40 in groups that a later step passed over since
+the share was still the first one. Since 2026-12-31 it is the rule of the
+products, with the same widths. A million records, 768 dimensions, the
+seeds 0 and 1, 300 queries each, `ce0ae81` against the change, which has
+the steps of the next section too, in `build/bench-recall-runs/l2`;
+`anywhere`, but for the times and the records read, which are of all the
+queries, each the mean of the two seeds:
+
+| segments | search | found | p50 ms | records read |
+|---|---|---|---|---|
+| 1 | recall 0.95 | 0.792 → 0.990 | 1.44 → 4.79 | 24798 → 128952 |
+| 1 | recall 0.99 | 0.860 → 0.995 | 1.61 → 6.37 | 41474 → 194544 |
+| 1 | exact | 1.000 | 19.16 → 19.02 | 648659 |
+| 16 | recall 0.95 | 0.859 → 0.995 | 4.86 → 13.30 | 103371 → 402208 |
+| 16 | recall 0.99 | 0.884 → 1.000 | 5.23 → 16.12 | 121201 → 498600 |
+| 16 | exact | 1.000 | 22.38 → 22.51 | 754014 |
+| 16, compacted | recall 0.95 | 0.755 → 0.989 | 1.48 → 4.85 | 24600 → 133604 |
+| 16, compacted | recall 0.99 | 0.755 → 0.997 | 1.46 → 6.20 | 24600 → 188732 |
+
+- `NORMS=1` makes no two records of one length: they differ by a few
+  hundredths, and that is enough for `l2` to have other nearest records
+  than `cosine`. It reads some six times the records that `cosine`
+  reads for about as much found.
+- The scale by the radius in place of the spread, and by the mean of the
+  two, was computed and finds as much for as many records read. The
+  spread stays.
+- With records of many lengths (`NORMS=4`, 100,000 records) it found
+  0.98 or more before and does after.
+
+The million passages with their vectors as the model gave them, not
+made of the length 1, by `l2`:
+
+| queries | segments | recall | found | p50 ms | records read |
+|---|---|---|---|---|---|
+| of the collection, 238 | 1 | 0.95 | 0.9912 → 0.9903 | 2.61 → 2.59 | 304667 → 132128 |
+| of the collection, 238 | 1 | 0.99 | 0.9996 → 0.9975 | 3.38 → 7.75 | 380824 → 355086 |
+| Portuguese, 68 | 1 | 0.95 | 0.9250 → 0.9647 | 7.80 → 5.99 | 365112 → 308218 |
+| Portuguese, 68 | 1 | 0.99 | 0.9853 → 0.9941 | 9.91 → 8.34 | 444039 → 518146 |
+| sources, 198 | 1 | 0.95 | 0.9394 → 0.9843 | 2.85 → 5.63 | 129818 → 244949 |
+| sources, 198 | 1 | 0.99 | 0.9768 → 0.9949 | 4.05 → 8.46 | 237119 → 466573 |
+| Portuguese, others, 150 | 1 | 0.95 | 0.9513 → 0.9820 | 10.92 → 6.16 | 462139 → 315866 |
+| Portuguese, others, 150 | 1 | 0.99 | 0.9940 → 0.9987 | 12.68 → 8.46 | 535361 → 465899 |
+| Spanish, 149 | 1 | 0.95 | 0.9577 → 0.9745 | 1.73 → 2.98 | 97246 → 157651 |
+| Spanish, 149 | 1 | 0.99 | 0.9859 → 0.9953 | 3.69 → 8.23 | 225913 → 394581 |
+| of the collection, 238 | 16 | 0.95 | 0.9954 → 0.9954 | 6.09 → 6.38 | 338541 → 163230 |
+| of the collection, 238 | 16 | 0.99 | 0.9996 → 0.9992 | 7.17 → 13.20 | 416700 → 428962 |
+| Portuguese, 68 | 16 | 0.95 | 0.9338 → 0.9500 | 11.80 → 16.18 | 375284 → 483850 |
+| Portuguese, 68 | 16 | 0.99 | 0.9618 → 0.9912 | 13.48 → 19.42 | 467035 → 709031 |
+| sources, 198 | 16 | 0.95 | 0.9530 → 0.9732 | 5.91 → 6.74 | 178867 → 237129 |
+| sources, 198 | 16 | 0.99 | 0.9848 → 0.9939 | 8.47 → 12.86 | 318329 → 484066 |
+| Portuguese, others, 150 | 16 | 0.95 | 0.9653 → 0.9600 | 12.18 → 11.28 | 434383 → 415352 |
+| Portuguese, others, 150 | 16 | 0.99 | 0.9820 → 0.9960 | 14.47 → 13.97 | 512583 → 630113 |
+| Spanish, 149 | 16 | 0.95 | 0.9148 → 0.9604 | 9.52 → 16.62 | 303892 → 504674 |
+| Spanish, 149 | 16 | 0.99 | 0.9678 → 0.9805 | 13.34 → 18.35 | 475499 → 650184 |
+
+For 0.99 `l2` ends after two steps that find nothing, where the products
+have no end: without one it read 0.79 to 0.96 of the passages in each
+layout and took about as long as the exact search, or longer.
+
+## Steps as large as the groups are small
+
+Below 0.99 the search ended after two steps that found nothing, and in 16
+segments it found less than was asked for. An index of 16 segments has
+ten times the groups of one segment, each of a tenth of the records: a
+first step of 64 groups is 6 of 100 records in one and less than 1 in
+the other, and says as much less. The first step now has 64 groups times
+the groups that the index has over those that one segment of its records
+would have, and one step that finds nothing ends the search.
+
+The rules were compared by a program outside the repository that computes
+what each would read and find (`build/bench-recall-runs/l2`), on the
+queries of the collection, of the sources and in Portuguese and on the
+bench. Rejected: two, three or four steps of 64 groups; two such steps
+and then on while the share before it is widened reaches a group, which
+read nearly twice as much in 16 segments for a query of the collection;
+an end when as many records were read in vain as before, which is about
+as good and says nothing of why; two of the larger steps, which find
+up to 0.04 more and read 1.3 to 1.8 times as much. The rule was then
+fixed and tried on queries that had no part in it: 150 sentences in
+Portuguese and 149 in Spanish of the documentation of the site, and
+Qwen3 in 16 segments. `cosine`, a recall of 0.95, `ce0ae81` against the
+change; 0.99 reads and finds what it did:
+
+| queries | segments | recall | found | p50 ms | records read |
+|---|---|---|---|---|---|
+| of the collection, 238 | 1 | 0.95 | 0.9962 → 0.9895 | 1.53 → 1.40 | 178625 → 105995 |
+| Portuguese, 68 | 1 | 0.95 | 0.9765 → 0.9574 | 6.23 → 4.92 | 345200 → 239660 |
+| sources, 198 | 1 | 0.95 | 0.9763 → 0.9662 | 3.88 → 2.69 | 272022 → 197420 |
+| Portuguese, others, 150 | 1 | 0.95 | 0.9647 → 0.9587 | 5.06 → 4.35 | 274536 → 212822 |
+| Spanish, 149 | 1 | 0.95 | 0.9765 → 0.9718 | 1.87 → 1.79 | 145483 → 99913 |
+| of the collection, 238 | 16 | 0.95 | 0.9798 → 0.9920 | 4.08 → 4.28 | 85659 → 126233 |
+| Portuguese, 68 | 16 | 0.95 | 0.8882 → 0.9574 | 7.43 → 9.49 | 272892 → 395552 |
+| sources, 198 | 16 | 0.95 | 0.9343 → 0.9692 | 4.44 → 5.56 | 137561 → 226807 |
+| Portuguese, others, 150 | 16 | 0.95 | 0.8927 → 0.9620 | 5.98 → 9.58 | 247562 → 367249 |
+| Spanish, 149 | 16 | 0.95 | 0.8846 → 0.9557 | 6.60 → 13.79 | 329830 → 446320 |
+| Qwen3, 70 | 16 | 0.95 | 0.9900 → 0.9986 | 1.85 → 2.64 | 27006 → 49090 |
+
+- **Each of the eleven finds 0.95 or more**, where in 16 segments the
+  queries in Portuguese, in Spanish and the sources found 0.88 to 0.93.
+- In one segment it reads a fifth to two fifths less and finds up to
+  0.02 less, still what is asked for.
+- The queries of the bench in 16 segments, `anywhere`: 0.896 → 0.904 for
+  0.95. There the width leaves the records out and not the end.
 
 ## What was not measured
 

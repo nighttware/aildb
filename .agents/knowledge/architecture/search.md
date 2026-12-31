@@ -134,6 +134,9 @@ waits for review.
   groups are read; and the spread would be exact, and free for
   a search, as a number of the groups part, which it is since
   2026-12-09 (below). Waits for review.
+  Changed 2026-12-31: the steps are those of `cosine` and `dot`, and
+  the share is taken wider and measured again before each
+  ([page](../testing/recall-width.md)); the spread stays.
 - **The spread is a number of the groups part** (2026-12-09), the
   mean of the squared distances of every record of a group from its
   mean, which `build` has when it computes the radius. A search

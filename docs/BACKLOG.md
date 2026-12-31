@@ -932,3 +932,10 @@ What is done, under the step of `TODO.md` it was an item of.
   took 57.21; below 0.99 nothing changed (`docs/format.md`,
   `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` with `l2` finds what is asked for, and 16
+  segments find 0.95 for passages (2026-12-31): `l2` has the widths and
+  the steps of `cosine` and `dot` and finds 0.990 for 0.95 at a million
+  records where it found 0.792, and a step has more groups the smaller
+  they are, so that one that finds nothing ends the search
+  (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

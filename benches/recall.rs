@@ -24,8 +24,7 @@
 //! of `RECALLS`, it does not read the groups that the engine read and
 //! find the answers that the engine found. A record of a
 //! group that is read is always found, so the shares are what the
-//! engine would find. With `l2`, whose rule is another, there is the
-//! first table alone.
+//! engine would find.
 //!
 //! The third is of the records that the engine's rule missed for the
 //! first share of `RECALLS`: the place of their group among those of
@@ -46,7 +45,9 @@ use aildb::build::{Input, build};
 use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
-use aildb::search::{FIRST_STEP, Query, quiet_of, score, search_counted, search_traced, width_of};
+use aildb::search::{
+    Query, first_step, place_of, quiet_of, score, search_counted, search_traced, width_of,
+};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{Lcg, Run, env, milliseconds};
 use rayon::prelude::*;
@@ -235,7 +236,7 @@ struct Read {
     groups: Vec<Place>,
 }
 
-/// The rule of `search::Reach` for the products, with the first groups
+/// The rule of `search::Reach`, with the first groups
 /// of each segment `more` times as many the share times `margin`, and an
 /// end after `end` steps that change nothing.
 fn read(
@@ -261,6 +262,7 @@ fn read(
         held += seen[i].range.1;
     }
     let width = q.len() * 4;
+    let measure = index.header().measure;
     let before = |a: &Near, b: &Near| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2));
     // the nearest records of a group, each with its share
     let nearest = |g: &Seen| -> Vec<Near> {
@@ -270,7 +272,10 @@ fn read(
             .chunks_exact(width)
             .zip(g.range.0..)
             .map(|(v, record)| {
-                let far = -f64::from(score::dot(q, v));
+                let far = f64::from(match measure {
+                    Measure::L2 => score::squared_distance(q, v),
+                    Measure::Cosine | Measure::Dot => -score::dot(q, v),
+                });
                 let share = (g.scale > 0.0).then(|| (g.expected - far) / g.scale);
                 (far, share, (g.segment, record))
             })
@@ -286,7 +291,8 @@ fn read(
         let mut on = begins.clone();
         let mut now: Vec<usize> = (0..seen.len()).filter(|i| on[*i]).collect();
         let mut near: Vec<Near> = Vec::new();
-        let (mut step, mut quiet) = (FIRST_STEP, 0);
+        let records = index.segments().iter().map(|s| s.reference.records).sum();
+        let (mut step, mut quiet) = (first_step(seen.len(), records), 0);
         let (mut share, mut bound, mut first) = (0.0, f64::INFINITY, true);
         while !now.is_empty() {
             let new: Vec<usize> = now
@@ -531,17 +537,14 @@ fn main() {
         })
         .unwrap();
 
-        // the rules, computed from the groups: that of `l2` is another
-        if measure == Measure::L2 {
-            continue;
-        }
+        // the rules, computed from the groups
         let groups: Vec<_> = index
             .segments()
             .iter()
             .map(|s| index.groups(s).unwrap().unwrap())
             .collect();
-        let width = width_of(measure, recalls[0]);
-        let end = quiet_of(recalls[0]);
+        let width = width_of(recalls[0]);
+        let end = quiet_of(measure, recalls[0]);
         let take: Vec<usize> = groups.iter().map(|g| g.probes_for(recalls[0])).collect();
         let mut table = vec![vec![(Vec::new(), [0u64; 2]); margins.len()]; more.len()];
         let mut lost: Vec<(f64, f64, f64)> = Vec::new();
@@ -560,13 +563,18 @@ fn main() {
                 .enumerate()
                 .flat_map_iter(|(segment, g)| {
                     let ranked = g.ranked(measure, &q);
-                    let of = move |(place, r): (usize, aildb::search::groups::Ranked)| Seen {
-                        segment,
-                        group: r.group,
-                        place,
-                        range: g.range(r.group),
-                        expected: f64::from(r.mean),
-                        scale: length * f64::from(g.radius(r.group)),
+                    let of = move |(place, r): (usize, aildb::search::groups::Ranked)| {
+                        let (radius, spread) = (g.radius(r.group), g.spread(r.group));
+                        let (expected, scale) =
+                            place_of(measure, length, r.mean, radius, f64::from(spread));
+                        Seen {
+                            segment,
+                            group: r.group,
+                            place,
+                            range: g.range(r.group),
+                            expected: f64::from(expected),
+                            scale,
+                        }
                     };
                     ranked.into_iter().enumerate().map(of)
                 })
@@ -575,8 +583,8 @@ fn main() {
             // engine reads and finds
             for recall in &recalls {
                 let take: Vec<usize> = groups.iter().map(|g| g.probes_for(*recall)).collect();
-                let width = width_of(measure, *recall);
-                let by = (1, &[width][..], quiet_of(*recall));
+                let width = width_of(*recall);
+                let by = (1, &[width][..], quiet_of(measure, *recall));
                 let rule = read(&index, &seen, &take, &q, &exact[i], by);
                 let asked = ask(&queries[i], Some(*recall), None);
                 let (hits, counts, rounds) = search_traced(&index, &asked).unwrap();
@@ -654,16 +662,14 @@ fn main() {
     tables += &format!(
         "\n| index | search | p50 ms | p99 ms | found near | found anywhere | records read | scored |\n|---|---|---|---|---|---|---|---|\n{searched}\n"
     );
-    if measure != Measure::L2 {
-        tables += &format!(
-            "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}\n",
-            recalls[0]
-        );
-        tables += &format!(
-            "The records missed, recall {}: the place of their group and the share needed over the one measured, each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|\n{missed}",
-            recalls[0]
-        );
-    }
+    tables += &format!(
+        "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}\n",
+        recalls[0]
+    );
+    tables += &format!(
+        "The records missed, recall {}: the place of their group and the share needed over the one measured, each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|\n{missed}",
+        recalls[0]
+    );
     print!("{tables}");
     run.file("tables.md", |out| out.write_all(tables.as_bytes()))
         .unwrap();

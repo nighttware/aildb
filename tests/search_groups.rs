@@ -12,7 +12,7 @@ use aildb::format::record::Record;
 use aildb::format::rows::Rows;
 use aildb::format::{Header, Measure};
 use aildb::search::groups::{arrange, count_within, default_count, permute, reorder};
-use aildb::search::{Counts, Hit, Query, search_counted};
+use aildb::search::{Counts, Hit, Query, first_step, quiet_of, search_counted};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{aildb, on, write};
 
@@ -286,29 +286,47 @@ fn recall_reads_on_where_the_table_is_not_enough() {
     }
 }
 
-/// How many records a search by `recall` for the product `q` is to
-/// read, as `docs/format.md` says it, with the share times `width`.
+/// How far the vector `v` is from `q`: the less, the nearer.
+fn far(measure: Measure, q: &[f32], v: &[u8]) -> f64 {
+    f64::from(match measure {
+        Measure::L2 => aildb::search::score::squared_distance(q, v),
+        _ => -aildb::search::score::dot(q, v),
+    })
+}
+
+/// How many records a search by `recall` for `q` is to read, as
+/// `docs/format.md` says it, with the share times `width`; `fars` is how
+/// far each record of each segment is.
 fn read_by_the_rule(
     index: &Index,
-    q: &[f32],
+    (q, fars): (&[f32], &[Vec<f64>]),
     limit: usize,
     recall: f32,
     (width, first_step, quiet): (f64, usize, usize),
 ) -> u64 {
-    let product = |v: &[u8]| f64::from(aildb::search::score::dot(q, v));
+    let by_distance = index.header().measure == Measure::L2;
+    let far = |v: &[u8]| far(index.header().measure, q, v);
     let length = q.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
-    // each group with its place, the product with its mean and its
-    // scale: those of the table, and the others
-    let (mut now, mut others) = (Vec::new(), Vec::new());
+    // each group with its place, how far its records are expected and
+    // its scale: those of the table, and the others
+    type Group = ((usize, usize), f64, f64, (u64, u64));
+    let (mut now, mut others): (Vec<Group>, Vec<Group>) = Default::default();
     for (n, s) in index.segments().iter().enumerate() {
         let groups = index.groups(s).unwrap().unwrap();
         let mut order: Vec<(f64, usize)> = (0..groups.len())
-            .map(|g| (product(groups.mean(g)), g))
+            .map(|g| (far(groups.mean(g)), g))
             .collect();
-        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (place, (mean, g)) in order.into_iter().enumerate() {
-            let scale = length * f64::from(groups.radius(g));
-            let group = ((n, g), mean, scale, groups.range(g));
+            let spread = f64::from(groups.spread(g));
+            let (expected, scale) = match by_distance {
+                true => (
+                    f64::from((mean + spread) as f32),
+                    2.0 * (mean * spread).sqrt(),
+                ),
+                false => (mean, length * f64::from(groups.radius(g))),
+            };
+            let group = ((n, g), expected, scale, groups.range(g));
             match place < groups.probes_for(recall) {
                 true => now.push(group),
                 false => others.push(group),
@@ -316,8 +334,8 @@ fn read_by_the_rule(
         }
     }
     // while the first have fewer records than are asked for, the next in
-    // the order of their means
-    others.sort_by(|a: &((usize, usize), f64, f64, (u64, u64)), b| b.1.total_cmp(&a.1));
+    // the order of what is expected of them
+    others.sort_by(|a, b| a.1.total_cmp(&b.1));
     while now.iter().map(|g| g.3.1).sum::<u64>() < limit as u64 {
         now.push(others.remove(0));
     }
@@ -325,15 +343,14 @@ fn read_by_the_rule(
     let (mut step, mut same) = (first_step, 0);
     let mut last = None;
     while !now.is_empty() {
-        for ((n, _), mean, scale, (first, count)) in now {
+        for ((n, _), expected, scale, (first, count)) in now {
             read += count;
-            let vectors = index.vectors(&index.segments()[n]);
-            let rows = vectors.chunks_exact(q.len() * 4).zip(0..);
-            for (v, i) in rows.skip(first as usize).take(count as usize) {
-                found.push((product(v), (n, i), (product(v) - mean) / scale));
+            let own = &fars[n][first as usize..(first + count) as usize];
+            for (far, i) in own.iter().zip(first..) {
+                found.push((*far, (n, i), (expected - far) / scale));
             }
         }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found.truncate(limit);
         let of: (usize, u64) = found[limit - 1].1;
         same = if last == Some(of) { same + 1 } else { 0 };
@@ -348,9 +365,9 @@ fn read_by_the_rule(
             share
         };
         let bound = found[limit - 1].0;
-        let most = |g: &((usize, usize), f64, f64, (u64, u64))| g.1 + share * g.2;
-        (now, others) = others.into_iter().partition(|g| most(g) >= bound);
-        now.sort_by(|a, b| most(b).total_cmp(&most(a)).then(a.0.cmp(&b.0)));
+        let least = |g: &Group| g.1 - share * g.2;
+        (now, others) = others.into_iter().partition(|g| least(g) <= bound);
+        now.sort_by(|a, b| least(a).total_cmp(&least(b)).then(a.0.cmp(&b.0)));
         others.extend(now.split_off(step.min(now.len())));
         step = step.saturating_mul(2);
     }
@@ -359,18 +376,29 @@ fn read_by_the_rule(
 
 #[test]
 fn recall_reads_wider_and_in_steps() {
+    wider_and_in_steps(Measure::Dot);
+}
+
+#[test]
+fn recall_with_l2_reads_wider_and_in_steps() {
+    wider_and_in_steps(Measure::L2);
+}
+
+/// That a search by `recall` with `measure` reads what
+/// `read_by_the_rule` says.
+fn wider_and_in_steps(measure: Measure) {
     let dir = tempfile::tempdir().unwrap();
     let mut numbers = Numbers(26);
-    // of many dimensions and about no centre, so that a query has its
-    // nearest records in many groups
-    const WIDE: usize = 48;
-    const MANY: usize = 3000;
+    // about no centre, so that a query has its nearest records in many
+    // groups, and as many records as have groups for three steps
+    const WIDE: usize = 16;
+    const MANY: usize = 62_500;
     let mut bytes = Vec::new();
     for _ in 0..MANY * WIDE {
         bytes.extend(numbers.unit().to_le_bytes());
     }
     let rows = Rows::whole(WIDE * 4, &bytes);
-    let arranged = arrange(&rows, WIDE, 400, Measure::Dot, None).unwrap();
+    let arranged = arrange(&rows, WIDE, 250, measure, None).unwrap();
     let runs: Vec<&[u8]> = arranged
         .order
         .iter()
@@ -380,7 +408,7 @@ fn recall_reads_wider_and_in_steps() {
     // one segment, and the same twice
     let of = |segments: usize| {
         let path = dir.path().join(segments.to_string());
-        let header = Header::new(WIDE as u32, Measure::Dot).unwrap();
+        let header = Header::new(WIDE as u32, measure).unwrap();
         let mut writer = Writer::create(&path, header).unwrap();
         for _ in 0..segments {
             writer
@@ -398,34 +426,52 @@ fn recall_reads_wider_and_in_steps() {
         Index::open(&path).unwrap()
     };
     let (one, two) = (of(1), of(2));
+    // the first step of an index of as many groups as one segment of its
+    // records has, and of one that has more
+    let default = default_count(2 * MANY);
+    assert_eq!(first_step(250, MANY as u64), 64);
+    assert_eq!(first_step(10, MANY as u64), 64);
+    assert_eq!(first_step(500, 2 * MANY as u64), 64 * 500 / default);
+    assert_eq!(64 * 500 / default, 90);
     // the width that each share is given, and that queries are found
     // that read less for a narrower share, and that would read more if
-    // the groups were read in one step or without an end at the steps
-    // that change nothing
+    // the groups were read in one step, or more or less with another end
+    // at the steps that change nothing
     const ALL: usize = usize::MAX;
-    // for how many queries of each end the other would read more or less
+    let nearly_all = if measure == Measure::L2 { 2 } else { ALL };
+    assert_eq!(quiet_of(measure, 0.985), Some(1));
+    assert_eq!(quiet_of(measure, 0.99).unwrap_or(ALL), nearly_all);
+    // for how many queries below 0.99, and of the others, another end
+    // would read more or less
     let (mut stepped, mut ended) = (0, [0, 0]);
     for (recall, width, end) in [
-        (0.5, 1.0, 2),
-        (0.95, 1.1, 2),
-        (0.97, 1.175, 2),
-        (0.985, 1.23125, 2),
-        (0.99, 1.25, ALL),
-        (1.0, 1.2875, ALL),
+        (0.5, 1.0, 1),
+        (0.95, 1.1, 1),
+        (0.97, 1.175, 1),
+        (0.985, 1.23125, 1),
+        (0.99, 1.25, nearly_all),
+        (1.0, 1.2875, nearly_all),
     ] {
         let mut wider = 0;
         for round in 0..3 {
             let q: Vec<f32> = (0..WIDE).map(|_| numbers.unit()).collect();
-            for (index, limit) in [(&one, 50), (&two, 50), (&one, 5), (&two, 5)] {
-                let rule = |of| read_by_the_rule(index, &q, limit, recall, of);
+            let vectors = one.vectors(&one.segments()[0]);
+            let (rows, _) = vectors.as_chunks::<{ WIDE * 4 }>();
+            let fars: Vec<f64> = rows.iter().map(|v| far(measure, &q, v)).collect();
+            let fars = [fars.clone(), fars];
+            for (index, limit, first) in
+                [(&one, 50, 64), (&two, 50, 90), (&one, 1, 64), (&two, 1, 90)]
+            {
+                let rule = |of| read_by_the_rule(index, (&q, &fars), limit, recall, of);
                 let (_, r) = run(index, &q, limit, None, Some(recall));
-                let said = rule((width, 64, end));
+                let said = rule((width, first, end));
                 let segments = index.segments().len();
                 assert_eq!(r.passed, said, "{segments} segments, {recall}, {round}");
-                wider += usize::from(said > rule((1.0, 64, end)));
+                wider += usize::from(said > rule((1.0, first, end)));
                 stepped += usize::from(said < rule((width, ALL, end)));
-                let other = if end == ALL { 2 } else { ALL };
-                ended[usize::from(end == ALL)] += usize::from(said != rule((width, 64, other)));
+                let other = if recall < 0.99 { ALL } else { 1 };
+                ended[usize::from(recall >= 0.99)] +=
+                    usize::from(said != rule((width, first, other)));
             }
         }
         assert_eq!(
