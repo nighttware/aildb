@@ -913,3 +913,10 @@ What is done, under the step of `TODO.md` it was an item of.
   (2026-12-31): a command that needs a model says which are missing and
   ends with 7, where the system ended it; how an executable for such a
   processor is built (`docs/install.md`, `tools/old-cpu-check.sh`).
+- [x] A search by `recall` measured in 16 segments at ten million
+  records, with `dot` and `l2`, with queries of another domain and with
+  a second model (2026-12-31): in one segment the present rule finds
+  what 0.4.1 found or more, and in 16 a recall of 0.99 finds less for
+  passages. `NORMS=S` gives the records of `make bench-recall` lengths
+  (`benches/recall.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

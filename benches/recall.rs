@@ -5,6 +5,10 @@
 //! `compact`. The files stay in `DIR` and are used again by a run of
 //! the same `N`, `D`, `CENTRES`, `MEASURE` and `SEGMENTS`.
 //!
+//! With `NORMS=S` the length of each record is made another, from 1/S to
+//! S times as great and as often below one as above: with `dot` a long
+//! record is then near to many queries.
+//!
 //! For each file the exact answers are found once, and then the same
 //! queries are searched in a row for each share of `RECALLS` and each
 //! number of `PROBES`, with no exact search between two of them: the
@@ -20,7 +24,8 @@
 //! of `RECALLS`, it does not read the groups that the engine read and
 //! find the answers that the engine found. A record of a
 //! group that is read is always found, so the shares are what the
-//! engine would find.
+//! engine would find. With `l2`, whose rule is another, there is the
+//! first table alone.
 //!
 //! The third is of the records that the engine's rule missed for the
 //! first share of `RECALLS`: the place of their group among those of
@@ -93,14 +98,26 @@ fn mark(path: &Path) -> String {
 }
 
 /// The records and the vectors of `benches/search.rs`, and the numbers
-/// after them.
-fn generate(records: &Path, vectors: &Path, n: usize, middle: &[Vec<f32>], rng: &mut Lcg) {
+/// after them. The length of each is made up to `norms` times as great
+/// or as small.
+fn generate(
+    records: &Path,
+    vectors: &Path,
+    n: usize,
+    middle: &[Vec<f32>],
+    norms: f32,
+    rng: &mut Lcg,
+) {
     let create = |path| std::io::BufWriter::new(std::fs::File::create(path).unwrap());
     let (mut r, mut v) = (create(records), create(vectors));
     for i in 0..n {
         let c = &middle[rng.next() as usize % middle.len()];
+        let times = match norms > 1.0 {
+            true => norms.powf(rng.next() as f32 / (1u64 << 30) as f32 - 1.0),
+            false => 1.0,
+        };
         for x in c {
-            v.write_all(&(x + rng.noise() * 0.35).to_le_bytes())
+            v.write_all(&((x + rng.noise() * 0.35) * times).to_le_bytes())
                 .unwrap();
         }
         writeln!(
@@ -363,14 +380,16 @@ fn main() {
     let margins: Vec<f64> = list("MARGINS", "1,1.1,1.25,1.5,2");
     let more: Vec<usize> = list("MORE", "1,2,4");
     let measure = Measure::from_name(&env("MEASURE", "cosine".to_string())).expect("MEASURE");
-    assert!(
-        measure != Measure::L2,
-        "the rule computed is not that of l2"
-    );
+    let norms: f32 = env("NORMS", 1.0);
+    assert!(norms >= 1.0, "NORMS");
+    let scaled = match norms > 1.0 {
+        true => format!("-norms{norms}"),
+        false => String::new(),
+    };
     assert!(asked >= 2 && more.first() == Some(&1));
 
     let dir = PathBuf::from(env("DIR", "build/bench-recall".to_string()))
-        .join(format!("{n}-{d}-{centres}-{}", measure.name()));
+        .join(format!("{n}-{d}-{centres}-{}{scaled}", measure.name()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut rng = Lcg(0x5eed);
     let middle: Vec<Vec<f32>> = (0..centres)
@@ -380,7 +399,7 @@ fn main() {
     // the numbers after the records, from which `benches/search.rs`
     // makes its queries: written last, so that it says the two are whole
     let state = kept(dir.join("state"), |part| {
-        generate(&records, &vectors, n, &middle, &mut rng);
+        generate(&records, &vectors, n, &middle, norms, &mut rng);
         std::fs::write(part, rng.0.to_string()).unwrap();
     });
     let input = |groups: bool| Input {
@@ -433,7 +452,7 @@ fn main() {
     said += &format!("tree {}\n", tree());
     said += &format!("executable {}\n", mark(&std::env::current_exe().unwrap()));
     said += &format!(
-        "N={n} D={d} CENTRES={centres} QUERIES={asked} K={limit} SEGMENTS={segments} MEASURE={} RECALLS={recalls:?} PROBES={probes:?} MARGINS={margins:?} MORE={more:?}\n",
+        "N={n} D={d} CENTRES={centres} QUERIES={asked} K={limit} SEGMENTS={segments} MEASURE={} NORMS={norms} RECALLS={recalls:?} PROBES={probes:?} MARGINS={margins:?} MORE={more:?}\n",
         measure.name()
     );
     let runs = PathBuf::from(env("RUNS", "build/bench-recall-runs".to_string()));
@@ -441,7 +460,7 @@ fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
     let name = format!(
-        "{n}-{d}-{centres}-{}-{}-s{seed}",
+        "{n}-{d}-{centres}-{}{scaled}-{}-s{seed}",
         measure.name(),
         now.as_secs()
     );
@@ -511,7 +530,10 @@ fn main() {
         })
         .unwrap();
 
-        // the rules, computed from the groups
+        // the rules, computed from the groups: that of `l2` is another
+        if measure == Measure::L2 {
+            continue;
+        }
         let groups: Vec<_> = index
             .segments()
             .iter()
@@ -629,14 +651,16 @@ fn main() {
     tables += &format!(
         "\n| index | search | p50 ms | p99 ms | found near | found anywhere | records read | scored |\n|---|---|---|---|---|---|---|---|\n{searched}\n"
     );
-    tables += &format!(
-        "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}\n",
-        recalls[0]
-    );
-    tables += &format!(
-        "The records missed, recall {}: the place of their group and the share needed over the one measured, each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|\n{missed}",
-        recalls[0]
-    );
+    if measure != Measure::L2 {
+        tables += &format!(
+            "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}\n",
+            recalls[0]
+        );
+        tables += &format!(
+            "The records missed, recall {}: the place of their group and the share needed over the one measured, each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|\n{missed}",
+            recalls[0]
+        );
+    }
     print!("{tables}");
     run.file("tables.md", |out| out.write_all(tables.as_bytes()))
         .unwrap();

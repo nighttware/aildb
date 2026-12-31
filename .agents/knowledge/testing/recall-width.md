@@ -295,6 +295,35 @@ Of what ends it:
   It is the first to try if a
   collection in several segments finds less than is asked for.
 
+### What 16 segments lose, query by query
+
+Each of the 238 queries searched for 0.95 by 0.4.1 (`5b66f97`) and by
+`12800cf`, and the groups of each step (`search::search_traced`)
+(2026-12-31). 19 queries find fewer of their ten nearest than before
+and 5 find more: 29 records lost and 6 gained. Three answers are lost
+and one is gained:
+
+| query | place of the answer in the exact search | place of its group among 11,116 | the search read |
+|---|---|---|---|
+| 38 | 8 | 1426 | 528 groups, then 64, 128 and 256 |
+| 167 | 1 | 1490 | 528, then 64 and 128 |
+| 206 | 3 | 1228 | 528, then 64 and 128 |
+| 122, gained | 5 | 585 | 528, then 64, 113, 256 and 512 |
+
+- **The end after two quiet steps is what loses them**, and not the
+  width: the group of each could still hold a record when the search
+  ended. A step of 64 groups is four of each of 16 segments.
+- With a third quiet step the answers are 163, but not by these: 167
+  and 206 stay lost, though the answer of 167 is the nearest record of
+  all, and 52 and 161 are found, which 0.4.1 had not. With the loops of
+  [reading-integers.md](reading-integers.md) the p99 is then 27.50 ms
+  where it is 22.77 with two and 32.88 in 0.4.1. Two are kept.
+
+With those loops one segment takes, for 0.95, a p50 of 1.49 ms and a p99
+of 20.02 where 0.4.1 takes 2.82 and 32.56, and the exact search 19.04
+where it takes 31.67. In 16 segments it is 4.38 and 22.77 where 0.4.1
+takes 4.81 and 32.88.
+
 ## From two to sixteen segments
 
 `make bench-recall` with a million records, 768 dimensions, the seeds
@@ -318,6 +347,39 @@ query like the records finds all, in each:
   finds what is asked for 0.95. `compact` of a million records took
   66.3 s from two segments, 53.4 from four and 53.5 from eight, with
   the copy of the file.
+
+### Ten million records in 16 segments
+
+The records of `one.aildb` of the bench in the order they were made,
+cut into 16 equal segments, and that file after `compact`. The queries
+of the seeds 1, 2 and 3, 150 of each class, by programs outside the
+repository, 2026-12-31, in `build/bench-recall-runs/ten`. 0.4.1 is
+`5b66f97` and now is `12800cf`. The two were run in turns and again in
+the other order, with the same shares; `anywhere`, the first run:
+
+| segments | recall | | p50 ms | p99 ms | found | records read |
+|---|---|---|---|---|---|---|
+| 1 | 0.95 | 0.4.1 | 5.44 | 28.98 | 0.7860 | 99294 |
+| 1 | 0.95 | now | 6.93 | 37.31 | 0.9413 | 391589 |
+| 1 | 0.99 | 0.4.1 | 5.17 | 27.62 | 0.7860 | 99294 |
+| 1 | 0.99 | now | 19.39 | 66.46 | 0.9873 | 1151573 |
+| 16 | 0.95 | 0.4.1 | 9.28 | 66.98 | 0.5573 | 174075 |
+| 16 | 0.95 | now | 36.69 | 103.54 | 0.8693 | 1448612 |
+| 16 | 0.99 | 0.4.1 | 14.80 | 62.01 | 0.7467 | 368303 |
+| 16 | 0.99 | now | 57.58 | 143.59 | 0.9533 | 2902037 |
+| 16, compacted | 0.95 | 0.4.1 | 5.39 | 32.60 | 0.7633 | 87885 |
+| 16, compacted | 0.95 | now | 5.66 | 42.55 | 0.9033 | 369942 |
+| 16, compacted | 0.99 | 0.4.1 | 4.88 | 24.48 | 0.7633 | 87885 |
+| 16, compacted | 0.99 | now | 14.84 | 73.55 | 0.9740 | 1066988 |
+
+A query near the records finds 0.9967 for 0.95 in 16 segments, now and
+in 0.4.1, and takes 8.63 ms where it took 7.63; in one segment it takes
+1.90 ms where it took 3.54. The exact search in 16 segments takes
+217.54 ms. `compact` took 634.1 s.
+
+So at ten million 16 segments cost more and find less than one, and
+neither they nor the compacted file find what is asked for. A search for
+0.95 in 16 segments took 6.2 steps at the mean and 9 at the most.
 
 ## Where the time goes
 
@@ -365,8 +427,86 @@ The shares and the records read are the same:
 | ten million | 0.99 | near | 4.50 → 3.17 | 5.96 → 4.24 | 6.47 → 4.56 |
 | ten million | 0.99 | anywhere | 30.00 → 29.87 | 102.74 → 101.81 | 124.00 → 124.34 |
 
+## The products of records of many lengths, and `l2`
+
+`NORMS=4` of `make bench-recall` makes each record from a quarter to
+four times as long. A million records, 768 dimensions, the seeds 0 and
+1, 300 queries of each class, 2026-12-31, in
+`build/bench-recall-runs/measures`; `anywhere`:
+
+| measure | segments | search | p50 ms | p99 ms | found | records read |
+|---|---|---|---|---|---|---|
+| dot | 1 | recall 0.95 | 12.37 | 15.45 | 0.9863 | 597958 |
+| dot | 1 | recall 0.99 | 15.96 | 17.28 | 1.0000 | 818949 |
+| dot | 1 | exact | 19.20 | 20.79 | 1.0000 | 999993 |
+| dot | 16 | recall 0.95 | 20.71 | 23.64 | 0.9773 | 739933 |
+| dot | 16 | recall 0.99 | 20.40 | 23.13 | 0.9907 | 830957 |
+| dot | 16 | exact | 31.45 | 37.00 | 1.0000 | 999988 |
+| l2, all of one length | 1 | recall 0.95 | 2.21 | 7.28 | 0.7923 | 47515 |
+| l2, all of one length | 1 | recall 0.99 | 2.58 | 8.46 | 0.8597 | 71946 |
+| l2, all of one length | 1 | exact | 19.87 | 22.57 | 1.0000 | 999990 |
+| l2, all of one length | 16 | recall 0.95 | 7.63 | 12.93 | 0.8593 | 192572 |
+| l2, all of one length | 16 | recall 0.99 | 8.09 | 13.30 | 0.8840 | 212435 |
+| l2, compacted | 1 | recall 0.99 | 2.17 | 6.82 | 0.7550 | 47085 |
+
+- **`dot` finds what is asked for** also where the lengths differ, but
+  reads most of the index: a group of long records may hold one of the
+  nearest of any query, so that `recall` saves little there. A query
+  near the records finds 0.9997 at the least.
+- **`l2` finds much less than is asked for** for a query unlike every
+  record, and 0.99 no more than 0.95 in the index that was compacted.
+  A query near the records finds 0.9997 at the least. Its rule was not
+  changed: this is what a change would have to better.
+
+At 100,000 records `dot` with records of one length finds 0.969 and
+0.984 in one segment and 0.949 and 0.992 in 16, as `cosine` does.
+
+## Queries of another domain, and another model
+
+The million passages, their vectors by nomic-embed-text v1.5 of 16
+bits, searched for the 238 queries of the collection, for the 68
+queries in Portuguese of `example/eval-pt` and for 198 lines of the
+sources of this repository, which no passage answers; and the first
+200,000 passages with their 70 queries by Qwen3-Embedding-0.6B of 8
+bits, of 1024 dimensions, in one segment. By a program outside the
+repository, 2026-12-31, on the i7-12700H with 20 threads, in
+`build/bench-recall-runs/domains`: 0.4.1 is `5b66f97`, now is
+`12800cf`, which ends after two steps that find nothing, and the two
+columns after it are the same revision with `QUIET` of 3 and of 1000,
+which is no end before the last group that may hold a record. The share
+found, and the median in ms of the least of three times of a query:
+
+| queries | segments | recall | 0.4.1 | now | after three | no such end |
+|---|---|---|---|---|---|---|
+| of the collection | 1 | 0.95 | 0.9895, 2.65 | 0.9962, 1.47 | 0.9966, 1.55 | 0.9966, 1.53 |
+| of the collection | 1 | 0.99 | 0.9996, 9.24 | 0.9996, 5.74 | 1.0000, 5.80 | 1.0000, 5.72 |
+| of the collection | 16 | 0.95 | 0.9895, 4.76 | 0.9798, 4.04 | 0.9920, 4.57 | 0.9962, 4.66 |
+| of the collection | 16 | 0.99 | 0.9975, 9.22 | 0.9937, 7.51 | 0.9954, 8.29 | 0.9996, 10.97 |
+| Portuguese | 1 | 0.95 | 0.8735, 3.76 | 0.9765, 6.23 | 0.9765, 6.29 | 0.9765, 6.28 |
+| Portuguese | 1 | 0.99 | 0.9838, 9.66 | 0.9926, 9.48 | 0.9971, 14.16 | 0.9971, 14.47 |
+| Portuguese | 16 | 0.95 | 0.8926, 7.20 | 0.8882, 6.99 | 0.9544, 15.20 | 0.9779, 16.29 |
+| Portuguese | 16 | 0.99 | 0.9515, 11.03 | 0.9206, 8.10 | 0.9441, 9.12 | 1.0000, 23.69 |
+| sources | 1 | 0.95 | 0.9061, 3.00 | 0.9763, 4.02 | 0.9763, 3.93 | 0.9763, 3.95 |
+| sources | 1 | 0.99 | 0.9899, 9.99 | 0.9975, 9.68 | 0.9995, 13.01 | 0.9995, 12.61 |
+| sources | 16 | 0.95 | 0.9288, 5.00 | 0.9343, 4.47 | 0.9636, 5.50 | 0.9783, 9.44 |
+| sources | 16 | 0.99 | 0.9859, 9.94 | 0.9798, 8.03 | 0.9828, 8.86 | 0.9975, 19.07 |
+| Qwen3 | 1 | 0.95 | 0.9900, 2.33 | 0.9971, 2.69 | 0.9986, 3.17 | 0.9986, 3.27 |
+| Qwen3 | 1 | 0.99 | 0.9971, 2.88 | 0.9971, 3.13 | 1.0000, 5.36 | 1.0000, 5.42 |
+
+- In one segment the present rule finds what 0.4.1 found or more, with
+  both models and with all the queries.
+- **In 16 segments a recall of 0.99 finds less than 0.4.1 did**: 0.0309
+  less for the queries in Portuguese (95% interval, by resampling the
+  queries, 0.0132 to 0.0500), 0.0061 less for the sources (0.0025 to
+  0.0101) and 0.0038 less for those of the collection (0.0013 to
+  0.0067). It is faster in each.
+- The end after two steps is the cause: without it no query of the 504
+  finds less than in 0.4.1 in 16 segments, and 0.99 finds 0.9975 or
+  more. The median is then 10.97 to 23.69 ms, where the exact search
+  takes 22.5. A third step gives back a part.
+- In 16 segments the queries in Portuguese and the sources find less
+  than was asked for with both versions.
+
 ## What was not measured
 
-More than two seeds at ten million, several segments at ten million in
-steps, passages of another model or that answer no query, and `dot`
-but for the records that a test counts.
+Two, four and eight segments at ten million, and Qwen3 in more than one segment.
