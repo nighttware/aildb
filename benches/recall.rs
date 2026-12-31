@@ -46,7 +46,8 @@ use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
 use aildb::search::{
-    Query, first_step, place_of, quiet_of, score, search_counted, search_traced, width_of,
+    Query, first_groups, first_step, place_of, quiet_of, score, search_counted, search_traced,
+    width_of,
 };
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{Lcg, Run, env, milliseconds};
@@ -543,9 +544,12 @@ fn main() {
             .iter()
             .map(|s| index.groups(s).unwrap().unwrap())
             .collect();
-        let width = width_of(recalls[0]);
+        let width = width_of(measure, recalls[0]);
         let end = quiet_of(measure, recalls[0]);
-        let take: Vec<usize> = groups.iter().map(|g| g.probes_for(recalls[0])).collect();
+        let take: Vec<usize> = groups
+            .iter()
+            .map(|g| first_groups(measure, recalls[0], g))
+            .collect();
         let mut table = vec![vec![(Vec::new(), [0u64; 2]); margins.len()]; more.len()];
         let mut lost: Vec<(f64, f64, f64)> = Vec::new();
         for (i, q) in queries.iter().enumerate() {
@@ -558,34 +562,42 @@ fn main() {
                 .map(|x| f64::from(*x) * f64::from(*x))
                 .sum::<f64>()
                 .sqrt();
-            let seen: Vec<Seen> = groups
-                .par_iter()
-                .enumerate()
-                .flat_map_iter(|(segment, g)| {
-                    let ranked = g.ranked(measure, &q);
-                    let of = move |(place, r): (usize, aildb::search::groups::Ranked)| {
-                        let (radius, spread) = (g.radius(r.group), g.spread(r.group));
-                        let (expected, scale) =
-                            place_of(measure, length, r.mean, radius, f64::from(spread));
-                        Seen {
-                            segment,
-                            group: r.group,
-                            place,
-                            range: g.range(r.group),
-                            expected: f64::from(expected),
-                            scale,
-                        }
-                    };
-                    ranked.into_iter().enumerate().map(of)
-                })
-                .collect();
+            let q = &q;
+            let seen_for = |recall: f32| -> Vec<Seen> {
+                groups
+                    .par_iter()
+                    .enumerate()
+                    .flat_map_iter(|(segment, g)| {
+                        let ranked = g.ranked(measure, q);
+                        let of = move |(place, r): (usize, aildb::search::groups::Ranked)| {
+                            let (radius, spread) = (g.radius(r.group), g.spread(r.group));
+                            let (expected, scale) =
+                                place_of((measure, recall), length, r.mean, (radius, spread));
+                            Seen {
+                                segment,
+                                group: r.group,
+                                place,
+                                range: g.range(r.group),
+                                expected: f64::from(expected),
+                                scale,
+                            }
+                        };
+                        ranked.into_iter().enumerate().map(of)
+                    })
+                    .collect()
+            };
+            let seen = seen_for(recalls[0]);
             // the rule of the engine, for each share, against what the
             // engine reads and finds
             for recall in &recalls {
-                let take: Vec<usize> = groups.iter().map(|g| g.probes_for(*recall)).collect();
-                let width = width_of(*recall);
+                let seen = seen_for(*recall);
+                let take: Vec<usize> = groups
+                    .iter()
+                    .map(|g| first_groups(measure, *recall, g))
+                    .collect();
+                let width = width_of(measure, *recall);
                 let by = (1, &[width][..], quiet_of(measure, *recall));
-                let rule = read(&index, &seen, &take, &q, &exact[i], by);
+                let rule = read(&index, &seen, &take, q, &exact[i], by);
                 let asked = ask(&queries[i], Some(*recall), None);
                 let (hits, counts, rounds) = search_traced(&index, &asked).unwrap();
                 let mut read: Vec<Place> =
@@ -601,9 +613,9 @@ fn main() {
                 );
             }
             for (m, times) in more.iter().enumerate() {
-                let all = read(&index, &seen, &take, &q, &exact[i], (*times, &margins, end));
+                let all = read(&index, &seen, &take, q, &exact[i], (*times, &margins, end));
                 if m == 0 {
-                    let all = read(&index, &seen, &take, &q, &exact[i], (1, &[width], end));
+                    let all = read(&index, &seen, &take, q, &exact[i], (1, &[width], end));
                     for (found, (segment, record)) in all[0].found.iter().zip(&exact[i]) {
                         if !found {
                             let g = seen

@@ -304,8 +304,9 @@ fn read_by_the_rule(
     recall: f32,
     (width, first_step, quiet): (f64, usize, usize),
 ) -> u64 {
-    let by_distance = index.header().measure == Measure::L2;
-    let far = |v: &[u8]| far(index.header().measure, q, v);
+    let measure = index.header().measure;
+    let by_distance = measure == Measure::L2;
+    let far = |v: &[u8]| far(measure, q, v);
     let length = q.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
     // each group with its place, how far its records are expected and
     // its scale: those of the table, and the others
@@ -313,6 +314,10 @@ fn read_by_the_rule(
     let (mut now, mut others): (Vec<Group>, Vec<Group>) = Default::default();
     for (n, s) in index.segments().iter().enumerate() {
         let groups = index.groups(s).unwrap().unwrap();
+        let table = match measure {
+            Measure::Dot if recall < 0.99 => groups.probes_for(recall).min(64),
+            _ => groups.probes_for(recall),
+        };
         let mut order: Vec<(f64, usize)> = (0..groups.len())
             .map(|g| (far(groups.mean(g)), g))
             .collect();
@@ -324,10 +329,14 @@ fn read_by_the_rule(
                     f64::from((mean + spread) as f32),
                     2.0 * (mean * spread).sqrt(),
                 ),
+                false if recall < 0.99 && measure == Measure::Dot => {
+                    let radius = f64::from(groups.radius(g));
+                    (mean, length * (radius * spread.sqrt()).sqrt())
+                }
                 false => (mean, length * f64::from(groups.radius(g))),
             };
             let group = ((n, g), expected, scale, groups.range(g));
-            match place < groups.probes_for(recall) {
+            match place < table {
                 true => now.push(group),
                 false => others.push(group),
             }
@@ -452,6 +461,10 @@ fn wider_and_in_steps(measure: Measure) {
         (0.99, 1.25, nearly_all),
         (1.0, 1.2875, nearly_all),
     ] {
+        let width: f64 = match measure {
+            Measure::Dot => f64::max(width, 1.25),
+            _ => width,
+        };
         let mut wider = 0;
         for round in 0..3 {
             let q: Vec<f32> = (0..WIDE).map(|_| numbers.unit()).collect();
@@ -484,6 +497,67 @@ fn wider_and_in_steps(measure: Measure) {
         stepped > 0 && ended[0] > 0 && ended[1] > 0,
         "{stepped} and {ended:?} queries"
     );
+}
+
+#[test]
+fn recall_with_dot_where_the_lengths_differ() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut numbers = Numbers(27);
+    // about more centres than a query is near, each record from a
+    // quarter to four times as long: the nearest of a record are the
+    // long ones, of any centre, and the table of the segment says so
+    const WIDE: usize = 64;
+    const MANY: usize = 6000;
+    let centres: Vec<Vec<f32>> = (0..1000)
+        .map(|_| (0..WIDE).map(|_| numbers.unit()).collect())
+        .collect();
+    let mut bytes = Vec::new();
+    for i in 0..MANY {
+        let times = 4f32.powf(numbers.unit());
+        for c in &centres[i % 1000] {
+            bytes.extend(((c + 0.35 * numbers.unit()) * times).to_le_bytes());
+        }
+    }
+    let rows = Rows::whole(WIDE * 4, &bytes);
+    let arranged = arrange(&rows, WIDE, 316, Measure::Dot, None).unwrap();
+    let runs: Vec<&[u8]> = arranged
+        .order
+        .iter()
+        .map(|i| rows.row(i as usize))
+        .collect();
+    let named = vec![Record::new("r"); MANY];
+    let path = dir.path().join("dot");
+    let mut writer =
+        Writer::create(&path, Header::new(WIDE as u32, Measure::Dot).unwrap()).unwrap();
+    writer
+        .add(&NewSegment {
+            vectors: &runs,
+            records: &named,
+            data: None,
+            integers: true,
+            groups: Some(&arranged.part),
+        })
+        .unwrap();
+    writer.publish().unwrap();
+    drop(writer);
+    let index = Index::open(&path).unwrap();
+    let groups = index.groups(&index.segments()[0]).unwrap().unwrap();
+    let table = groups.probes_for(0.95);
+    let (mut found, mut read) = (0, 0);
+    for _ in 0..40 {
+        let q: Vec<f32> = (0..WIDE).map(|_| numbers.unit()).collect();
+        let (exact, _) = run(&index, &q, 10, None, None);
+        let (recall, r) = run(&index, &q, 10, None, Some(0.95));
+        found += among(&recall, &exact);
+        read += r.passed;
+    }
+    println!(
+        "{found} of 400, {read} of {} read, the table says {table} of 316",
+        40 * MANY
+    );
+    assert!(table > 64, "the table says {table} groups");
+    assert!(found >= 380, "{found} of 400");
+    assert!(read < 40 * MANY as u64 / 2, "{read} records read");
 }
 
 #[test]

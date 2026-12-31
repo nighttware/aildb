@@ -939,3 +939,8 @@ What is done, under the step of `TODO.md` it was an item of.
   they are, so that one that finds nothing ends the search
   (`docs/format.md`, `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` with `dot` where the lengths of the records
+  differ (2026-12-31): for 0.95 at a million records it takes 0.65 ms
+  where it took 10.65, and in 16 segments 5.15 where it took 17.97, and
+  finds 0.954 or more (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

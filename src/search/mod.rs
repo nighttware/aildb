@@ -173,25 +173,53 @@ struct Unit<'a> {
     group: Option<(f32, f64)>,
 }
 
+/// The most groups of a segment that a search by `recall` with `dot`
+/// reads by the table, below 0.99.
+const FIRST_OF_DOT: usize = 64;
+
+/// How many groups of a segment a search by `recall` reads before it
+/// measures: those of the table. With `dot` the table is measured with
+/// queries whose nearest are the longest records, which lie in every
+/// group where the lengths differ, and it may say most of the groups;
+/// below 0.99 they are `FIRST_OF_DOT` at most, and what is measured in
+/// them says the others.
+pub fn first_groups(measure: Measure, recall: f32, groups: &groups::Groups) -> usize {
+    let table = groups.probes_for(recall);
+    match measure {
+        Measure::Dot if recall < 0.99 => table.min(FIRST_OF_DOT),
+        _ => table,
+    }
+}
+
 /// Where a search by `recall` expects the records of a group, as
 /// `TopK` orders records, and the scale by which they differ in it.
 ///
 /// For `cosine` and `dot` a record has the product of the query and
 /// the mean but for what it is away from the mean, which is at most
-/// the length of the query times the radius. For `l2` the squared
-/// distance of a record is that of the mean, and the squared distance
-/// of the record and the mean, less twice the product of what the
-/// query and the record are away from the mean: the second is added,
-/// as `spread` of the group, without which a group whose records lie
-/// far apart would seem as near as its mean, and the scale is twice
-/// the distance of the mean times the root of the spread.
-pub fn place_of(measure: Measure, length: f64, mean: f32, radius: f32, spread: f64) -> (f32, f64) {
+/// the length of the query times the radius. With `dot` the radius of a
+/// group is of its longest record and says little of the others where
+/// the lengths differ: below 0.99 the scale has in its place the
+/// geometric mean of the radius and the root of the spread. For `l2`
+/// the squared distance of a record is that of the mean, and the
+/// squared distance of the record and the mean, less twice the product
+/// of what the query and the record are away from the mean: the second
+/// is added, as `spread` of the group, without which a group whose
+/// records lie far apart would seem as near as its mean, and the scale
+/// is twice the distance of the mean times the root of the spread.
+pub fn place_of(
+    (measure, recall): (Measure, f32),
+    length: f64,
+    mean: f32,
+    (radius, spread): (f32, f32),
+) -> (f32, f64) {
+    let (radius, spread) = (f64::from(radius), f64::from(spread));
     match measure {
         Measure::L2 => {
             let mean = f64::from(mean.max(0.0));
             ((mean + spread) as f32, 2.0 * (mean * spread).sqrt())
         }
-        Measure::Cosine | Measure::Dot => (mean, length * f64::from(radius)),
+        Measure::Dot if recall < 0.99 => (mean, length * (radius * spread.sqrt()).sqrt()),
+        Measure::Cosine | Measure::Dot => (mean, length * radius),
     }
 }
 
@@ -219,9 +247,14 @@ struct Reach {
 
 /// What the share of `Reach` is multiplied by in a search by `recall`:
 /// 1.1 for 0.95, 1.25 for 0.99, on the line through the two, and never
-/// less than 1.
-pub fn width_of(recall: f32) -> f64 {
-    (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(1.0)
+/// less than 1; with `dot` never less than 1.25, since below 0.99 its
+/// scale is less than the radius (`place_of`).
+pub fn width_of(measure: Measure, recall: f32) -> f64 {
+    let least = match measure {
+        Measure::Dot => 1.25,
+        Measure::Cosine | Measure::L2 => 1.0,
+    };
+    (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(least)
 }
 
 /// How many groups a search by `recall` reads on in its first step
@@ -408,7 +441,7 @@ fn units_of<'a>(
     let ranked = groups.ranked(measure, q);
     let take = match (query.probes, query.recall) {
         (Some(p), _) => p,
-        (None, Some(r)) => groups.probes_for(r),
+        (None, Some(r)) => first_groups(measure, r, &groups),
         (None, None) => ranked.len(),
     };
     // with `recall`, the groups are taken in the order of where
@@ -418,12 +451,10 @@ fn units_of<'a>(
     let ranked: Vec<(groups::Ranked, Option<(f32, f64)>)> = ranked
         .into_iter()
         .map(|r| {
-            let place = by_share.then(|| {
-                let spread = match measure {
-                    Measure::L2 => f64::from(groups.spread(r.group)),
-                    Measure::Cosine | Measure::Dot => 0.0,
-                };
-                place_of(measure, length, r.mean, groups.radius(r.group), spread)
+            let recall = query.recall.filter(|_| by_share);
+            let place = recall.map(|recall| {
+                let wide = (groups.radius(r.group), groups.spread(r.group));
+                place_of((measure, recall), length, r.mean, wide)
             });
             (r, place)
         })
@@ -615,7 +646,7 @@ fn searched(
             .unwrap_or(units.len());
         note(&units[..split]);
         let (mut top, mut counts) = run(&tasks_of(&units[..split]), f32::INFINITY)?;
-        let width = query.recall.map_or(1.0, width_of);
+        let width = query.recall.map_or(1.0, |r| width_of(measure, r));
         let mut left = units.split_off(split);
         let mut taken = units;
         let can = |reach: &Reach, u: &Unit, bound: f32| match u.group {

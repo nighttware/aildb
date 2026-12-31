@@ -661,6 +661,66 @@ change; 0.99 reads and finds what it did:
 - The queries of the bench in 16 segments, `anywhere`: 0.896 → 0.904 for
   0.95. There the width leaves the records out and not the end.
 
+## `dot` where the lengths differ
+
+With records from a quarter to four times as long a search by `recall`
+with `dot` read 37 to 71 of 100 records at a million for 0.95. Two
+causes were found (2026-12-31):
+
+- **The table says most of the groups.** `build` measures it with records
+  as queries, whose nearest by `dot` are the longest records, of any
+  group. In 16 segments of 100,000 records it said 48 of 79 groups to
+  192 of 316 for 0.95, which were read before anything was measured.
+- **The radius of a group is that of its longest record**, so the scale is
+  far greater than what the records differ by.
+
+Below 0.99 the table now gives 64 groups of a segment at most, and the
+scale has, in place of the radius, the geometric mean of the radius and
+of the root of the spread, with a width of 1.25 at the least. A million
+records, `NORMS=4`, 0.95, the seeds 1 and 2, 300 queries each, `92a5b56`
+against the change, in `build/bench-recall-runs/l2/dot`, each figure the
+mean of the two:
+
+| segments | found near | found anywhere | p50 ms | records read | exact, p50 ms |
+|---|---|---|---|---|---|
+| 1 | 1.000 → 0.989 | 0.986 → 0.954 | 10.65 → 0.65 | 370593 → 70267 | 19.26 |
+| 16 | 0.999 → 0.955 | 0.997 → 0.980 | 17.97 → 5.15 | 704602 → 156368 | 32.48 |
+| 16, compacted | 1.000 → 0.997 | 0.983 → 0.979 | 10.63 → 0.61 | 372162 → 76743 | 19.27 |
+
+- It finds less than before and still what is asked for. For one of the
+  two seeds it is 0.946 in one segment, with a 95% interval of 0.916 to
+  0.973.
+- The million passages with the vectors as the model gave them, whose
+  lengths differ little, find 0.95 or more with each set of queries, one
+  of which found 0.944:
+
+| queries | segments | found | p50 ms | records read |
+|---|---|---|---|---|
+| of the collection, 238 | 1 | 0.9878 → 0.9912 | 2.35 → 2.47 | 125273 → 142081 |
+| Portuguese, 68 | 1 | 0.9618 → 0.9632 | 6.08 → 5.91 | 375383 → 410151 |
+| sources, 198 | 1 | 0.9606 → 0.9747 | 5.73 → 5.71 | 283929 → 342037 |
+| Portuguese, others, 150 | 1 | 0.9667 → 0.9793 | 6.11 → 5.98 | 376387 → 410606 |
+| Spanish, 149 | 1 | 0.9443 → 0.9537 | 5.89 → 5.72 | 324820 → 355944 |
+| of the collection, 238 | 16 | 0.9916 → 0.9945 | 5.30 → 5.91 | 141777 → 166678 |
+| Portuguese, 68 | 16 | 0.9779 → 0.9809 | 9.90 → 10.64 | 401561 → 445241 |
+| sources, 198 | 16 | 0.9687 → 0.9778 | 9.59 → 10.20 | 337371 → 396144 |
+| Portuguese, others, 150 | 16 | 0.9640 → 0.9720 | 11.39 → 10.50 | 374550 → 426523 |
+| Spanish, 149 | 16 | 0.9698 → 0.9839 | 10.66 → 11.62 | 412273 → 468677 |
+
+- **0.99 is as it was**: the radius, every group of the table and no end.
+  With the new scale 16 segments of 100,000 records found 0.96 to 0.98
+  for it.
+- **A tighter bound for the exact search is not worth a change of the
+  format.** The longest record of each group, or the least and the most
+  of its records along its mean with the most across it, would be numbers
+  the file has not. Computed for one segment of 100,000 records, the
+  second leaves out 1.5 of 100 records for a query unlike every record,
+  where the radius leaves out 0.1.
+- Rejected: the root of the spread alone as the scale, with which 0.945
+  were found, and the width 1.1 with at most 16 groups of the table, which
+  found 0.929 at a million in one segment and 0.926 near in 16.
+
 ## What was not measured
 
-Two, four and eight segments at ten million, and Qwen3 in more than one segment.
+Two to eight segments at ten million, and records whose lengths differ
+that are not made by the bench.

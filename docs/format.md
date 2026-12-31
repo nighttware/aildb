@@ -188,7 +188,8 @@ The spread says how far apart the records of a group lie: it is the
 mean of the squares of those distances, over every record of the
 group, a finite number of 0 or more. `check` computes it again from
 the vectors and accepts one that differs from its own by at most a
-thousandth of it. A search by a share with the measure `l2` reads it
+thousandth of it. A search by a share reads it with the measure `l2`,
+and with `dot` for a share below 0.99
 ([What a search may leave out](#what-a-search-may-leave-out)); the
 part has had it since 2026-12-09, and a file with groups that was
 written before is not valid.
@@ -474,14 +475,18 @@ records.
 **A search with a share** (`--recall SHARE`) reads first, of each
 segment with groups, the fewest groups for which the table of the
 segment has at least that share, every group if no entry has it, in
-the same order; and, while those hold fewer than `k` records, the
+the same order, but with `dot` and a share below 0.99 no more than 64
+of a segment; and, while those hold fewer than `k` records, the
 next groups in the order of their means. Then it reads on where the
 query asks for it, by where the records of a group are expected and
 by a scale of how much they differ in it.
 
 For `cosine` and `dot` a record is expected at the product of the
 query and the mean of its group, and the scale is the length of the
-query times the radius. For `l2` the mean alone does not say where the
+query times the radius. With `dot` and a share below 0.99 the scale
+has, in place of the radius, the root of the product of the radius and
+of the root of the spread of the group: where the lengths of the
+records differ, the radius is that of the longest alone. For `l2` the mean alone does not say where the
 records are: the squared distance of the query and a record is that of
 the query and the mean, plus the squared distance of the record and
 the mean, less twice the product of what the query and the record are
@@ -498,7 +503,7 @@ scale of its own group; a group whose scale is 0 is not counted. Let
 `s` be the greatest of those shares, and at most 1. An `s` above 0 is
 taken `1.1 + 3.75 * (SHARE - 0.95)` times as great, never less than it
 was and still at most 1: 1.1 times for the share 0.95 and 1.25 times
-for 0.99. A group that was not read may hold one of the nearest if a
+for 0.99, and with `dot` never less than 1.25 times. A group that was not read may hold one of the nearest if a
 record that is nearer than expected by `s` times its scale is not
 farther than the `k`-th record found. Of those groups, of every
 segment together, the ones for which such a record is nearest are
