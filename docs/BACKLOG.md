@@ -893,3 +893,7 @@ What is done, under the step of `TODO.md` it was an item of.
   query like the records takes 2.93 ms where it took 3.94, and reads
   the same (`src/search/groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` measured with passages, and in two to
+  sixteen segments (2026-12-31): 0.9962 found for 0.95 in one segment
+  and 0.9798 in 16
+  ([recall-width.md](../.agents/knowledge/testing/recall-width.md)).

@@ -254,6 +254,70 @@ With word vectors several segments lose nothing, before or after: what
 they lose at a million records of the bench is of queries that are
 unlike every record.
 
+## Passages, 1,000,000 records, 768 dimensions
+
+The passages of MS MARCO that `make eval-text` embeds, with
+nomic-embed-text v1.5 at f16 and its prefixes, and the 238 queries of
+people that one of them answers. 0.4.1 is `5b66f97`; "in steps" is
+`7216db0` with the groups ranked by all the threads. `eval_text search`
+on one index, in the order before, steps, steps, before, the first run
+of each; the second runs find the same. The 16 segments are the same
+passages, cut in the order of the file:
+
+| segments | recall | | p50 ms | p99 ms | found | read | queries answered |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.95 | 0.4.1 | 2.94 | 31.92 | 0.9895 | 0.1600 | 163 |
+| 1 | 0.95 | in steps | 2.90 | 33.64 | 0.9962 | 0.1786 | 165 |
+| 1 | 0.99 | 0.4.1 | 9.39 | 32.25 | 0.9996 | 0.3355 | 165 |
+| 1 | 0.99 | in steps | 10.19 | 33.85 | 0.9996 | 0.3601 | 165 |
+| 16 | 0.95 | 0.4.1 | 5.01 | 34.37 | 0.9895 | 0.1676 | 162 |
+| 16 | 0.95 | in steps | 5.16 | 32.51 | 0.9798 | 0.0857 | 160 |
+| 16 | 0.99 | 0.4.1 | 9.59 | 35.04 | 0.9975 | 0.2924 | 164 |
+| 16 | 0.99 | in steps | 10.50 | 15.37 | 0.9937 | 0.2187 | 163 |
+
+The exact search answers 165 and takes 30.97 ms in one segment and
+34.80 ms in 16. A search for passages found what was asked for before.
+
+**In 16 segments the steps find less than 0.4.1 found**, though more
+than is asked for: two steps that find nothing end the search sooner.
+Of what ends it:
+
+- **Two steps that find nothing, not three** (2026-12-31). Three were
+  tried in the engine, against two in turns, on every collection, in
+  `build/bench-recall-runs/quiet`. They find 0.9920 and 0.9954 of the
+  passages in 16 segments, but the p99 for 0.95 goes from 32.03 ms to
+  39.44, more than the exact search takes, and with the word vectors in
+  16 segments from 9.51 ms to 15.66 for 0.9933 found where 0.9889 were.
+  With the records of the bench they find the same but in 16 segments
+  for 0.99, 0.9793 where it was 0.9767, where a query like the records
+  reads 29,333 for 21,803. Rejected, as each of these shares was above
+  what is asked for or moved little. It is the first to try if a
+  collection in several segments finds less than is asked for.
+
+## From two to sixteen segments
+
+`make bench-recall` with a million records, 768 dimensions, the seeds
+0, 1 and 2, 450 queries of each class, in steps (`7216db0`). Every
+query like the records finds all, in each:
+
+| segments | recall | near p50 ms | anywhere p50 ms | anywhere p99 ms | found | records read |
+|---|---|---|---|---|---|---|
+| 2 | 0.95 | 1.36 | 3.13 | 10.88 | 0.9118 | 66942 |
+| 4 | 0.95 | 1.39 | 3.89 | 14.48 | 0.8731 | 85593 |
+| 8 | 0.95 | 1.83 | 5.37 | 16.31 | 0.8944 | 115096 |
+| 16 | 0.95 | 3.62 | 8.52 | 19.93 | 0.9013 | 138058 |
+| 2 | 0.99 | 1.53 | 6.19 | 16.01 | 0.9613 | 155136 |
+| 4 | 0.99 | 1.70 | 9.45 | 20.29 | 0.9531 | 218888 |
+| 8 | 0.99 | 2.39 | 13.42 | 22.07 | 0.9749 | 288498 |
+| 16 | 0.99 | 4.66 | 16.58 | 26.74 | 0.9784 | 311414 |
+
+- **An index is compacted when it was** (2026-12-31), above sixteen
+  segments. Sooner would make a search faster, and would not make it
+  find more: two segments find no more than sixteen, and only one
+  finds what is asked for 0.95. `compact` of a million records took
+  66.3 s from two segments, 53.4 from four and 53.5 from eight, with
+  the copy of the file.
+
 ## Where the time goes
 
 A copy of `7216db0` with a clock around each part, the seed 7, 100
@@ -302,5 +366,6 @@ The shares and the records read are the same:
 
 ## What was not measured
 
-Passages of text with the width or in rounds, more than two seeds at
-ten million, and `dot` but for the records that a test counts.
+More than two seeds at ten million, several segments at ten million in
+steps, passages of another model or that answer no query, and `dot`
+but for the records that a test counts.
