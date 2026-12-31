@@ -909,3 +909,7 @@ What is done, under the step of `TODO.md` it was an item of.
   takes 69.91 ms where it took 115.96, and a processor without AVX2
   runs the other version (`tests/search_sums.rs`,
   [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
+- [x] A processor without the instructions of the engine of the models
+  (2026-12-31): a command that needs a model says which are missing and
+  ends with 7, where the system ended it; how an executable for such a
+  processor is built (`docs/install.md`, `tools/old-cpu-check.sh`).

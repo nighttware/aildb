@@ -87,11 +87,66 @@ fn first_error() -> Option<String> {
         .map(str::to_string)
 }
 
+/// The instructions that the tensor library was compiled with and that
+/// this processor has not. It computes with them without asking, and
+/// the system ends a program at an instruction that the processor does
+/// not know, with no word of what it was.
+#[cfg(target_arch = "x86_64")]
+fn lacking() -> Vec<&'static str> {
+    use llama_cpp_sys_2 as ggml;
+    // SAFETY: each says what the library was compiled with, takes
+    // nothing and reads nothing
+    let compiled = unsafe {
+        [
+            ggml::ggml_cpu_has_avx(),
+            ggml::ggml_cpu_has_avx2(),
+            ggml::ggml_cpu_has_bmi2(),
+            ggml::ggml_cpu_has_f16c(),
+            ggml::ggml_cpu_has_fma(),
+            ggml::ggml_cpu_has_avx512(),
+        ]
+    };
+    let here = [
+        ("AVX", is_x86_feature_detected!("avx")),
+        ("AVX2", is_x86_feature_detected!("avx2")),
+        ("BMI2", is_x86_feature_detected!("bmi2")),
+        ("F16C", is_x86_feature_detected!("f16c")),
+        ("FMA", is_x86_feature_detected!("fma")),
+        ("AVX-512", is_x86_feature_detected!("avx512f")),
+    ];
+    compiled
+        .into_iter()
+        .zip(here)
+        .filter(|(compiled, (_, here))| *compiled != 0 && !here)
+        .map(|(_, (name, _))| name)
+        .collect()
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn lacking() -> Vec<&'static str> {
+    Vec::new()
+}
+
+/// An error if the tensor library cannot run on this processor. It is
+/// asked before anything of llama.cpp or of whisper.cpp is started.
+pub(crate) fn runs_here() -> Result<()> {
+    let lacking = lacking();
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Embedding(format!(
+        "this processor has no {}, which the engine of the models was compiled for; \
+         an index is still searched with a vector (docs/install.md, \"A processor without AVX2\")",
+        lacking.join(", ")
+    )))
+}
+
 /// llama.cpp is started once in a process, and says nothing on the
 /// standard error: what it has to say of a failure comes back as an
 /// error.
 fn backend() -> Result<&'static LlamaBackend> {
     static BACKEND: OnceLock<std::result::Result<LlamaBackend, String>> = OnceLock::new();
+    runs_here()?;
     BACKEND
         .get_or_init(|| {
             // the log of llama.cpp and that of its tensor library,

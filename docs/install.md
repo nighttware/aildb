@@ -118,6 +118,27 @@ nomic-embed-text v1.5 of 4 bits, which is fetched, it indexes three
 files and finds one of them by words, on the processor and on the
 card of the runner.
 
+### A processor without AVX2
+
+A search with a vector, `build`, `compact` and all that needs no model
+run on every x86-64: the scores are computed with AVX2 where the
+processor has it and without it where it has not, and are the same.
+
+The engine of the models, llama.cpp and whisper.cpp, is compiled for
+AVX, AVX2, BMI2, F16C and FMA, which processors of Intel have since
+2013 and of AMD since 2015, though not in every model. On another, a
+command that needs a model says which of them the processor has not
+and ends with 7. An executable for such a processor, whose engine is
+slower, is built from the sources with
+
+```
+GGML_AVX=OFF GGML_AVX2=OFF GGML_BMI2=OFF GGML_F16C=OFF GGML_FMA=OFF \
+      CARGO_TARGET_DIR=build/target-old cargo build --release
+```
+
+in a directory of its own, beside the usual one. `make old-cpu-check`
+runs an executable on a Nehalem that QEMU simulates.
+
 ## A program that calls the library
 
 A program names aildb as a dependency by the address of this

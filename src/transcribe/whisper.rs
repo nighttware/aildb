@@ -56,6 +56,7 @@ impl Voice {
     /// small, and more threads wait for each other longer than they
     /// compute.
     pub fn open(threads: usize) -> Result<Voice> {
+        crate::embed::llama::runs_here()?;
         let threads = match threads {
             0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
             n => n,
