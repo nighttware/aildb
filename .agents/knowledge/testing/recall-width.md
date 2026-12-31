@@ -291,7 +291,8 @@ Of what ends it:
   With the records of the bench they find the same but in 16 segments
   for 0.99, 0.9793 where it was 0.9767, where a query like the records
   reads 29,333 for 21,803. Rejected, as each of these shares was above
-  what is asked for or moved little. It is the first to try if a
+  what is asked for or moved little; reviewed and settled on that day.
+  It is the first to try if a
   collection in several segments finds less than is asked for.
 
 ## From two to sixteen segments
