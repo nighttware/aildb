@@ -16,8 +16,9 @@
 //! answers that lie in them. The rule is that of `search::Reach`, with
 //! the groups of the table times `more` and its share times `margin`;
 //! the row of 1 and of the margin of the engine (`search::width_of`) is
-//! the rule of the engine, and the run ends if it does not read as many
-//! records as the engine did. In an index of one segment the rule is
+//! the rule of the engine, and the run ends if, for a query and a share
+//! of `RECALLS`, it does not read the groups that the engine read and
+//! find the answers that the engine found. In an index of one segment the rule is
 //! in rounds, as the engine's is (`search::in_rounds`). A record of a
 //! group that is read is always found, so the shares are what the
 //! engine would find.
@@ -27,7 +28,9 @@
 //! its segment, the groups that the table took there, and by how much
 //! the share would have to be greater to read it.
 //!
-//! `DIR/<layout>.csv` has a line for each query of the first table.
+//! The results stay in a directory of the run in `RUNS`: `run.txt`, what
+//! was run and on what, `<layout>.csv`, a line for each query of the
+//! first table, and `tables.md`, what is printed.
 
 mod common;
 
@@ -39,9 +42,9 @@ use aildb::build::{Input, build};
 use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
-use aildb::search::{Query, in_rounds, score, search_counted, width_of};
+use aildb::search::{Query, in_rounds, score, search_counted, search_traced, width_of};
 use aildb::store::{Index, NewSegment, Writer, compact};
-use common::{Lcg, env, milliseconds};
+use common::{Lcg, Run, env, milliseconds};
 use rayon::prelude::*;
 
 /// The numbers of the variable `name`, separated by commas.
@@ -51,6 +54,43 @@ fn list<T: std::str::FromStr>(name: &str, default: &str) -> Vec<T> {
         .filter(|x| !x.trim().is_empty())
         .map(|x| x.trim().parse().ok().unwrap_or_else(|| panic!("{name}")))
         .collect()
+}
+
+/// The revision of the tree the bench is run in, and whether a file of
+/// it differs; not that of an executable that was built before.
+fn tree() -> String {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        out.status.success().then_some(text)
+    };
+    match (
+        git(&["rev-parse", "HEAD"]),
+        git(&["status", "--porcelain", "-uno"]),
+    ) {
+        (Some(head), Some(changed)) if changed.is_empty() => head,
+        (Some(head), _) => format!("{head}, changed"),
+        _ => "unknown".to_string(),
+    }
+}
+
+/// What tells the file `path` from another: its length and the SHA-256
+/// of its first and its last mebibyte. The last of an index has its
+/// root.
+fn mark(path: &Path) -> String {
+    use sha2::Digest;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).unwrap();
+    let length = file.metadata().unwrap().len();
+    let mut hash = sha2::Sha256::new();
+    for from in [0, length.saturating_sub(1 << 20)] {
+        let mut part = Vec::new();
+        file.seek(SeekFrom::Start(from)).unwrap();
+        (&file).take(1 << 20).read_to_end(&mut part).unwrap();
+        hash.update(&part);
+    }
+    let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}, {length} bytes, {hash}", path.display())
 }
 
 /// The records and the vectors of `benches/search.rs`, and the numbers
@@ -123,7 +163,11 @@ fn kept(path: PathBuf, make: impl FnOnce(&Path)) -> PathBuf {
     path
 }
 
+/// A segment, and a record or a group of it.
 type Place = (usize, u64);
+/// How far a record is, its share of the scale of its group if the
+/// group has one, and its place.
+type Near = (f64, Option<f64>, Place);
 
 /// The shares found for the queries of one class, and the 2.5th and
 /// the 97.5th percentile of the mean of as many drawn from them.
@@ -153,6 +197,8 @@ fn classes(shares: &[f64]) -> String {
 /// A group as the rule of the engine sees it for one query.
 struct Seen {
     segment: usize,
+    /// Its number in the segment.
+    group: usize,
     /// Its place among the groups of its segment, the nearest first.
     place: usize,
     range: (u64, u64),
@@ -169,6 +215,8 @@ struct Read {
     bound: f64,
     /// For each exact answer, whether its group was read.
     found: Vec<bool>,
+    /// The groups, in the order of their segments and numbers.
+    groups: Vec<Place>,
 }
 
 /// The rule of `search::Reach` for the products, with the first groups
@@ -196,28 +244,31 @@ fn read(
         held += seen[i].range.1;
     }
     let width = q.len() * 4;
+    let before = |a: &Near, b: &Near| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2));
     // the nearest records of a group, each with its share
-    let nearest = |g: &Seen| -> Vec<(f64, f64)> {
+    let nearest = |g: &Seen| -> Vec<Near> {
         let v = index.vectors(&index.segments()[g.segment]);
         let run = &v[g.range.0 as usize * width..(g.range.0 + g.range.1) as usize * width];
-        let mut far: Vec<(f64, f64)> = run
+        let mut far: Vec<Near> = run
             .chunks_exact(width)
-            .map(|v| {
+            .zip(g.range.0..)
+            .map(|(v, record)| {
                 let far = -f64::from(score::dot(q, v));
-                (far, (g.expected - far) / g.scale)
+                let share = (g.scale > 0.0).then(|| (g.expected - far) / g.scale);
+                (far, share, (g.segment, record))
             })
             .collect();
-        far.sort_by(|a, b| a.0.total_cmp(&b.0));
+        far.sort_by(before);
         far.truncate(answers.len());
         far
     };
     // those of each group that a margin has read, kept for the others
-    let mut known: Vec<Option<Vec<(f64, f64)>>> = vec![None; seen.len()];
+    let mut known: Vec<Option<Vec<Near>>> = vec![None; seen.len()];
     let mut reads = Vec::new();
     for margin in margins {
         let mut on = begins.clone();
         let mut now: Vec<usize> = (0..seen.len()).filter(|i| on[*i]).collect();
-        let mut near: Vec<(f64, f64)> = Vec::new();
+        let mut near: Vec<Near> = Vec::new();
         let (share, bound) = loop {
             let new: Vec<usize> = now
                 .iter()
@@ -231,14 +282,14 @@ fn read(
             for i in &now {
                 near.extend(known[*i].iter().flatten());
             }
-            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            near.sort_by(before);
             near.truncate(answers.len());
             let bound = match near.len() == answers.len() {
                 true => near[near.len() - 1].0,
                 false => f64::INFINITY,
             };
-            let share = near.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
-            let share = share.min(1.0);
+            let most = near.iter().filter_map(|x| x.1).reduce(f64::max);
+            let share = most.unwrap_or(0.0).min(1.0);
             let wide = (share * margin).min(1.0).max(share);
             now = (0..seen.len())
                 .filter(|i| !on[*i] && seen[*i].expected - wide * seen[*i].scale <= bound)
@@ -263,7 +314,15 @@ fn read(
             share,
             bound,
             found,
+            groups: seen
+                .iter()
+                .zip(&on)
+                .filter(|(_, on)| **on)
+                .map(|(g, _)| (g.segment, g.group as u64))
+                .collect(),
         });
+        let read: &mut Read = reads.last_mut().unwrap();
+        read.groups.sort_unstable();
     }
     reads
 }
@@ -355,6 +414,24 @@ fn main() {
         std::thread::available_parallelism().map_or(1, |t| t.get()),
     );
 
+    let mut said = format!("seed {seed}\nthreads {}\n", rayon::current_num_threads());
+    said += &format!("tree {}\n", tree());
+    said += &format!("executable {}\n", mark(&std::env::current_exe().unwrap()));
+    said += &format!(
+        "N={n} D={d} CENTRES={centres} QUERIES={asked} K={limit} SEGMENTS={segments} MEASURE={} RECALLS={recalls:?} PROBES={probes:?} MARGINS={margins:?} MORE={more:?}\n",
+        measure.name()
+    );
+    let runs = PathBuf::from(env("RUNS", "build/bench-recall-runs".to_string()));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let name = format!(
+        "{n}-{d}-{centres}-{}-{}-s{seed}",
+        measure.name(),
+        now.as_secs()
+    );
+    let run = Run::new(&runs, &name, &said).unwrap();
+
     let mut searched = String::new();
     let mut ruled = String::new();
     let mut missed = String::new();
@@ -378,12 +455,8 @@ fn main() {
             .iter()
             .map(|q| places(&ask(q, None, None)).0)
             .collect();
-        let csv = dir.join(format!("{}.csv", name.replace(' ', "-")));
-        let mut csv = std::io::BufWriter::new(std::fs::File::create(csv).unwrap());
-        writeln!(csv, "seed,query,class,search,ms,found,read,scored").unwrap();
-        // what the engine read for the first share, to compare with
-        // the rule that is computed
-        let mut by_engine: Vec<u64> = Vec::new();
+        run.say(&format!("index {name}: {}", mark(file))).unwrap();
+        let mut csv = "seed,query,class,search,ms,found,read,scored\n".to_string();
         let asks = std::iter::once((None, None))
             .chain(recalls.iter().map(|r| (Some(*r), None)))
             .chain(probes.iter().map(|p| (None, Some(*p))));
@@ -405,17 +478,10 @@ fn main() {
                 let found: Vec<bool> = exact[i].iter().map(|p| got.contains(p)).collect();
                 let class = ["near", "anywhere"][i % 2];
                 let share = share_of(&found);
-                writeln!(
-                    csv,
-                    "{seed},{i},{class},{text},{ms:.4},{share:.3},{passed},{scored}"
-                )
-                .unwrap();
+                csv += &format!("{seed},{i},{class},{text},{ms:.4},{share:.3},{passed},{scored}\n");
                 times.push(ms);
                 shares.push(share);
                 sums = (sums.0 + passed, sums.1 + scored);
-                if recall == Some(recalls[0]) {
-                    by_engine.push(passed);
-                }
             }
             let (p50, p99) = milliseconds(times);
             searched += &format!(
@@ -425,7 +491,10 @@ fn main() {
                 sums.1 / asked as u64
             );
         }
-        csv.flush().unwrap();
+        run.file(&format!("{}.csv", name.replace(' ', "-")), |out| {
+            out.write_all(csv.as_bytes())
+        })
+        .unwrap();
 
         // the rules, computed from the groups
         let groups: Vec<_> = index
@@ -442,7 +511,11 @@ fn main() {
             if measure == Measure::Cosine {
                 score::normalize(&mut q).unwrap();
             }
-            let length = q.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt();
+            let length = q
+                .iter()
+                .map(|x| f64::from(*x) * f64::from(*x))
+                .sum::<f64>()
+                .sqrt();
             let seen: Vec<Seen> = groups
                 .par_iter()
                 .enumerate()
@@ -450,23 +523,39 @@ fn main() {
                     let ranked = g.ranked(measure, &q);
                     let of = move |(place, r): (usize, aildb::search::groups::Ranked)| Seen {
                         segment,
+                        group: r.group,
                         place,
                         range: g.range(r.group),
                         expected: f64::from(r.mean),
-                        // a group of one record has no radius
-                        scale: (length * f64::from(g.radius(r.group))).max(f64::MIN_POSITIVE),
+                        scale: length * f64::from(g.radius(r.group)),
                     };
                     ranked.into_iter().enumerate().map(of)
                 })
                 .collect();
+            // the rule of the engine, for each share, against what the
+            // engine reads and finds
+            for recall in &recalls {
+                let take: Vec<usize> = groups.iter().map(|g| g.probes_for(*recall)).collect();
+                let width = width_of(&index, *recall);
+                let rule = read(&index, &seen, &take, &q, &exact[i], (1, &[width]));
+                let asked = ask(&queries[i], Some(*recall), None);
+                let (hits, counts, rounds) = search_traced(&index, &asked).unwrap();
+                let mut read: Vec<Place> =
+                    rounds.concat().iter().map(|g| (g.0, g.1 as u64)).collect();
+                read.sort_unstable();
+                let got: Vec<Place> = hits.iter().map(|h| (h.segment, h.record)).collect();
+                let found: Vec<bool> = exact[i].iter().map(|p| got.contains(p)).collect();
+                assert!(
+                    rule[0].groups == read
+                        && rule[0].records == counts.passed
+                        && rule[0].found == found,
+                    "the rule computed is not that of the engine: {name}, query {i}, recall {recall}"
+                );
+            }
             for (m, times) in more.iter().enumerate() {
                 let all = read(&index, &seen, &take, &q, &exact[i], (*times, &margins));
                 if m == 0 {
                     let all = read(&index, &seen, &take, &q, &exact[i], (1, &[width]));
-                    assert_eq!(
-                        all[0].records, by_engine[i],
-                        "the rule computed is not that of the engine: {name}, query {i}"
-                    );
                     for (found, (segment, record)) in all[0].found.iter().zip(&exact[i]) {
                         if !found {
                             let g = seen
@@ -521,15 +610,21 @@ fn main() {
             of(|l| l.2, 2),
         );
     }
-    println!(
-        "\n| index | search | p50 ms | p99 ms | found near | found anywhere | records read | scored |\n|---|---|---|---|---|---|---|---|\n{searched}"
+    let mut tables = String::new();
+    tables += &format!(
+        "\n| index | search | p50 ms | p99 ms | found near | found anywhere | records read | scored |\n|---|---|---|---|---|---|---|---|\n{searched}\n"
     );
-    println!(
-        "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}",
+    tables += &format!(
+        "The rule computed, recall {}:\n\n| index | more | margin | found near | found anywhere | records read near | read anywhere |\n|---|---|---|---|---|---|---|\n{ruled}\n",
         recalls[0]
     );
-    println!(
+    tables += &format!(
         "The records missed, recall {}: the place of their group and the share needed over the one measured, each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|\n{missed}",
         recalls[0]
     );
+    print!("{tables}");
+    run.file("tables.md", |out| out.write_all(tables.as_bytes()))
+        .unwrap();
+    println!("\nin {}", run.dir.display());
+    run.end().unwrap();
 }

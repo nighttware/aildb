@@ -295,7 +295,7 @@ fn read_by_the_rule(
     (width, rounds): (f64, usize),
 ) -> u64 {
     let product = |v: &[u8]| f64::from(aildb::search::score::dot(q, v));
-    let length = q.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt();
+    let length = q.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
     // each group with its segment, the product with its mean and its
     // scale: those of the table, and the others
     let (mut now, mut others) = (Vec::new(), Vec::new());

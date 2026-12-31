@@ -26,8 +26,16 @@ the engine of `5b66f97` before and the same with the width after
   its indexes in `build/bench-recall`, searches the same queries in a
   row with no exact search between them, and says which groups held
   what was missed. It also computes, from the groups, what another
-  width would find; the run ends if its own rule does not read as many
-  records as the engine did for each query.
+  width would find; the run ends if, for a query and a share, its own
+  rule does not read the groups that the engine read, which
+  `search::search_traced` tells, and find what the engine found. Until
+  2026-12-31 it compared the number of records alone, for the first
+  share alone, and two sets of groups can have as many records.
+- **Each run of it has a directory** (2026-12-31), in
+  `build/bench-recall-runs`, with what was run, on which index and by
+  which executable, and a file that is not whole ends in `.part`.
+  The results were beside the index before, where a run with another
+  seed wrote over them.
 - **The share is widened, and the table is not made to take more**
   (2026-12-30). Half of the records missed at a million needed a share
   1.09 to 1.11 times as great. Twice the groups of the table gained

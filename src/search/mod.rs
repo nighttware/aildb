@@ -148,6 +148,12 @@ pub struct Counts {
     pub scored: u64,
 }
 
+/// The groups that a search read, each its segment and its place in the
+/// groups of that segment: those it began with, and then those of each
+/// round, in the order it chose them. A segment without groups is its
+/// group 0.
+pub type Rounds = Vec<Vec<(usize, usize)>>;
+
 type Task<'a> = (usize, &'a Segment, (u64, u64));
 
 /// Records that are scored or left out together.
@@ -155,6 +161,8 @@ type Task<'a> = (usize, &'a Segment, (u64, u64));
 struct Unit<'a> {
     n: usize,
     s: &'a Segment,
+    /// The number of the group, 0 for a segment without groups.
+    number: usize,
     ranges: Vec<(u64, u64)>,
     /// The least that a record of it can be far; no bound is the
     /// negative infinity.
@@ -384,6 +392,7 @@ fn units_of<'a>(
         return Ok(vec![Unit {
             n,
             s,
+            number: 0,
             ranges: s.live_ranges(),
             least: f32::NEG_INFINITY,
             group: None,
@@ -425,6 +434,7 @@ fn units_of<'a>(
             Unit {
                 n,
                 s,
+                number: r.group,
                 ranges: s.live_within(first, count),
                 least: match (approximate, place < take) {
                     (true, true) => f32::NEG_INFINITY,
@@ -466,6 +476,22 @@ pub fn at_least(index: &Index, mut hits: Vec<Hit>, least: f32) -> Result<Vec<Hit
 
 /// `search`, and how much of the index it read.
 pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)> {
+    searched(index, query, None)
+}
+
+/// `search_counted`, and the groups it read in each round, for a
+/// measurement of the choice.
+pub fn search_traced(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts, Rounds)> {
+    let mut rounds = Vec::new();
+    let (hits, counts) = searched(index, query, Some(&mut rounds))?;
+    Ok((hits, counts, rounds))
+}
+
+fn searched(
+    index: &Index,
+    query: &Query,
+    mut rounds: Option<&mut Rounds>,
+) -> Result<(Vec<Hit>, Counts)> {
     let q = prepare(index, query)?;
     let measure = index.header().measure;
     let by_share = query.recall.is_some() && query.probes.is_none();
@@ -551,7 +577,12 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
     // the others must reach, and a unit that cannot reach it is left
     // out. Nothing of the result depends on it: a record that is left
     // out is farther than every record of the result.
-    let work = || -> Result<(TopK, Counts)> {
+    let mut work = || -> Result<(TopK, Counts)> {
+        let mut note = |units: &[Unit]| {
+            if let Some(rounds) = &mut rounds {
+                rounds.push(units.iter().map(|u| (u.n, u.number)).collect());
+            }
+        };
         // the groups of each segment are ranked on a thread of their
         // own, since an index of many segments has many means; the
         // units are in the order of the segments, whichever thread
@@ -575,6 +606,7 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
                 enough
             })
             .unwrap_or(units.len());
+        note(&units[..split]);
         let (mut top, mut counts) = run(&tasks_of(&units[..split]), f32::INFINITY)?;
         let width = query.recall.map_or(1.0, |r| width_of(index, r));
         let mut left = units.split_off(split);
@@ -592,6 +624,7 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
                 if now.is_empty() {
                     break;
                 }
+                note(&now);
                 let (more, read) = run(&tasks_of(&now), bound)?;
                 top.merge(more);
                 counts.passed += read.passed;
@@ -634,6 +667,7 @@ pub fn search_counted(index: &Index, query: &Query) -> Result<(Vec<Hit>, Counts)
             if now.is_empty() {
                 break;
             }
+            note(&now);
             let (more, read) = run(&tasks_of(&now), bound)?;
             top.merge(more);
             counts.passed += read.passed;

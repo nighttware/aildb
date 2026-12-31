@@ -878,3 +878,8 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] The search of a segment with groups and removed records in a
   build that checks its sums (2026-12-31): it ended where a group lay
   outside a run of the records left (`tests/store_reader.rs`).
+- [x] The checks of a search by `recall` (2026-12-31): each run of
+  `make bench-recall` in a directory of its own
+  (`tests/bench_runs.rs`), its rule compared with the engine by the
+  groups read and the records found for every share, and the same
+  rounds on any number of threads (`tests/search_threads.rs`).
