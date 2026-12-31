@@ -360,7 +360,7 @@ fn read_by_the_rule(
 #[test]
 fn recall_reads_wider_and_in_steps() {
     let dir = tempfile::tempdir().unwrap();
-    let mut numbers = Numbers(25);
+    let mut numbers = Numbers(26);
     // of many dimensions and about no centre, so that a query has its
     // nearest records in many groups
     const WIDE: usize = 48;
@@ -403,20 +403,29 @@ fn recall_reads_wider_and_in_steps() {
     // the groups were read in one step or without an end at the steps
     // that change nothing
     const ALL: usize = usize::MAX;
-    let (mut stepped, mut ended) = (0, 0);
-    for (recall, width) in [(0.5, 1.0), (0.95, 1.1), (0.97, 1.175), (0.99, 1.25)] {
+    // for how many queries of each end the other would read more or less
+    let (mut stepped, mut ended) = (0, [0, 0]);
+    for (recall, width, end) in [
+        (0.5, 1.0, 2),
+        (0.95, 1.1, 2),
+        (0.97, 1.175, 2),
+        (0.985, 1.23125, 2),
+        (0.99, 1.25, ALL),
+        (1.0, 1.2875, ALL),
+    ] {
         let mut wider = 0;
         for round in 0..3 {
             let q: Vec<f32> = (0..WIDE).map(|_| numbers.unit()).collect();
             for (index, limit) in [(&one, 50), (&two, 50), (&one, 5), (&two, 5)] {
                 let rule = |of| read_by_the_rule(index, &q, limit, recall, of);
                 let (_, r) = run(index, &q, limit, None, Some(recall));
-                let said = rule((width, 64, 2));
+                let said = rule((width, 64, end));
                 let segments = index.segments().len();
                 assert_eq!(r.passed, said, "{segments} segments, {recall}, {round}");
-                wider += usize::from(said > rule((1.0, 64, 2)));
-                stepped += usize::from(said < rule((width, ALL, 2)));
-                ended += usize::from(said < rule((width, 64, ALL)));
+                wider += usize::from(said > rule((1.0, 64, end)));
+                stepped += usize::from(said < rule((width, ALL, end)));
+                let other = if end == ALL { 2 } else { ALL };
+                ended[usize::from(end == ALL)] += usize::from(said != rule((width, 64, other)));
             }
         }
         assert_eq!(
@@ -425,7 +434,10 @@ fn recall_reads_wider_and_in_steps() {
             "{recall}: {wider} queries read more"
         );
     }
-    assert!(stepped > 0 && ended > 0, "{stepped} and {ended} queries");
+    assert!(
+        stepped > 0 && ended[0] > 0 && ended[1] > 0,
+        "{stepped} and {ended:?} queries"
+    );
 }
 
 #[test]

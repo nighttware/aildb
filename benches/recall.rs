@@ -46,7 +46,7 @@ use aildb::build::{Input, build};
 use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
-use aildb::search::{FIRST_STEP, QUIET, Query, score, search_counted, search_traced, width_of};
+use aildb::search::{FIRST_STEP, Query, quiet_of, score, search_counted, search_traced, width_of};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{Lcg, Run, env, milliseconds};
 use rayon::prelude::*;
@@ -236,14 +236,15 @@ struct Read {
 }
 
 /// The rule of `search::Reach` for the products, with the first groups
-/// of each segment `more` times as many and the share times `margin`.
+/// of each segment `more` times as many the share times `margin`, and an
+/// end after `end` steps that change nothing.
 fn read(
     index: &Index,
     seen: &[Seen],
     take: &[usize],
     q: &[f32],
     answers: &[Place],
-    (more, margins): (usize, &[f64]),
+    (more, margins, end): (usize, &[f64], Option<usize>),
 ) -> Vec<Read> {
     // the groups of the table, and where those have fewer records than
     // are asked for, the most promising of the others until they have
@@ -310,7 +311,7 @@ fn read(
                 false => 0,
             };
             first = false;
-            if quiet == QUIET {
+            if Some(quiet) == end {
                 break;
             }
             bound = match full {
@@ -540,6 +541,7 @@ fn main() {
             .map(|s| index.groups(s).unwrap().unwrap())
             .collect();
         let width = width_of(measure, recalls[0]);
+        let end = quiet_of(recalls[0]);
         let take: Vec<usize> = groups.iter().map(|g| g.probes_for(recalls[0])).collect();
         let mut table = vec![vec![(Vec::new(), [0u64; 2]); margins.len()]; more.len()];
         let mut lost: Vec<(f64, f64, f64)> = Vec::new();
@@ -574,7 +576,8 @@ fn main() {
             for recall in &recalls {
                 let take: Vec<usize> = groups.iter().map(|g| g.probes_for(*recall)).collect();
                 let width = width_of(measure, *recall);
-                let rule = read(&index, &seen, &take, &q, &exact[i], (1, &[width]));
+                let by = (1, &[width][..], quiet_of(*recall));
+                let rule = read(&index, &seen, &take, &q, &exact[i], by);
                 let asked = ask(&queries[i], Some(*recall), None);
                 let (hits, counts, rounds) = search_traced(&index, &asked).unwrap();
                 let mut read: Vec<Place> =
@@ -590,9 +593,9 @@ fn main() {
                 );
             }
             for (m, times) in more.iter().enumerate() {
-                let all = read(&index, &seen, &take, &q, &exact[i], (*times, &margins));
+                let all = read(&index, &seen, &take, &q, &exact[i], (*times, &margins, end));
                 if m == 0 {
-                    let all = read(&index, &seen, &take, &q, &exact[i], (1, &[width]));
+                    let all = read(&index, &seen, &take, &q, &exact[i], (1, &[width], end));
                     for (found, (segment, record)) in all[0].found.iter().zip(&exact[i]) {
                         if !found {
                             let g = seen

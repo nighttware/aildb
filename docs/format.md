@@ -493,9 +493,10 @@ product of the `k`-th record found. Of those groups, of every segment
 together, the ones with the greatest such value are read, in steps of
 64 groups, 128, 256 and so on; before each step `s` and the `k`-th
 record are taken again from all that was read. The search ends when no
-group may hold one, or after two steps in a row that changed none of
-the `k` nearest. A step does not count for that while fewer than `k`
-records are found, nor if none of its records passes the filters.
+group may hold one, and for a share below 0.99 also after two steps in
+a row that changed none of the `k` nearest. A step does not count for
+that while fewer than `k` records are found, nor if none of its records
+passes the filters.
 
 For `l2` the mean alone does not say where the records are: the
 squared distance of the query and a record is that of the query and

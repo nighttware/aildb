@@ -926,3 +926,9 @@ What is done, under the step of `TODO.md` it was an item of.
   and an index of 39 GB is searched by `recall` 0.95 in 8 GB of memory
   ([readers.md](../.agents/knowledge/testing/readers.md),
   [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
+- [x] A search by `recall` of 0.99 or more reads every group that may
+  hold a record (2026-12-31): in 16 segments it finds 0.9953 at ten
+  million records where it found 0.9533, and takes 107.08 ms where it
+  took 57.21; below 0.99 nothing changed (`docs/format.md`,
+  `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

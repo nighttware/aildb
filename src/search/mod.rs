@@ -232,8 +232,12 @@ pub fn width_of(measure: Measure, recall: f32) -> f64 {
 pub const FIRST_STEP: usize = 64;
 
 /// After how many steps in a row that changed nothing of the nearest
-/// records such a search ends.
-pub const QUIET: usize = 2;
+/// records such a search ends: two, and for 0.99 or more none, since
+/// what is read last is then what the share asked for lacks. That
+/// search ends when no group may hold one of them.
+pub fn quiet_of(recall: f32) -> Option<usize> {
+    (recall < 0.99).then_some(2)
+}
 
 impl Reach {
     fn new(taken: &[Unit], top: &TopK, width: f64) -> Reach {
@@ -612,13 +616,14 @@ fn searched(
         // with `recall` and a product the groups that may hold one of
         // the nearest records are read the most promising first, in
         // steps, and are chosen again before each step from all that
-        // was read. Steps that find nothing end the search: the groups
-        // after them promise less. A step says nothing while fewer
-        // records than were asked for are found, or if no record of it
-        // passes the filters.
+        // was read. Steps that find nothing end the search, unless
+        // nearly all is asked for: the groups after them promise less.
+        // A step says nothing while fewer records than were asked for
+        // are found, or if no record of it passes the filters.
         if by_share && measure != Measure::L2 {
             let (mut step, mut quiet) = (FIRST_STEP, 0);
-            while quiet < QUIET {
+            let end = query.recall.and_then(quiet_of);
+            while end.is_none_or(|most| quiet < most) {
                 let bound = top.bound().unwrap_or(f32::INFINITY);
                 let reach = Reach::new(&taken, &top, width);
                 let (mut now, later): (Vec<Unit>, Vec<Unit>) =

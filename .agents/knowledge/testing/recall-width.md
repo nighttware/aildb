@@ -13,8 +13,8 @@ and then those that the share it measured says may hold a record
 early. With `cosine` or `dot` that share is now taken wider, the more
 the more is asked for: 1.1 times for 0.95, 1.25 times for 0.99. The
 groups are then read in steps, the most promising first, chosen again
-before each step, until none may hold a record or two steps have found
-nothing. It waits for review.
+before each step, until none may hold a record or, below 0.99, two
+steps have found nothing. It waits for review.
 
 The figures are of 2026-12-30 and 2026-12-31, on a 12th Gen Intel Core
 i7-12700H with 20 threads and 61 GB of memory, Linux 7.0, rustc 1.99.0,
@@ -506,6 +506,44 @@ found, and the median in ms of the least of three times of a query:
   takes 22.5. A third step gives back a part.
 - In 16 segments the queries in Portuguese and the sources find less
   than was asked for with both versions.
+
+## No early end for 0.99
+
+A search for 0.99 or more does not end after two steps that find
+nothing, and reads on until no group may hold a record (2026-12-31).
+Below 0.99 the end is kept and nothing changed: the same records are
+read and found in every run. `12800cf` against the change, 2026-12-31,
+the i7-12700H with 20 threads, `build/bench-recall-runs/no-end`; for
+0.99, `anywhere` for the records of the bench:
+
+| records | segments | queries | found | p50 ms | p99 ms | records read |
+|---|---|---|---|---|---|---|
+| bench, 10M | 1 | 150 | 0.9873 → 0.9873 | 18.39 → 19.56 | 67.83 → 68.24 | 1151573 → 1156925 |
+| bench, 10M | 16 | 150 | 0.9533 → 0.9953 | 57.21 → 107.08 | 143.83 → 158.49 | 2902037 → 4315868 |
+| bench, 1M | 1 | 300 | 0.9957 → 0.9957 | 2.37 → 2.10 | 7.22 → 6.59 | 88899 → 88899 |
+| bench, 1M | 16 | 300 | 0.9767 → 0.9793 | 12.56 → 12.71 | 20.03 → 18.17 | 313316 → 337032 |
+| passages, their queries | 1 | 238 | 0.9996 → 1.0000 | 5.86 → 5.86 | 19.79 → 20.29 | 360109 → 498447 |
+| passages, their queries | 16 | 238 | 0.9937 → 0.9996 | 7.47 → 11.09 | 9.22 → 26.95 | 218707 → 514276 |
+| passages, Portuguese | 1 | 68 | 0.9926 → 0.9971 | 9.55 → 14.34 | 18.40 → 19.78 | 479555 → 695718 |
+| passages, Portuguese | 16 | 68 | 0.9206 → 1.0000 | 8.26 → 23.90 | 17.71 → 26.62 | 250202 → 830173 |
+| passages, sources | 1 | 198 | 0.9975 → 0.9995 | 9.61 → 12.69 | 19.45 → 19.79 | 447902 → 610452 |
+| passages, sources | 16 | 198 | 0.9798 → 0.9975 | 8.02 → 19.22 | 11.87 → 26.46 | 232728 → 648920 |
+| passages, Qwen3 | 1 | 70 | 0.9971 → 1.0000 | 3.15 → 5.39 | 5.72 → 5.63 | 108716 → 143865 |
+
+- No query of the passages finds less than before. 0.99 is found in
+  each row but two: 0.9873 in one segment at ten million and 0.9793 in
+  16 at a million, where the width and not the end leaves records out.
+- A query near the records finds what it found. In 16 segments at ten
+  million it reads 660,423 records where it read 204,352, and takes a
+  p50 of 17.46 ms where it took 14.97 and a p99 of 60.05 where it took
+  18.41; in one segment it reads the same.
+- The exact search takes 217.54 ms at ten million in 16 segments and
+  about 22.5 for the passages in 16: for a query of another domain, 0.99
+  in 16 segments is no faster than the exact search. `compact` is what
+  makes it faster.
+- The times of the bench at a million are of two executables run in
+  turns, whose exact search differed by a seventh with the same code;
+  the records read are what tells them apart.
 
 ## What was not measured
 
