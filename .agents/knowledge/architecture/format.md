@@ -89,8 +89,12 @@ was chosen on 2026-12-06 and waits for review.
   (2027-01-01). The lock is of writers of aildb, and a copy or a move
   by another program takes none: a run that found no index put its own
   over one that had come since. A name that was free is taken by a hard
-  link, which is an error where it is taken; a file that was read is
-  compared, held open, before the rename. Rejected: an exchange of two
+  link, which is an error where it is taken; an index that was read is
+  compared before the rename: the file, held open, its length and the
+  SHA-256 of its last root, since a copy into the same file keeps its
+  number, and the sequence of a root says little. An append compares
+  the same, but for the length, before its root and after, and a run
+  gives its compaction the index it published. Rejected: an exchange of two
   names, which Linux and macOS have and Windows has not, for the moment
   between the two. Waits for review.
 - **A lock that is dropped is given back, not only closed**

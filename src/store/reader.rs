@@ -207,6 +207,11 @@ impl Index {
         self.root_at as u64
     }
 
+    /// The block of the root in use, as the file has it.
+    pub(super) fn root_block(&self) -> &[u8] {
+        &self.map[self.root_at..self.root_end]
+    }
+
     /// Where the root in use ends. A writer appends there.
     pub fn end(&self) -> u64 {
         self.root_end as u64

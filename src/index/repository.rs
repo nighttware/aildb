@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value as Json, json};
 
 use crate::error::{Error, Result};
-use crate::store::Index;
-use crate::store::writer::held;
+use crate::store::{Found, Index};
 
 use super::tree::git_alone;
 use super::{Options, Progress, Summary, as_it_is, run_at};
@@ -103,30 +102,34 @@ pub(super) fn is_there(file: &Path) -> Result<bool> {
     }
 }
 
-/// What an index was when a run on a repository began. An append gives
-/// it another sequence, and whatever makes it anew, which begins the
-/// sequence again, puts another file in its place: the file is held
-/// open, so that no other is given its number.
+/// What an index was when a run on a repository began.
 #[derive(PartialEq, Eq)]
 pub(super) struct Seen {
     origin: Origin,
-    sequence: u64,
-    file: same_file::Handle,
+    found: Found,
 }
 
 impl Seen {
     /// The index `file` and what it is, which must be of the repository
-    /// `url`. Where another file gets the name between the two, they
-    /// are not of each other, and no later look finds the same.
+    /// `url`.
     fn open(file: &Path, url: &str) -> Result<(Seen, Index)> {
-        let held = held(file)?;
-        let index = Index::open(file)?;
+        let (found, index) = Found::open(file)?;
         let seen = Seen {
             origin: ours(&index, file, url)?,
-            sequence: index.root().sequence,
-            file: held,
+            found,
         };
         Ok((seen, index))
+    }
+
+    /// The same once it was seen: that it is gone is then what another
+    /// program did meanwhile.
+    fn again(file: &Path, url: &str) -> Result<(Seen, Index)> {
+        match Seen::open(file, url) {
+            Err(Error::Io(_, e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(written_meanwhile(file))
+            }
+            seen => seen,
+        }
     }
 }
 
@@ -150,7 +153,7 @@ impl Fetched<'_> {
     /// since another run may have made it of something else or of a
     /// later commit while this one fetched.
     pub fn may_write(&self, file: &Path) -> Result<()> {
-        let (now, _) = Seen::open(file, &self.origin.url)?;
+        let (now, _) = Seen::again(file, &self.origin.url)?;
         match self.seen.as_ref() == Some(&now) {
             true => Ok(()),
             false => Err(written_meanwhile(file)),
@@ -241,7 +244,7 @@ pub fn run_repository(
     };
     if had.as_ref().is_some_and(|h| h.origin == origin) {
         // what is said is of the index that has this commit
-        let (now, index) = Seen::open(&file, &url)?;
+        let (now, index) = Seen::again(&file, &url)?;
         if had.as_ref() != Some(&now) {
             return Err(written_meanwhile(&file));
         }

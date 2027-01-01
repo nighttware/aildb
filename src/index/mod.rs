@@ -31,9 +31,9 @@ use crate::format::rows::Rows;
 use crate::format::{Header, MAX_SEGMENTS, Measure};
 use crate::search::groups::{arrange, count_within, permute, reorder};
 use crate::search::score::normalize;
+use crate::store::writer::Expected;
 use crate::store::writer::lock;
-use crate::store::writer::{Expected, held};
-use crate::store::{Index, NewSegment, Writer, compact_held};
+use crate::store::{Found, Index, NewSegment, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
 use extract::{FileExtractor, Modality, Place};
@@ -491,12 +491,6 @@ fn file_at(place: &Path) -> PathBuf {
         true => index_path(place),
         false => place.to_path_buf(),
     }
-}
-
-/// The length of the file of an index, which the line of a run has
-/// as `bytes`.
-fn length(path: &Path) -> u64 {
-    std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
 fn now() -> i128 {
@@ -1421,8 +1415,8 @@ fn run_at(
     let mut expected = Expected::Nothing;
     let old = match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {
-            expected = Expected::This(held(path)?);
-            let index = Index::open(path)?;
+            let (found, index) = Found::open(path)?;
+            expected = Expected::This(found);
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
@@ -1481,13 +1475,11 @@ fn run_at(
     };
     let (held, mut manifest, mut rules) = match &old {
         Some((c, m, r)) if c.same_records(&config) => {
-            let writer = Writer::append_held(path, lock)?;
-            if !matches!(&expected, Expected::This(file) if writer.is(file)) {
-                return Err(Error::Busy(format!(
-                    "another program wrote {} meanwhile",
-                    path.display()
-                )));
-            }
+            let read = match &expected {
+                Expected::This(found) => Some(found),
+                _ => None,
+            };
+            let writer = Writer::append_held(path, lock, read)?;
             (Held::Append(Box::new(writer)), m.clone(), r.clone())
         }
         Some(_) => {
@@ -2008,7 +2000,8 @@ fn run_at(
         // the index is as the directory is: nothing is written
         summary.files = manifest.files.len() as u64;
         summary.records = w.root().live();
-        summary.bytes = length(path);
+        summary.bytes = w.length()?;
+        w.still_there()?;
         summary.originals = w.attachments().len() as u64;
         summary.images_skipped = without_image(&manifest, &rules, &config);
         summary.speech_skipped = without_speech(&manifest, &rules, &config);
@@ -2613,7 +2606,8 @@ fn run_at(
     if summary.stopped {
         // the length is read while the run still has the file: after
         // it, another run may have made the file another
-        summary.bytes = length(path);
+        summary.bytes = writer.length()?;
+        writer.still_there()?;
         drop(writer);
         crate::hook::stop("run-ended");
         (summary.files, summary.records) = kept;
@@ -2628,7 +2622,7 @@ fn run_at(
     // the length of the file, as a run that writes nothing has it:
     // where the last root ends, but where bytes after it could not be
     // cut. It is read while the run still has the file
-    summary.bytes = length(path);
+    summary.bytes = writer.length()?;
     summary.files = manifest.files.len() as u64;
     summary.records = writer.root().live();
     summary.partial = kept_partial;
@@ -2644,6 +2638,8 @@ fn run_at(
         true => 0,
         false => Index::open(path)?.attachment_bytes().1,
     };
+    // what was read by the name is of the index that the run wrote
+    writer.still_there()?;
     let segments = writer.root().segments.len();
     let written: u64 = writer.root().segments.iter().map(|s| s.records).sum();
     // many runs leave many small segments, each with groups of its

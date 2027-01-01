@@ -7,8 +7,8 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use super::found::{Found, Last, is_there};
 use super::identity::Identity;
-use super::reader::Index;
 use super::scratch::Numbers;
 use crate::error::{Error, Result};
 use crate::format::attachment::{self, Attachment};
@@ -320,15 +320,17 @@ pub enum Expected {
     /// Whatever is there is replaced, as `build` is told to.
     Anything,
     Nothing,
-    /// The file that was read, which the new one is made of.
-    This(same_file::Handle),
+    /// The index that was read, which the new one is made of.
+    This(Found),
 }
 
-/// The file that has the name `path` now, held open so that no other is
-/// taken for it.
-pub fn held(path: &Path) -> Result<same_file::Handle> {
-    same_file::Handle::from_path(path)
-        .map_err(|e| Error::io(format!("cannot open {}", path.display()), e))
+/// What is said where another program changed what has the name `path`,
+/// and what became of this writer's work.
+fn changed(path: &Path, so: &str) -> Error {
+    Error::Busy(format!(
+        "another program wrote or moved {} meanwhile: {so}",
+        path.display()
+    ))
 }
 
 pub struct Writer {
@@ -339,6 +341,8 @@ pub struct Writer {
     file: File,
     new: bool,
     expected: Expected,
+    /// The root in use as the file has it; none for a file that is new.
+    last: Option<Last>,
     header: Header,
     root: Root,
     end: u64,
@@ -383,6 +387,7 @@ impl Writer {
             file,
             new: true,
             expected: Expected::Anything,
+            last: None,
             header,
             root: Root::default(),
             end: bytes.len() as u64,
@@ -408,15 +413,26 @@ impl Writer {
     /// knows no attachment, leaves the section that names them and
     /// none of their blocks.
     pub fn append(path: &Path) -> Result<Writer> {
-        Writer::append_held(path, lock(path)?)
+        Writer::append_held(path, lock(path)?, None)
     }
 
     /// `append`, for whoever took the lock of `path` already, with
-    /// `lock`, to read the file before it chose to append to it.
-    pub fn append_held(path: &Path, lock: Lock) -> Result<Writer> {
-        let (header, root, end, tail, attachments) = {
-            let index = Index::open(path)?;
+    /// `lock`, to read the file before it chose to append to it. It
+    /// is `Error::Busy` if the index is not `read` any more, and
+    /// nothing of it is changed then.
+    pub fn append_held(path: &Path, lock: Lock, read: Option<&Found>) -> Result<Writer> {
+        let name = path.display();
+        let mut file = OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(|e| Error::io(format!("cannot open {name} to write"), e))?;
+        let (last, header, root, end, tail, attachments) = {
+            let (found, index) = Found::open(path)?;
+            if !found.is(&file) || read.is_some_and(|read| *read != found) {
+                return Err(changed(path, "it is left as it is"));
+            }
             (
+                found.into_last(),
                 index.header(),
                 index.root().clone(),
                 index.end(),
@@ -429,11 +445,6 @@ impl Writer {
                     .collect::<BTreeMap<String, Attachment>>(),
             )
         };
-        let name = path.display();
-        let mut file = OpenOptions::new()
-            .write(true)
-            .open(path)
-            .map_err(|e| Error::io(format!("cannot open {name} to write"), e))?;
         if tail > 0 && (crate::hook::fails("cut") || file.set_len(end).is_err()) {
             // Windows does not cut a file that a reader has mapped:
             // zeros, which are no block, are written in the place of
@@ -451,6 +462,7 @@ impl Writer {
             file,
             new: false,
             expected: Expected::Anything,
+            last: Some(last),
             header,
             root,
             end,
@@ -468,12 +480,20 @@ impl Writer {
     /// The writer ended and its lock given on, for whoever writes
     /// the file next with no other writer in between, as a compaction
     /// of what this one published does. What was added and not
-    /// published is left, as when a writer is dropped.
-    pub(super) fn into_lock(mut self) -> (PathBuf, Lock) {
+    /// published is left, as when a writer is dropped. With it is
+    /// which index the writer left, if it published one.
+    pub(super) fn into_lock(mut self) -> Result<(PathBuf, Lock, Option<Found>)> {
+        let found = match &self.last {
+            Some(last) => Some(
+                Found::of(&self.file, last)
+                    .map_err(|e| Error::io(format!("cannot read {}", self.path.display()), e))?,
+            ),
+            None => None,
+        };
         // the lock is there from the making of a writer until this
         // function, which takes the writer itself
         let lock = self.lock.take().expect("a writer has its lock");
-        (self.path.clone(), lock)
+        Ok((self.path.clone(), lock, found))
     }
 
     pub fn header(&self) -> Header {
@@ -860,6 +880,9 @@ impl Writer {
             self.unsynced = false;
         }
         crate::hook::stop("segments-synced");
+        if !self.is_there() {
+            return Err(changed(&self.path, "nothing is published"));
+        }
         let block = root.block();
         // the root is bytes after the end of what the writer has
         // until it is of the index: if it is not written whole, or
@@ -869,16 +892,18 @@ impl Writer {
         self.file
             .write_all(&block)
             .map_err(|e| self.write_error(e))?;
+        let last = Last::new(self.end, &block);
         let len = self.end + block.len() as u64;
         crate::hook::stop("root-written");
         let synced = self.file.sync_all();
         if !self.new {
             // a reader finds the root, whatever the system says of
             // the disk
-            self.published(root, len);
-            return synced.map(|()| len).map_err(|e| {
+            self.published(root, last, len);
+            synced.map_err(|e| {
                 Error::Unconfirmed(format!("cannot sync {}", self.path.display()), e)
-            });
+            })?;
+            return self.still_there().map(|()| len);
         }
         // a new file that is not known to be on the disk is not given
         // the name: what was there stays
@@ -887,7 +912,7 @@ impl Writer {
         self.take_name()?;
         // the file has its name: nothing is to be removed, and what
         // follows is appended to it
-        self.published(root, len);
+        self.published(root, last, len);
         self.new = false;
         self.expected = Expected::Anything;
         self.target = self.path.clone();
@@ -911,16 +936,11 @@ impl Writer {
                 std::io::Error::other("another file has that name now"),
             ));
         }
-        let another = || {
-            Error::Busy(format!(
-                "another program wrote or moved {} meanwhile: it is left as it is",
-                self.path.display()
-            ))
-        };
+        let another = || changed(&self.path, "it is left as it is");
         match &self.expected {
             Expected::Anything => {}
-            Expected::This(file) => {
-                if same_file::Handle::from_path(&self.path).ok().as_ref() != Some(file) {
+            Expected::This(found) => {
+                if !found.is_at(&self.path) {
                     return Err(another());
                 }
             }
@@ -968,21 +988,47 @@ impl Writer {
         self
     }
 
-    /// Whether the writer writes to `file`.
-    pub fn is(&self, file: &same_file::Handle) -> bool {
-        let this = self.file.try_clone().and_then(same_file::Handle::from_file);
-        this.is_ok_and(|this| this == *file)
+    /// An error if what the writer published is not what has the name
+    /// of the index any more: what is said of it would be said of
+    /// another.
+    pub fn still_there(&self) -> Result<()> {
+        match self.is_there() {
+            true => Ok(()),
+            false => Err(changed(
+                &self.path,
+                "what was indexed is in the file that had the name, if it is anywhere",
+            )),
+        }
+    }
+
+    /// Whether the index still has its name; a new file has none yet.
+    fn is_there(&self) -> bool {
+        match &self.last {
+            Some(last) => is_there(&self.path, &self.file, last),
+            None => true,
+        }
+    }
+
+    /// The bytes of the file that the writer has, whatever has its name.
+    pub fn length(&self) -> Result<u64> {
+        let about = self.file.metadata();
+        about
+            .map(|m| m.len())
+            .map_err(|e| Error::io(format!("cannot read {}", self.path.display()), e))
     }
 
     /// Whether the new file still has the name it was made by.
     fn is_target(&self) -> bool {
-        same_file::Handle::from_path(&self.target).is_ok_and(|named| self.is(&named))
+        let this = self.file.try_clone().and_then(same_file::Handle::from_file);
+        let named = same_file::Handle::from_path(&self.target);
+        matches!((this, named), (Ok(a), Ok(b)) if a == b)
     }
 
     /// The root that was written is of the index, which is `end`
     /// bytes: the marks that were taken are of what is published now.
-    fn published(&mut self, root: Root, end: u64) {
+    fn published(&mut self, root: Root, last: Last, end: u64) {
         self.root = root;
+        self.last = Some(last);
         self.marks.clear();
         self.undo.clear();
         self.end = end;

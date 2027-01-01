@@ -3,11 +3,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use super::found::Found;
 use super::reader::Index;
-use super::writer::{
-    Expected, Items, Ordered, Part, Parts, Runs, Sink, Writer, held as held_file, lock,
-};
-use crate::error::Result;
+use super::writer::{Expected, Items, Ordered, Part, Parts, Runs, Sink, Writer, lock};
+use crate::error::{Error, Result};
 use crate::format::record::{encode_keys, keys_of, rekey};
 use crate::format::rows::Rows;
 use crate::format::segment::PartKind;
@@ -43,23 +42,41 @@ pub fn compact_as(path: &Path, groups: Option<bool>) -> Result<Compacted> {
     // the lock before the index is read: what is read is then what is
     // written again, and the files beside the index are this writer's
     // alone
-    written(path, groups, lock(path)?)
+    written(path, groups, lock(path)?, None)
 }
 
 /// `compact_as` of the index that `writer` wrote, under the lock the
 /// writer has: no other writer has the file between what this one
 /// published and the compaction, which so writes again the index
 /// that the writer left and no other. What the writer added and did
-/// not publish is no part of it.
+/// not publish is no part of it. Where another program put another
+/// index by the name since, it is `Error::Busy` and that one is left.
 pub fn compact_held(writer: Writer, groups: Option<bool>) -> Result<Compacted> {
-    let (path, held) = writer.into_lock();
+    let (path, held, left) = writer.into_lock()?;
     crate::hook::stop("compaction-begins");
-    written(&path, groups, held)
+    written(&path, groups, held, left)
 }
 
-fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Result<Compacted> {
-    let old = held_file(path)?;
-    let index = Index::open(path)?;
+fn written(
+    path: &Path,
+    groups: Option<bool>,
+    held: super::writer::Lock,
+    left: Option<Found>,
+) -> Result<Compacted> {
+    let another = || {
+        Error::Busy(format!(
+            "another program wrote or moved {} before it was compacted: it is left as it is",
+            path.display()
+        ))
+    };
+    let (old, index) = match Found::open(path) {
+        // it was there as the writer ended
+        Err(_) if left.as_ref().is_some_and(|left| !left.is_at(path)) => return Err(another()),
+        found => found?,
+    };
+    if left.is_some_and(|left| left != old) {
+        return Err(another());
+    }
     index.verify()?;
     let bytes_before = index.end() + index.tail();
     let width = index.header().dimension as usize * 4;
