@@ -967,3 +967,12 @@ What is done, under the step of `TODO.md` it was an item of.
   record could be left out. A search without the integers, by `cosine`
   or by `dot`, and an index without groups were right
   (`docs/format.md`, `tests/search_groups.rs`).
+- [x] `make bench-recall` holds a search to answers that no part of it
+  made (2027-01-01): they are of the vectors without the integers, some
+  of them are held to every record scored by hand, and the groups of
+  each round are compared in their order. A setting that says nothing is
+  refused before a file is written, runs that start together make the
+  files they share once, `NORMS` changes the lengths and nothing else,
+  the searches are timed in both orders, and each line of the results
+  has the records found and wanted (`benches/recall.rs`,
+  `benches/common/mod.rs`, `tests/bench_runs.rs`).

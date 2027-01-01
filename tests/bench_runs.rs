@@ -1,10 +1,12 @@
 //! The results of a bench are kept: no run writes over those of
-//! another, and one that ended early is told from one that is whole.
+//! another, and one that ended early is told from one that is whole. What
+//! a bench is asked for is read as it is written or refused, and the
+//! files that runs share are made by one of them.
 
 #[path = "../benches/common/mod.rs"]
 mod common;
 
-use common::Run;
+use common::{Kept, Lcg, Run, Settings, generate, value};
 
 #[test]
 fn a_run_keeps_the_results_of_the_others() {
@@ -43,4 +45,127 @@ fn a_run_that_ended_early_says_so() {
     // a file that is there is not written over
     let run = Run::new(dir.path(), "s1", "seed 1\n").unwrap();
     assert_ne!(run.dir, at);
+}
+
+#[test]
+fn a_setting_that_says_nothing_is_refused() {
+    let read = |given: &[(&str, &str)]| {
+        let of = |name: &str| given.iter().find(|g| g.0 == name).map(|g| g.1.to_string());
+        Settings::read(of)
+    };
+    let usual = read(&[]).unwrap();
+    assert_eq!((usual.n, usual.seed, usual.segments), (100_000, 0, 16));
+    assert_eq!(usual.recalls, [0.95, 0.90, 0.97, 0.99]);
+    assert!(usual.probes.is_empty());
+    // fewer records than segments are in a segment each
+    assert_eq!(read(&[("N", "3")]).unwrap().segments, 3);
+    let asked = read(&[("SEED", "7"), ("PROBES", "1, 2"), ("NORMS", "4")]).unwrap();
+    assert_eq!((asked.seed, asked.norms), (7, 4.0));
+    assert_eq!(asked.probes, [1, 2]);
+    for (name, text) in [
+        ("SEED", "abc"),
+        ("SEED", ""),
+        ("N", "1e6"),
+        ("N", "0"),
+        ("D", "0"),
+        ("D", "65537"),
+        ("CENTRES", "0"),
+        ("QUERIES", "1"),
+        ("K", "0"),
+        ("K", "65537"),
+        ("SEGMENTS", "0"),
+        ("SEGMENTS", "100001"),
+        ("PASSES", "0"),
+        ("RECALLS", ""),
+        ("RECALLS", "0.95,x"),
+        ("RECALLS", "0"),
+        ("RECALLS", "1.1"),
+        ("RECALLS", "NaN"),
+        ("PROBES", "0"),
+        ("MARGINS", "NaN"),
+        ("MARGINS", "inf"),
+        ("MARGINS", ""),
+        ("MORE", "2"),
+        ("MORE", "1,0"),
+        ("NORMS", "inf"),
+        ("NORMS", "NaN"),
+        ("NORMS", "0.5"),
+    ] {
+        let wrong = read(&[(name, text)]).unwrap_err();
+        assert!(wrong.starts_with(name), "{name}={text}: {wrong}");
+    }
+    assert_eq!(value("N", None, 5), Ok(5));
+}
+
+/// Lengths that differ change the length of a record and nothing else:
+/// not its direction, nor the numbers that make the queries.
+#[test]
+fn the_lengths_of_the_records_have_numbers_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let middle = vec![vec![1.0f32, -2.0, 0.5], vec![-1.0, 0.25, 3.0]];
+    let of = |norms: f32| {
+        let (records, vectors) = (dir.path().join("r"), dir.path().join("v"));
+        let mut rng = Lcg(9);
+        generate(&records, &vectors, 50, &middle, norms, &mut rng).unwrap();
+        let bytes = std::fs::read(vectors).unwrap();
+        let (words, _) = bytes.as_chunks::<4>();
+        let all: Vec<f32> = words.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        (all, rng.0)
+    };
+    let ((one, after), (other, after_other)) = (of(1.0), of(4.0));
+    assert_eq!(after, after_other);
+    let (one, _) = one.as_chunks::<3>();
+    let (other, _) = other.as_chunks::<3>();
+    let mut times = Vec::new();
+    for (a, b) in one.iter().zip(other) {
+        let by = b[0] / a[0];
+        assert!((0.24..4.01).contains(&by), "{by}");
+        assert!(a.iter().zip(b).all(|(a, b)| (a * by - b).abs() < 1e-4));
+        times.push(by);
+    }
+    assert!(times.iter().any(|t| *t < 0.8) && times.iter().any(|t| *t > 1.25));
+}
+
+/// Runs that start together on a new directory: one makes the files
+/// and the others have them, whole.
+#[test]
+fn the_files_that_runs_share_are_made_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("data");
+    // what a run that was killed left of the file
+    std::fs::create_dir(&at).unwrap();
+    std::fs::write(at.join("one.part"), "ha").unwrap();
+    let made = AtomicUsize::new(0);
+    let run = |name: &str| {
+        let files = Kept::new(&at, name).unwrap();
+        files.file("one.aildb", |part| {
+            assert!(!part.exists());
+            made.fetch_add(1, SeqCst);
+            std::fs::write(part, "ha").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::write(part, "whole").unwrap();
+        })
+    };
+    let said: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = ["a", "b", "c"]
+            .map(|name| s.spawn(move || run(name)))
+            .into_iter()
+            .collect();
+        all.into_iter()
+            .map(|run| {
+                let (path, by) = run.join().unwrap();
+                assert_eq!(std::fs::read_to_string(path).unwrap(), "whole");
+                by
+            })
+            .collect()
+    });
+    assert_eq!(made.load(SeqCst), 1);
+    let by_it = said.iter().filter(|s| s.starts_with("made by this run"));
+    assert_eq!(by_it.count(), 1, "{said:?}");
+    // one that was there before its maker was written down
+    std::fs::write(at.join("old"), "").unwrap();
+    let files = Kept::new(&at, "d").unwrap();
+    let (_, by) = files.file("old", |_| unreachable!());
+    assert_eq!(by, "there before this run, made by: unknown");
 }

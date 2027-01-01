@@ -22,7 +22,7 @@
 #                  build/bench-recall and the results of each run in a
 #                  directory of build/bench-recall-runs. Of the
 #                  environment: SEED, K, RECALLS, PROBES, MARGINS,
-#                  MORE, NORMS, DIR, RUNS
+#                  MORE, NORMS, PASSES, DIR, RUNS
 # make eval MODEL=FILE [CORPORA="ail aildb hiredis"] [FEATURES=cuda]
 #                  the retrieval evaluation of docs/evaluation.md; it
 #                  needs git, the network the first time, and a

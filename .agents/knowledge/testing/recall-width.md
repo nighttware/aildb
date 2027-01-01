@@ -1023,3 +1023,37 @@ among the nearest.
 
 Two to eight segments with passages, and records whose lengths differ that
 are not made by the bench.
+
+## The answers that a search is held to (2027-01-01)
+
+Until `5bf9d49` the exact answers of `make bench-recall` and of `make
+bench` were those of a search with the integers, of the same index. An
+error of the integers was then in both, and there was one: with `l2`
+the k-th record found bounded them by the square of its distance
+([search.md](../architecture/search.md)). The answers are now of the
+vectors alone, and some are held to every record scored by hand.
+
+**What was measured with `l2` before stands.** The error lost a record
+only where a distance is below 1. A million passages by `l2` have their
+ten nearest 7.861 to 20.117 away: for the 803 queries of the five sets
+0.4.1, the corrected search and one without the integers give the same
+records. The records of the bench are farther apart still. Of 100,000
+records (`build/bench-recall-runs/review`), 200 queries of the seed 0,
+found `anywhere` and p50 in ms with the corrected search:
+
+| records | segments | recall 0.95 | recall 0.99 |
+|---|---|---|---|
+| `l2` | 1 | 0.989, 0.65 | 0.999, 0.70 |
+| `l2` | 16 | 0.999, 1.72 | 1.000, 1.97 |
+| `l2`, `NORMS=4` | 1 | 1.000, 3.26 | 1.000, 3.28 |
+| `l2`, `NORMS=4` | 16 | 1.000, 3.96 | 1.000, 4.03 |
+| `dot`, `NORMS=4` | 1 | 0.999, 0.24 | 1.000, 1.19 |
+| `dot`, `NORMS=4` | 16 | 0.989, 1.78 | 1.000, 2.93 |
+
+The records of `NORMS` are others than before: their lengths have
+numbers of their own, so that the directions are those of `NORMS=1`, and
+their directory is named `-lengthsS` in place of `-normsS`.
+
+Not done: the steps computed by the bench still take the numbers of the
+rule (the width, the first step, the end) from the engine. Those of
+`tests/search_groups.rs` are written there.

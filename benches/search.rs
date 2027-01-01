@@ -36,7 +36,7 @@ use aildb::search::filter::Filter;
 use aildb::search::groups::{arrange, count_within};
 use aildb::search::{Query, search_counted};
 use aildb::store::{Index, NewSegment, Writer};
-use common::{Lcg, env, milliseconds};
+use common::{Lcg, ended, env, milliseconds, need};
 
 /// The names of the records of a result.
 fn names(index: &Index, query: &Query) -> (Vec<String>, u64, u64) {
@@ -101,7 +101,8 @@ fn timed(
         passed += p;
         scored += s;
         if recall.is_some() {
-            let (exact, _, _) = names(index, &query(q, filters, None, integers));
+            // from the vectors, and not by the integers that are timed
+            let (exact, _, _) = names(index, &query(q, filters, None, false));
             wanted[i % 2] += exact.len() as u64;
             found[i % 2] += exact.iter().filter(|n| got.contains(n)).count() as u64;
         }
@@ -173,6 +174,23 @@ fn main() {
     let asked: usize = env("QUERIES", 200);
     let recall: f32 = env("RECALL", 0.95);
     let measure = Measure::from_name(&env("MEASURE", "cosine".to_string())).expect("MEASURE");
+    let segments: usize = env("SEGMENTS", 16.clamp(1, n.max(1)));
+    ended(need(
+        n >= 1 && d >= 1 && centres >= 1,
+        "N, D, CENTRES",
+        "1 or more each",
+    ));
+    ended(need(asked >= 2, "QUERIES", "2 or more"));
+    ended(need(
+        recall > 0.0 && recall <= 1.0,
+        "RECALL",
+        "above 0 and at most 1",
+    ));
+    ended(need(
+        (1..=n).contains(&segments),
+        "SEGMENTS",
+        "1 or more, and no more than N",
+    ));
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Lcg(0x5eed);
 
@@ -316,7 +334,6 @@ fn main() {
     // the same records as an index of several segments, each with
     // integers and groups of its own, as runs of `aildb index` leave
     // one: the records in their order, cut into equal parts
-    let segments: usize = env("SEGMENTS", 16).clamp(1, n);
     let plain = dir.path().join("plain.aildb");
     build(
         &plain,
