@@ -85,6 +85,14 @@ was chosen on 2026-12-06 and waits for review.
   written. Rejected: to refuse an output that ends with `.tmp`, which
   leaves every other file of that name to be lost; and a name made of
   that of the index, which took from how long that one may be. Waits for review.
+- **A new file takes the place of the file that was read, or of none**
+  (2027-01-01). The lock is of writers of aildb, and a copy or a move
+  by another program takes none: a run that found no index put its own
+  over one that had come since. A name that was free is taken by a hard
+  link, which is an error where it is taken; a file that was read is
+  compared, held open, before the rename. Rejected: an exchange of two
+  names, which Linux and macOS have and Windows has not, for the moment
+  between the two. Waits for review.
 - **A lock that is dropped is given back, not only closed**
   (2026-12-15). The lock of a writer is a type of its own,
   `store::writer::Lock`, whose end unlocks the file before it closes

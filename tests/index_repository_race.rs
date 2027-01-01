@@ -146,4 +146,57 @@ fn what_another_run_wrote_while_this_one_fetched_stays() {
         (now.summary.files, now.summary.embedded),
         (first.summary.files + 1, 0)
     );
+
+    // a program that knows no lock puts an index where a new one is to
+    // be, as it is given its name; with links and without
+    for (n, point) in [None, Some("link")].into_iter().enumerate() {
+        let to = at.join(format!("late-{n}.aildb"));
+        let (file, bytes) = (to.clone(), std::fs::read(at.join("z.aildb")).unwrap());
+        let copied = bytes.clone();
+        aildb::hook::fail(point);
+        aildb::hook::then("file-synced", move || {
+            std::fs::write(&file, &copied).unwrap()
+        });
+        assert!(matches!(index(&a, &to), Err(Error::Busy(_))));
+        assert_eq!(std::fs::read(&to).unwrap(), bytes);
+        let fresh = at.join(format!("fresh-{n}.aildb"));
+        assert!(index(&a, &fresh).unwrap().summary.files > 1);
+        aildb::hook::fail(None);
+        Index::open(&fresh).unwrap().verify().unwrap();
+    }
+
+    // or in the place of one that is made again
+    let (file, bytes) = (to.clone(), std::fs::read(at.join("y.aildb")).unwrap());
+    let (copied, aside) = (bytes.clone(), at.join("aside"));
+    aildb::hook::then("file-synced", move || {
+        std::fs::write(&aside, &copied).unwrap();
+        std::fs::rename(&aside, &file).unwrap();
+    });
+    assert!(matches!(with("fake:32", None), Err(Error::Busy(_))));
+    assert_eq!(std::fs::read(&to).unwrap(), bytes);
+
+    // or moves the index away while the files are fetched, where the
+    // run could make another and where it could not
+    for model in [Some("fake:8"), None] {
+        let (file, moved) = (to.clone(), at.join("moved"));
+        aildb::hook::then("repository-fetched", move || {
+            std::fs::rename(&file, &moved).unwrap();
+        });
+        let options = Options {
+            model: model.map(str::to_string),
+            lines: Some(1),
+            ..Default::default()
+        };
+        let r = run_repository(a.to_str().unwrap(), Some(&to), &options, &mut |_| {});
+        assert!(matches!(r, Err(Error::Busy(_))));
+        assert!(!to.exists());
+        assert_eq!(std::fs::read(at.join("moved")).unwrap(), bytes);
+        std::fs::rename(at.join("moved"), &to).unwrap();
+    }
+    let left: Vec<String> = std::fs::read_dir(&at)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with(".aildb-new"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }

@@ -11,6 +11,7 @@ use serde_json::{Value as Json, json};
 
 use crate::error::{Error, Result};
 use crate::store::Index;
+use crate::store::writer::held;
 
 use super::tree::git_alone;
 use super::{Options, Progress, Summary, as_it_is, run_at, state};
@@ -86,9 +87,19 @@ pub fn origin(sections: &BTreeMap<String, Vec<u8>>) -> Result<Option<Origin>> {
 /// Whether the index at `file` is of a repository: it is refreshed
 /// from there, and never from a directory it lies in.
 pub fn of_repository(file: &Path) -> Result<bool> {
+    match is_there(file)? {
+        true => Ok(origin(&Index::open(file)?.root().sections)?.is_some()),
+        false => Ok(false),
+    }
+}
+
+/// Whether anything has the name; that it cannot be looked at is an
+/// error, and does not say that nothing has.
+pub(super) fn is_there(file: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(file) {
-        Ok(_) => Ok(origin(&Index::open(file)?.root().sections)?.is_some()),
-        Err(_) => Ok(false),
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(Error::io(format!("cannot look at {}", file.display()), e)),
     }
 }
 
@@ -108,8 +119,7 @@ impl Seen {
     /// `url`. Where another file gets the name between the two, they
     /// are not of each other, and no later look finds the same.
     fn open(file: &Path, url: &str) -> Result<(Seen, Index)> {
-        let held = same_file::Handle::from_path(file)
-            .map_err(|e| Error::io(format!("cannot open {}", file.display()), e))?;
+        let held = held(file)?;
         let index = Index::open(file)?;
         let seen = Seen {
             origin: ours(&index, file, url)?,
@@ -122,7 +132,7 @@ impl Seen {
 
 fn written_meanwhile(file: &Path) -> Error {
     Error::Busy(format!(
-        "another process wrote {} while the repository was asked for: the command again refreshes it",
+        "another process wrote or moved {} while the repository was asked for: the command again refreshes it",
         file.display()
     ))
 }
@@ -144,6 +154,14 @@ impl Fetched<'_> {
         match self.seen.as_ref() == Some(&now) {
             true => Ok(()),
             false => Err(written_meanwhile(file)),
+        }
+    }
+
+    /// The same, where no index is there now.
+    pub fn may_make(&self, file: &Path) -> Result<()> {
+        match self.seen {
+            None => Ok(()),
+            Some(_) => Err(written_meanwhile(file)),
         }
     }
 }
@@ -201,9 +219,9 @@ pub fn run_repository(
         Some(to) => to.to_path_buf(),
         None => PathBuf::from(format!("{}.aildb", name_of(&whole)?)),
     };
-    let had = match std::fs::symlink_metadata(&file) {
-        Ok(_) => Some(Seen::open(&file, &url)?.0),
-        Err(_) => None,
+    let had = match is_there(&file)? {
+        true => Some(Seen::open(&file, &url)?.0),
+        false => None,
     };
     if had.is_none() && options.model.is_none() {
         return Err(Error::Usage(

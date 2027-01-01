@@ -498,3 +498,19 @@ fn a_new_file_that_does_not_get_its_name_is_not_published() {
     w.publish().unwrap();
     assert_eq!(names(&path), ["b0", "b1", "c0"]);
 }
+
+/// An index may have the name that its writer would give to the new
+/// file: nothing has it until the index is published.
+#[test]
+fn the_name_of_an_index_is_not_that_of_its_new_file() {
+    for name in [".aildb-new", ".AILDB-new"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{name}.{}.0", std::process::id()));
+        let mut w = Writer::create(&path, header()).unwrap();
+        add(&mut w, "a", 2);
+        assert!(!path.exists());
+        w.publish().unwrap();
+        drop(w);
+        assert_eq!(names(&path), ["a0", "a1"]);
+    }
+}

@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::reader::Index;
-use super::writer::{Items, Ordered, Part, Parts, Runs, Sink, Writer, lock};
+use super::writer::{
+    Expected, Items, Ordered, Part, Parts, Runs, Sink, Writer, held as held_file, lock,
+};
 use crate::error::Result;
 use crate::format::record::{encode_keys, keys_of, rekey};
 use crate::format::rows::Rows;
@@ -56,6 +58,7 @@ pub fn compact_held(writer: Writer, groups: Option<bool>) -> Result<Compacted> {
 }
 
 fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Result<Compacted> {
+    let old = held_file(path)?;
     let index = Index::open(path)?;
     index.verify()?;
     let bytes_before = index.end() + index.tail();
@@ -204,7 +207,7 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
         order: &a.order,
     });
 
-    let mut writer = Writer::create_held(path, index.header(), held)?;
+    let mut writer = Writer::create_held(path, index.header(), held)?.expects(Expected::This(old));
     *writer.sections() = index.root().sections.clone();
     if n > 0 {
         writer.add_parts(&Parts {

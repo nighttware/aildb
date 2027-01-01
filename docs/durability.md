@@ -32,7 +32,9 @@ A reader takes no lock and is never kept out.
    file that was not there.
 2. That file is synced.
 3. It is renamed to `<index>`, which replaces what was there in one
-   step.
+   step. Where `index` found nothing by that name, it is given the
+   name as a second one, which fails if the name is taken by then, and
+   its first name is removed.
 4. The directory is synced.
 
 Until step 3 the name has what it had, or nothing. A writer that ends
@@ -45,6 +47,15 @@ Whatever has a name beside the index already is of someone else: a
 writer makes each of its files with a name that none has, and opens no
 other. The name is not that of the index with more after it, which a
 system may find too long.
+
+The lock keeps other writers out, and not a program that copies or
+moves a file. So before step 3 `index` and `compact` look whether what
+has the name is the file they read, or nothing where they found none,
+and end with 5 where it is not. `build` replaces whatever is there.
+Between that look and the rename over a file that was read there is a
+moment in which another program may still put one there; for a name
+that was free there is none, but where the file system has no second
+names for a file.
 
 The next writer knows what a killed one left by the lock file, which
 has one line while a new file is written and is empty otherwise:

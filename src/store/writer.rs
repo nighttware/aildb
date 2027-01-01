@@ -42,12 +42,20 @@ pub fn names_new(name: &str) -> bool {
 
 /// A file `.aildb-new.<process>.<number>` in the directory of `index`
 /// that was not there, made with `how`: what has a name already is
-/// another's, and is not opened.
+/// another's, and is not opened. The name is never that of the index,
+/// in letters of either case.
 pub(super) fn exclusive(index: &Path, how: &mut OpenOptions) -> Result<(PathBuf, String, File)> {
     let mut n = 0u32;
     loop {
         let name = format!("{NEW}.{}.{n}", std::process::id());
         let path = index.with_file_name(&name);
+        if index
+            .file_name()
+            .is_some_and(|i| i.eq_ignore_ascii_case(&name))
+        {
+            n += 1;
+            continue;
+        }
         match how.create_new(true).open(&path) {
             Ok(file) => return Ok((path, name, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
@@ -305,6 +313,24 @@ fn next_writer() -> u64 {
     WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// What a new file expects to find by the name it is to have. The lock
+/// keeps other writers out, and not a program that copies or moves a
+/// file there.
+pub enum Expected {
+    /// Whatever is there is replaced, as `build` is told to.
+    Anything,
+    Nothing,
+    /// The file that was read, which the new one is made of.
+    This(same_file::Handle),
+}
+
+/// The file that has the name `path` now, held open so that no other is
+/// taken for it.
+pub fn held(path: &Path) -> Result<same_file::Handle> {
+    same_file::Handle::from_path(path)
+        .map_err(|e| Error::io(format!("cannot open {}", path.display()), e))
+}
+
 pub struct Writer {
     path: PathBuf,
     /// Where the bytes go: the file itself, or for a new file the one
@@ -312,6 +338,7 @@ pub struct Writer {
     target: PathBuf,
     file: File,
     new: bool,
+    expected: Expected,
     header: Header,
     root: Root,
     end: u64,
@@ -355,6 +382,7 @@ impl Writer {
             target,
             file,
             new: true,
+            expected: Expected::Anything,
             header,
             root: Root::default(),
             end: bytes.len() as u64,
@@ -422,6 +450,7 @@ impl Writer {
             target: path.to_path_buf(),
             file,
             new: false,
+            expected: Expected::Anything,
             header,
             root,
             end,
@@ -855,26 +884,12 @@ impl Writer {
         // the name: what was there stays
         synced.map_err(|e| self.write_error(e))?;
         crate::hook::stop("file-synced");
-        if !self.is_target() {
-            return Err(Error::io(
-                format!("cannot rename {}", self.target.display()),
-                std::io::Error::other("another file has that name now"),
-            ));
-        }
-        std::fs::rename(&self.target, &self.path).map_err(|e| {
-            Error::io(
-                format!(
-                    "cannot rename {} to {}",
-                    self.target.display(),
-                    self.path.display()
-                ),
-                e,
-            )
-        })?;
+        self.take_name()?;
         // the file has its name: nothing is to be removed, and what
         // follows is appended to it
         self.published(root, len);
         self.new = false;
+        self.expected = Expected::Anything;
         self.target = self.path.clone();
         if let Some(lock) = &mut self.lock {
             lock.say(None);
@@ -888,11 +903,80 @@ impl Writer {
         })
     }
 
+    /// The new file given its name, if what is there is what it expects.
+    fn take_name(&mut self) -> Result<()> {
+        if !self.is_target() {
+            return Err(Error::io(
+                format!("cannot rename {}", self.target.display()),
+                std::io::Error::other("another file has that name now"),
+            ));
+        }
+        let another = || {
+            Error::Busy(format!(
+                "another program wrote or moved {} meanwhile: it is left as it is",
+                self.path.display()
+            ))
+        };
+        match &self.expected {
+            Expected::Anything => {}
+            Expected::This(file) => {
+                if same_file::Handle::from_path(&self.path).ok().as_ref() != Some(file) {
+                    return Err(another());
+                }
+            }
+            Expected::Nothing => {
+                // a second name is an error where the name is taken,
+                // which a rename is not
+                let linked = match crate::hook::fails("link") {
+                    true => Err(std::io::ErrorKind::Unsupported.into()),
+                    false => std::fs::hard_link(&self.target, &self.path),
+                };
+                if linked.is_ok() {
+                    // the file by the name that stays: what follows is
+                    // not written through the one that goes
+                    if let Ok(file) = OpenOptions::new().write(true).open(&self.path) {
+                        self.file = file;
+                    }
+                    let _ = std::fs::remove_file(&self.target);
+                    return Ok(());
+                }
+                // the name is taken, or the system has no second names
+                // and the file is renamed
+                match std::fs::symlink_metadata(&self.path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return Err(another()),
+                }
+            }
+        }
+        std::fs::rename(&self.target, &self.path).map_err(|e| {
+            Error::io(
+                format!(
+                    "cannot rename {} to {}",
+                    self.target.display(),
+                    self.path.display()
+                ),
+                e,
+            )
+        })
+    }
+
+    /// The writer of a new file with what it expects to find by its
+    /// name: where it finds another thing, `publish` is `Error::Busy`
+    /// and changes nothing.
+    pub fn expects(mut self, expected: Expected) -> Writer {
+        self.expected = expected;
+        self
+    }
+
+    /// Whether the writer writes to `file`.
+    pub fn is(&self, file: &same_file::Handle) -> bool {
+        let this = self.file.try_clone().and_then(same_file::Handle::from_file);
+        this.is_ok_and(|this| this == *file)
+    }
+
     /// Whether the new file still has the name it was made by.
     fn is_target(&self) -> bool {
-        let this = self.file.try_clone().and_then(same_file::Handle::from_file);
-        let named = same_file::Handle::from_path(&self.target);
-        matches!((this, named), (Ok(a), Ok(b)) if a == b)
+        same_file::Handle::from_path(&self.target).is_ok_and(|named| self.is(&named))
     }
 
     /// The root that was written is of the index, which is `end`

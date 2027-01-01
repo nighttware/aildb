@@ -32,6 +32,7 @@ use crate::format::{Header, MAX_SEGMENTS, Measure};
 use crate::search::groups::{arrange, count_within, permute, reorder};
 use crate::search::score::normalize;
 use crate::store::writer::lock;
+use crate::store::writer::{Expected, held};
 use crate::store::{Index, NewSegment, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
@@ -1406,8 +1407,12 @@ fn run_at(
     let mut had_records = 0;
     let mut had_originals = 0;
     let mut had_origin = None;
+    // the file that is read, which is the one that is written or that
+    // the new one is put in the place of
+    let mut expected = Expected::Nothing;
     let old = match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {
+            expected = Expected::This(held(path)?);
             let index = Index::open(path)?;
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
@@ -1439,7 +1444,13 @@ fn run_at(
                 path.display()
             )));
         }
-        Err(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(fetched) = fetched {
+                fetched.may_make(path)?;
+            }
+            None
+        }
+        Err(e) => return Err(Error::io(format!("cannot look at {}", path.display()), e)),
     };
     let config = configure(old.as_ref().map(|(c, _, _)| c), options)?;
     let mut summary = Summary::default();
@@ -1460,11 +1471,16 @@ fn run_at(
         })
     };
     let (held, mut manifest, mut rules) = match &old {
-        Some((c, m, r)) if c.same_records(&config) => (
-            Held::Append(Box::new(Writer::append_held(path, lock)?)),
-            m.clone(),
-            r.clone(),
-        ),
+        Some((c, m, r)) if c.same_records(&config) => {
+            let writer = Writer::append_held(path, lock)?;
+            if !matches!(&expected, Expected::This(file) if writer.is(file)) {
+                return Err(Error::Busy(format!(
+                    "another program wrote {} meanwhile",
+                    path.display()
+                )));
+            }
+            (Held::Append(Box::new(writer)), m.clone(), r.clone())
+        }
         Some(_) => {
             // another model, prefix or cut: no record of the index is
             // one of this configuration
@@ -2021,7 +2037,7 @@ fn run_at(
                 Measure::Cosine,
             )
             .map_err(|e| Error::Embedding(format!("the model gives no vector to keep: {e}")))?;
-            Writer::create_held(path, header, lock)?
+            Writer::create_held(path, header, lock)?.expects(expected)
         }
     };
     let dimension = writer.header().dimension as usize;
