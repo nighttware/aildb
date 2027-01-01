@@ -891,7 +891,7 @@ What is done, under the step of `TODO.md` it was an item of.
   at the bytes of each file it placed (`docs/durability.md`,
   `docs/usage.md`, `tests/index_repository_race.rs`,
   `tests/index_restore_race.rs`, `tests/store_writer.rs`,
-  `tests/index_moved.rs`).
+  `tests/index_moved.rs`, `tests/store_writer_moved.rs`).
 - [x] The files of a repository are those of its last commit, byte for
   byte, and are read again by readers that are new (2027-01-01;
   `docs/index.md`, `tests/cli_repository.rs`,

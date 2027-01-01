@@ -100,8 +100,12 @@ was chosen on 2026-12-06 and waits for review.
   their heads, which it holds, and their CRC-32. Rejected: a sum of all
   that is written, which costs as much again as the SHA-256 of an
   original, and a CRC-32 of whole blocks, which have their own in them
-  and so all give the same. A run gives its compaction the index it
-  published. The root is read and
+  and so all give the same. What a reader would do
+  decides before a cut and a write too: where a root is after the last
+  one of the writer, it is another's. The length alone does not say it,
+  since it is not known after a write that failed, and zeros that were
+  not cut leave room for a root. A run gives its compaction the index
+  it published. The root is read and
   summed each time: 40,000 small files with `fake:8`, which are about
   40 publications, took 1.66 to 2.22 s where they took 1.45 to 1.71,
   and one changed file of them 0.24 to 0.27 s where it took 0.22 to

@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::reader::Index;
 use crate::error::{Error, Result};
+use crate::format::{BLOCK_HEADER_LEN, BlockHeader, BlockKind};
 
 /// A root by its bytes: the sequence of one may be that of another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,13 +117,17 @@ pub(super) struct Block {
 }
 
 impl Block {
-    fn is_of(&self, file: &mut File) -> std::io::Result<bool> {
+    fn has_head(&self, file: &mut File) -> std::io::Result<bool> {
         file.seek(SeekFrom::Start(self.at))?;
         let mut head = vec![0; self.head.len()];
-        if !whole(file.read_exact(&mut head))? || head != self.head {
+        Ok(whole(file.read_exact(&mut head))? && head == self.head)
+    }
+
+    /// `part` is where the bytes are read to.
+    fn is_of(&self, file: &mut File, part: &mut [u8]) -> std::io::Result<bool> {
+        if !self.has_head(file)? {
             return Ok(false);
         }
-        let mut part = vec![0; 1 << 18];
         for &(len, crc) in &self.parts {
             let mut sum = crc32fast::Hasher::new();
             let mut left = len;
@@ -157,8 +162,8 @@ fn whole(read: std::io::Result<()>) -> std::io::Result<bool> {
 }
 
 /// Whether what has the name `path` is the file of a writer, of `len`
-/// bytes, with the root `last` and the blocks `added` after it. A root
-/// that another program put after `last` makes the file longer.
+/// bytes, with the root `last`, no other after it, and the blocks
+/// `added`.
 pub(super) fn is_there(
     path: &Path,
     file: &File,
@@ -174,16 +179,62 @@ pub(super) fn is_there(
     if !has(&mut now, &file, last, len)? {
         return Ok(false);
     }
+    if added.is_empty() {
+        return Ok(true);
+    }
+    let mut part = vec![0; 1 << 18];
     for block in added {
-        if !block.is_of(&mut now)? {
+        if !block.is_of(&mut now, &mut part)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
+/// Whether a writer may write at `end`, where what it has in `file`
+/// ends: what it wrote last is there, and no root after it. It is asked
+/// before each block, and so reads no more than the head of the last.
+pub(super) fn may_write(
+    file: &mut File,
+    last: &Last,
+    added: Option<&Block>,
+    end: u64,
+) -> std::io::Result<bool> {
+    let there = match added {
+        Some(block) => block.has_head(file)?,
+        None => last.is_of(file)?,
+    };
+    Ok(there && !has_root(file, end)?)
+}
+
+/// Whether a reader of the file finds a root from `at` on, where a block
+/// begins. It would take that one: what a writer leaves after its last
+/// root has none, whole or not.
+fn has_root(file: &mut File, mut at: u64) -> std::io::Result<bool> {
+    let len = file.metadata()?.len();
+    let mut header = [0; BLOCK_HEADER_LEN];
+    loop {
+        file.seek(SeekFrom::Start(at))?;
+        if !whole(file.read_exact(&mut header))? {
+            return Ok(false);
+        }
+        let Some(header) = BlockHeader::decode(&header) else {
+            return Ok(false);
+        };
+        at += BLOCK_HEADER_LEN as u64;
+        if header.body_len > len.saturating_sub(at) {
+            return Ok(false);
+        }
+        if header.kind == BlockKind::Root {
+            return Ok(true);
+        }
+        at += header.body_len;
+    }
+}
+
 fn has(now: &mut File, file: &same_file::Handle, last: &Last, len: u64) -> std::io::Result<bool> {
     Ok(same_file::Handle::from_file(now.try_clone()?)? == *file
         && now.metadata()?.len() == len
-        && last.is_of(now)?)
+        && last.is_of(now)?
+        && !has_root(now, last.end)?)
 }

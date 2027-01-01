@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use super::found::{Block, Found, Last, is_there};
+use super::found::{Block, Found, Last, is_there, may_write};
 use super::identity::Identity;
 use super::scratch::Numbers;
 use crate::error::{Error, Result};
@@ -384,7 +384,7 @@ impl Writer {
     /// `lock`, to write files of its own beside the index before the
     /// header was known.
     pub fn create_held(path: &Path, header: Header, mut lock: Lock) -> Result<Writer> {
-        let (target, name, file) = exclusive(path, OpenOptions::new().write(true))?;
+        let (target, name, file) = exclusive(path, OpenOptions::new().read(true).write(true))?;
         lock.say(Some((&name, &file)));
         let bytes = header.encode();
         // dropped, it takes the file away
@@ -441,6 +441,7 @@ impl Writer {
     fn append_to(path: &Path, lock: Lock, read: Option<&Found>) -> Result<Writer> {
         let name = path.display();
         let mut file = OpenOptions::new()
+            .read(true)
             .write(true)
             .open(path)
             .map_err(|e| Error::io(format!("cannot open {name} to write"), e))?;
@@ -825,6 +826,11 @@ impl Writer {
         {
             return Err(Error::invalid("a mark is after where its writer is"));
         }
+        // what is to be cut is what this writer wrote, before any of it
+        // is forgotten
+        if self.end > mark.end && !self.is_there(&self.added)? {
+            return Err(changed(&self.path, "nothing of it is taken away"));
+        }
         self.marks.truncate(at + 1);
         self.root.segments.truncate(mark.segments);
         for (name, before) in self.undo.drain(mark.attached..).rev() {
@@ -846,11 +852,16 @@ impl Writer {
     fn at_end(&mut self) -> Result<()> {
         let len = self.file.metadata().map_err(|e| self.write_error(e))?.len();
         // what another program put in the file is not written over, nor
-        // cut: a look at the length tells most of it, and the root in
-        // use is looked at before anything is cut
+        // cut: its length is the one this writer left, where that is
+        // known, and no root is after the one in use
         if let Some(last) = &self.last {
             let same = self.extent.is_none_or(|extent| extent == len)
-                && (!self.torn || self.has(last, len, &[])?);
+                && match self.torn {
+                    true => self.has(last, len, &[])?,
+                    false => may_write(&mut self.file, last, self.added.last(), self.end).map_err(
+                        |e| Error::io(format!("cannot read {}", self.path.display()), e),
+                    )?,
+                };
             if !same {
                 return Err(changed(&self.path, "nothing more is written to it"));
             }
@@ -1015,7 +1026,7 @@ impl Writer {
                 if linked.is_ok() {
                     // the file by the name that stays: what follows is
                     // not written through the one that goes
-                    if let Ok(file) = OpenOptions::new().write(true).open(&self.path) {
+                    if let Ok(file) = OpenOptions::new().read(true).write(true).open(&self.path) {
                         self.file = file;
                     }
                     let _ = std::fs::remove_file(&self.target);

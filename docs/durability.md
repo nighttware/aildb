@@ -54,10 +54,12 @@ has the name is the index they read, or nothing where they found none,
 and end with 5 where it is not. An index is the same if it is the same
 file, of the same length, with the same bytes in its last root. `build`
 replaces whatever is there. An append looks before it writes its root:
-the file is as long as the writer left it, so that no root of another
-came after the last, and each block that was added since is read again
+the file is as long as the writer left it, no root is after the last,
+and each block that was added since is read again
 and has the head and the CRC-32 it was written with. It looks at the
-file, its length and its last root again once the root is on the disk: where the index was moved in
+file, its length and its last root again once the root is on the disk,
+and looks for a root after its own before it cuts the file, writes over
+zeros that could not be cut or takes back what it added: where the index was moved in
 between, the command ends with 5 and the file that was moved has what
 was indexed. The compaction that ends a run is of the index that the
 run published, or ends with 5. Between the look and the rename over a file that was read there is a
