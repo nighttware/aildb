@@ -578,7 +578,7 @@ disk of NVMe, the same day:
 file of a directory to an index of version 1 and to one of version 2,
 beside 5,000 records of 768 dimensions whose vectors are generated, and
 compacts each. No model is asked, so the writing is that of the files
-and the records alone. Run on 2027-01-01 at revision `75ac5ef`, on a
+and the records alone. Run on 2027-01-01 at revision `4373735`, on a
 12th Gen Intel(R) Core(TM) i7-12700H, for eight directories: files of
 the repository, files that the system had installed, and a recording of
 five minutes that ffmpeg put together from its sounds, as WAV and as
@@ -599,20 +599,21 @@ The bytes that are stored. Version 1 stores the bytes of the files;
 | pictures and videos of the tests | 40 | 299,769 | 296,417 | 152,260 | 150,654 |
 
 The times in milliseconds, version 1 / version 2, before the
-compaction. The last three are medians of 400; a file that is opened is
+compaction, of files whose pages are in the memory of the system. The
+last three are medians of 400; a file that is opened is
 summed and read, and a read is of 64 KiB, or of less from a smaller
 file, at any place of the largest file:
 
 | files | written | `check` | every file summed | a file opened | a read | opened and searched |
 |---|---|---|---|---|---|---|
-| texts in Portuguese | 50.1 / 61.6 | 12.4 / 12.2 | 0.0 / 0.1 | 0.001 / 0.006 | 0.000 / 0.000 | 1.176 / 1.201 |
-| sources and pages of this repository | 51.1 / 72.9 | 16.1 / 14.5 | 1.5 / 3.8 | 0.004 / 0.019 | 0.001 / 0.001 | 1.281 / 1.258 |
-| `/usr/share/doc` | 198.5 / 519.2 | 17.4 / 75.0 | 46.2 / 105.7 | 0.002 / 0.012 | 0.001 / 0.074 | 3.415 / 2.751 |
-| PDF and Office files | 54.3 / 61.7 | 11.9 / 12.2 | 0.5 / 0.8 | 0.001 / 0.008 | 0.001 / 0.001 | 1.130 / 1.210 |
-| photographs of JPEG | 72.1 / 85.8 | 15.6 / 13.7 | 11.2 / 10.1 | 0.731 / 0.730 | 0.002 / 0.002 | 1.197 / 1.205 |
-| short sounds | 62.0 / 92.7 | 13.4 / 16.9 | 4.4 / 7.9 | 0.014 / 0.034 | 0.001 / 0.194 | 1.303 / 1.298 |
-| a recording, WAV and MP3 | 74.8 / 232.7 | 14.2 / 42.5 | 14.9 / 42.1 | 1.302 / 2.166 | 0.002 / 0.258 | 1.175 / 1.207 |
-| pictures and videos of the tests | 56.9 / 60.1 | 12.8 / 12.8 | 0.1 / 0.4 | 0.002 / 0.011 | 0.001 / 0.001 | 1.191 / 1.156 |
+| texts in Portuguese | 48.1 / 58.3 | 11.9 / 12.1 | 0.0 / 0.1 | 0.001 / 0.006 | 0.000 / 0.000 | 1.200 / 1.210 |
+| sources and pages of this repository | 50.5 / 104.7 | 11.8 / 14.4 | 1.4 / 3.9 | 0.005 / 0.020 | 0.001 / 0.001 | 1.303 / 1.287 |
+| `/usr/share/doc` | 166.9 / 336.3 | 17.6 / 75.1 | 46.6 / 105.2 | 0.003 / 0.012 | 0.001 / 0.077 | 3.433 / 2.771 |
+| PDF and Office files | 53.4 / 50.7 | 12.3 / 12.2 | 0.5 / 0.8 | 0.001 / 0.009 | 0.001 / 0.001 | 1.237 / 1.234 |
+| photographs of JPEG | 65.1 / 160.2 | 14.1 / 13.5 | 10.4 / 10.2 | 0.891 / 0.873 | 0.001 / 0.002 | 1.241 / 1.240 |
+| short sounds | 57.9 / 86.3 | 12.3 / 16.7 | 4.3 / 7.9 | 0.017 / 0.034 | 0.001 / 0.193 | 1.337 / 1.296 |
+| a recording, WAV and MP3 | 72.9 / 215.0 | 13.4 / 42.6 | 14.5 / 42.7 | 1.553 / 2.388 | 0.003 / 0.255 | 1.179 / 1.160 |
+| pictures and videos of the tests | 60.0 / 62.0 | 12.1 / 11.8 | 0.1 / 0.3 | 0.002 / 0.011 | 0.001 / 0.001 | 1.215 / 1.213 |
 
 - The sources of this repository are stored in a third of their bytes,
   the files of `/usr/share/doc` in a fourth, and in a fifth once equal
