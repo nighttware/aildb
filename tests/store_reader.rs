@@ -239,3 +239,33 @@ fn records_taken_out() {
     let report = index.verify().unwrap();
     assert_eq!((report.records, report.removed), (5, 5));
 }
+
+#[test]
+fn the_records_left_within_some_of_a_segment() {
+    use aildb::store::{NewSegment, Writer};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("i.aildb");
+    let header = aildb::format::Header::new(1, aildb::format::Measure::Dot).unwrap();
+    let mut w = Writer::create(&path, header).unwrap();
+    let records = vec![aildb::format::record::Record::new("r"); 10];
+    w.add(&NewSegment {
+        vectors: &[&[0; 40]],
+        records: &records,
+        data: None,
+        integers: false,
+        groups: None,
+    })
+    .unwrap();
+    w.remove(0, 3, 2).unwrap();
+    w.publish().unwrap();
+    drop(w);
+    let index = aildb::store::Index::open(&path).unwrap();
+    let within = |first, count| index.segments()[0].live_within(first, count);
+    assert_eq!(within(0, 10), [(0, 3), (5, 5)]);
+    assert_eq!(within(2, 2), [(2, 1)]);
+    // before the records that are left after the removed ones, and
+    // after those that are left before them
+    assert_eq!(within(0, 2), [(0, 2)]);
+    assert_eq!(within(6, 4), [(6, 4)]);
+    assert_eq!(within(3, 2), []);
+}

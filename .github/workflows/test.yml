@@ -1,5 +1,5 @@
-# Every test of the repository, for a pull request to main: make test on
-# Linux, on Windows and on macOS, with the stable toolchain. llama.cpp
+# Every test of the repository, for a pull request to any branch: make
+# test on Linux, on Windows and on macOS, with the stable toolchain. llama.cpp
 # is compiled from its sources by the crate llama-cpp-2, with the
 # CMake, the C++ compiler and the libclang of the machine. No test
 # needs a model file or the network.
@@ -7,7 +7,6 @@ name: test
 
 on:
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -35,4 +34,4 @@ jobs:
       # and with the engine and the stop points of the tests
       - run: cargo test --features fake-embedder,failpoints
       # the scores and the bounds as the optimized loops compute them
-      - run: cargo test --release --test oracle_search --test search_threads --test search_int8 --test search_groups
+      - run: cargo test --release --test oracle_search --test search_threads --test search_int8 --test search_groups --test search_sums
