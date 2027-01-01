@@ -569,8 +569,10 @@ fn searched(
     // threads kept is put together. The order of two records is that of
     // their scores and their places, so which thread scored which task
     // changes nothing of the result.
-    // `known` is a distance that the last record of the result is not
-    // beyond, from records that were found before.
+    // `known` is how far, as `TopK` orders records, the last record of
+    // the result is at most, from records that were found before. With
+    // `l2` that is the square of a distance, and the integers bound the
+    // distance itself.
     let run = |tasks: &[Task], known: f32| -> Result<(TopK, Counts)> {
         let found = tasks
             .par_iter()
@@ -589,6 +591,10 @@ fn searched(
         // a record that is at least farther than the last of the
         // nearest is at most cannot be in the result. With fewer
         // records than were asked for, every one is in it.
+        let known = match measure {
+            Measure::L2 => (int8::measured(measure, known) as f32).next_up(),
+            Measure::Cosine | Measure::Dot => known,
+        };
         let bound = found.most.bound().unwrap_or(f32::INFINITY).min(known);
         let (mut top, mut counts) = (found.exact, found.counts);
         let (again, scored) = found

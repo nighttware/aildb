@@ -1,6 +1,6 @@
 ---
 title: The search
-last-verified: 2026-12-14
+last-verified: 2027-01-01
 sources: docs/format.md, src/search/, tests/oracle_search.rs, tests/search_int8.rs
 status: current
 ---
@@ -22,6 +22,15 @@ waits for review.
 - **The distance, not its square, is the score of `l2`.** The order
   is that of the sums before the root, so two records whose roots
   round to one number are still in the order of their sums.
+- **Two scales of `l2` are in one search, and were mixed once**
+  (2027-01-01). Records are ordered by the square of the distance and
+  the integers bound the distance itself. From 0.3.0 to 0.4.1 what the
+  groups read first had found bounded the integers of the others by the
+  square: below 1 the square is the lesser, and a nearest record could
+  be left out of an exact search. No test had seen it, since their
+  distances were more than 1, where the square only lets more be
+  scored. `groups_with_integers_find_the_nearest_at_every_distance`
+  scales its records from 0.05 to 30 and scores every one by hand.
 - **A zero of either sign is one score.** A product of -0 would
   otherwise be ordered before one of +0 by the bits alone.
 - **The integers of 8 bits give bounds, not an approximation.** The

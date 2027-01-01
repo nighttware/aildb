@@ -8,10 +8,12 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aildb::format::record::Record;
+use aildb::format::record::{Record, Value};
 use aildb::format::rows::Rows;
 use aildb::format::{Header, Measure};
+use aildb::search::filter::Filter;
 use aildb::search::groups::{arrange, count_within, default_count, permute, reorder};
+use aildb::search::score::{dot, normalize, squared_distance};
 use aildb::search::{Counts, Hit, Query, first_step, least_share, quiet_of, search_counted};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{aildb, on, write};
@@ -881,4 +883,131 @@ fn rows_put_in_another_order() {
     )
     .unwrap();
     assert_eq!(arranged.order.to_vec(), [0, 1, 2]);
+}
+
+/// The `limit` nearest of `all`, each its place and its vector, by the
+/// definition: every one is scored and none is left out by a bound.
+fn by_hand(
+    measure: Measure,
+    q: &[f32],
+    all: &[((usize, u64), &[u8])],
+    limit: usize,
+) -> Vec<(usize, u64, u32)> {
+    let mut far: Vec<(f32, (usize, u64))> = all
+        .iter()
+        .map(|(place, v)| match measure {
+            Measure::L2 => (squared_distance(q, v), *place),
+            Measure::Cosine | Measure::Dot => (-dot(q, v), *place),
+        })
+        .collect();
+    far.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    far.truncate(limit);
+    let score = |far: f32| match measure {
+        Measure::L2 => far.sqrt(),
+        Measure::Cosine | Measure::Dot => -far + 0.0,
+    };
+    far.iter()
+        .map(|(f, (segment, record))| (*segment, *record, score(*f).to_bits()))
+        .collect()
+}
+
+/// What a first pass found bounds the second. With `l2` the one is the
+/// square of a distance and the integers bound the distance: below 1
+/// the square is the lesser, and the nearest record was left out.
+#[test]
+fn groups_with_integers_find_the_nearest_at_every_distance() {
+    let dir = tempfile::tempdir().unwrap();
+    const WIDE: usize = 4;
+    const EACH: usize = 300;
+    let filters = [Filter::parse("n>1").unwrap()];
+    // the distances are less than 1, about 1 and more
+    for (scale, measure) in [0.05f32, 0.25, 1.0, 4.0, 30.0]
+        .into_iter()
+        .flat_map(|s| [Measure::L2, Measure::Dot, Measure::Cosine].map(|m| (s, m)))
+    {
+        let mut numbers = Numbers(76);
+        let path = dir.path().join(format!("{scale}-{}", measure.name()));
+        let header = Header::new(WIDE as u32, measure).unwrap();
+        let mut writer = Writer::create(&path, header).unwrap();
+        for segment in 0..3 {
+            let mut bytes = Vec::new();
+            for i in 0..EACH {
+                let mut v: Vec<f32> = (0..WIDE).map(|_| scale * numbers.unit()).collect();
+                if measure == Measure::Cosine {
+                    normalize(&mut v).unwrap();
+                }
+                // each fifth vector is there twice: records equally far
+                for _ in 0..1 + usize::from(i % 5 == 0) {
+                    bytes.extend(v.iter().flat_map(|x| x.to_le_bytes()));
+                }
+            }
+            let rows = Rows::whole(WIDE * 4, &bytes);
+            let arranged = arrange(&rows, WIDE, 12, measure, None).unwrap();
+            let order: Vec<usize> = arranged.order.iter().map(|i| i as usize).collect();
+            let runs: Vec<&[u8]> = order.iter().map(|i| rows.row(*i)).collect();
+            let of = |i: &usize| {
+                Record::new(format!("{segment}-{i}")).with("n", Value::Integer(*i as i64 % 4))
+            };
+            let records: Vec<Record> = order.iter().map(of).collect();
+            writer
+                .add(&NewSegment {
+                    vectors: &runs,
+                    records: &records,
+                    data: None,
+                    integers: true,
+                    groups: Some(&arranged.part),
+                })
+                .unwrap();
+        }
+        writer.publish().unwrap();
+        writer.remove(1, 40, 50).unwrap();
+        writer.publish().unwrap();
+        drop(writer);
+        let index = Index::open(&path).unwrap();
+        index.verify().unwrap();
+        for round in 0..24 {
+            let mut q: Vec<f32> = (0..WIDE).map(|_| scale * numbers.unit()).collect();
+            let filters: &[Filter] = if round % 2 == 0 { &[] } else { &filters };
+            let limit = [1, 5, 40][round % 3];
+            let asked = q.clone();
+            if measure == Measure::Cosine {
+                normalize(&mut q).unwrap();
+            }
+            let mut all = Vec::new();
+            for (n, s) in index.segments().iter().enumerate() {
+                let records = index.records(s).unwrap();
+                let (rows, _) = index.vectors(s).as_chunks::<{ WIDE * 4 }>();
+                for (r, v) in rows.iter().enumerate() {
+                    let removed = n == 1 && (40..90).contains(&r);
+                    let passes = filters.iter().all(|f| f.matches(&records.get(r).unwrap()));
+                    if !removed && passes {
+                        all.push(((n, r as u64), &v[..]));
+                    }
+                }
+            }
+            let nearest = by_hand(measure, &q, &all, limit);
+            for (integers, threads) in [(false, 0), (true, 0), (true, 1)] {
+                let query = Query {
+                    vector: &asked,
+                    limit,
+                    filters,
+                    integers,
+                    threads,
+                    probes: None,
+                    recall: None,
+                };
+                let (hits, _) = search_counted(&index, &query).unwrap();
+                let found: Vec<_> = hits
+                    .iter()
+                    .map(|h| (h.segment, h.record, h.score.to_bits()))
+                    .collect();
+                assert_eq!(
+                    found,
+                    nearest,
+                    "{}, scale {scale}, query {round}, {limit}, integers {integers}",
+                    measure.name()
+                );
+            }
+        }
+    }
 }

@@ -960,3 +960,10 @@ What is done, under the step of `TODO.md` it was an item of.
   and between two centres 1.0000 where it found 0.7400
   (`docs/format.md`, `tests/search_groups.rs`,
   [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] An exact search with `l2` of an index with groups and integers
+  finds the nearest at every distance (2027-01-01): since 0.3.0 the
+  groups read last were bounded by the square of a distance where the
+  integers bound the distance, and with distances below 1 a nearest
+  record could be left out. A search without the integers, by `cosine`
+  or by `dot`, and an index without groups were right
+  (`docs/format.md`, `tests/search_groups.rs`).

@@ -451,6 +451,11 @@ record is scored from its vector as [Scores](#scores) says, and the
 result is taken from those. With fewer than `k` records every one is
 scored.
 
+Where groups are read after others, the `k`-th record found in those
+before is scored already, and how far it is bounds the rest too, if
+that is less than the `k`-th of the mosts. With `l2` it is its
+distance, as the least and the most are, and not the square of it.
+
 ### What a search may leave out
 
 In a segment that has groups a search need not read every group.
