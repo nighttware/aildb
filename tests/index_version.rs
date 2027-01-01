@@ -243,3 +243,56 @@ fn whole_bytes_of_another_file_are_an_error_but_after_an_old_run() {
     drop(w);
     assert!(!of().unwrap());
 }
+
+/// Ends within the table, which a reader that opens the file does not
+/// look at, and what two paths share.
+#[test]
+fn a_table_that_is_damaged_within_is_mended_by_a_run() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let long = "the zebra walks in a field\n".repeat(24_000);
+    for (name, bytes) in [
+        ("a.txt", long.as_str()),
+        ("same.txt", &long),
+        ("z.txt", "an okapi\n"),
+    ] {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    go(&dir, "fake:8", None);
+    let file = dir.join(".aildb");
+    aildb::store::compact(&file).unwrap();
+    let good = std::fs::read(&file).unwrap();
+    let index = Index::open(&file).unwrap();
+    let a = index.attachments()["a.txt"];
+    assert_eq!(index.attachments()["same.txt"], a);
+    assert_eq!(index.damaged().len(), 0);
+    drop(index);
+    let ends = a.offset as usize + 32 + 8;
+    let end = |n: usize| u64::from_le_bytes(good[ends + n * 8..][..8].try_into().unwrap());
+    assert_eq!(
+        u32::from_le_bytes(good[ends - 4..ends].try_into().unwrap()),
+        3
+    );
+
+    for (n, to) in [(0, 0), (1, end(0)), (0, end(2) + 1), (1, u64::MAX)] {
+        let mut bad = good.clone();
+        bad[ends + n * 8..][..8].copy_from_slice(&to.to_le_bytes());
+        std::fs::write(&file, bad).unwrap();
+        let index = Index::open(&file).unwrap();
+        assert!(index.verify().is_err());
+        assert!(index.damaged().iter().eq(["a.txt", "same.txt"]));
+        drop(index);
+        let done = go(&dir, "fake:8", None);
+        assert_eq!((done.unchanged, done.embedded, done.originals), (3, 0, 3));
+        let index = Index::open(&file).unwrap();
+        index.verify().unwrap();
+        let back = top.path().join(format!("back-{n}-{to}"));
+        let done = aildb::index::restore::restore(&index, &back).unwrap();
+        assert_eq!((done.files, done.missing.len()), (3, 0));
+        for name in ["a.txt", "same.txt", "z.txt"] {
+            let bytes = std::fs::read(back.join(name)).unwrap();
+            assert!(bytes == std::fs::read(dir.join(name)).unwrap(), "{name}");
+        }
+    }
+}

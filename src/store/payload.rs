@@ -47,6 +47,15 @@ impl<'a> Payload<'a> {
         self.len() == 0
     }
 
+    /// Whether its frames follow each other as their table says, with
+    /// none of them decoded.
+    pub(super) fn validate(&self) -> Result<()> {
+        match &self.0 {
+            Form::Raw(_) => Ok(()),
+            Form::Frames(frames) => frames.validate(),
+        }
+    }
+
     /// The bytes where the index is mapped, if the file has them as
     /// they were attached, and nothing if it has them compressed.
     pub fn raw(&self) -> Option<&'a [u8]> {

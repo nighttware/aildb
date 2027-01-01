@@ -538,8 +538,11 @@ Bytes that the index names and that cannot be read are an error of
 `original` and of `restore`, with status 3, and no file is written. A
 file whose bytes were never kept is none: that is said, and the next
 run keeps them. A run over the directory keeps again the bytes of a
-file whose block or whose table of frames it cannot read; it does not
-decode every frame, which is what `aildb check` does.
+file whose block it cannot find, or of which the table of frames is not
+one, wherever in the table that is; the run that a search makes of its
+directory does so too, and a search with `--stale` looks at none of
+them. Neither decodes a frame to look: bytes that were changed within
+one are found by `aildb check`.
 
 In an index of version 2 they are compressed
 without loss, in frames of 256 KiB of the file, each by itself with

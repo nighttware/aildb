@@ -317,6 +317,28 @@ impl Index {
         self.payload(a).map(Some)
     }
 
+    /// The names of the attachments whose bytes cannot be asked for:
+    /// the file has no block of one, or the table of its frames is
+    /// not one. No frame is decoded, so bytes that were changed within
+    /// one are for `verify` to find. What several names share is
+    /// looked at once.
+    pub fn damaged(&self) -> std::collections::BTreeSet<String> {
+        let mut seen: BTreeMap<u64, (Attachment, bool)> = BTreeMap::new();
+        let mut is_whole = |a: &Attachment| match seen.get(&a.offset) {
+            Some((same, whole)) if same == a => *whole,
+            _ => {
+                let whole = self.payload(a).and_then(|p| p.validate()).is_ok();
+                seen.insert(a.offset, (*a, whole));
+                whole
+            }
+        };
+        self.attachments
+            .iter()
+            .filter(|(_, a)| !is_whole(a))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// Whether the file has the block of the attachment where the root
     /// says. That what is in it can be read is not looked at.
     pub fn has(&self, a: &Attachment) -> bool {

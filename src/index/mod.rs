@@ -1465,12 +1465,7 @@ fn run_at(
             let (found, index) = Found::open(path)?;
             expected = Expected::This(found);
             version = Some(index.header().version);
-            damaged = index
-                .attachments()
-                .keys()
-                .filter(|name| index.attachment(name).is_err())
-                .cloned()
-                .collect();
+            damaged = index.damaged();
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
