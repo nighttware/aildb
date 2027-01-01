@@ -572,6 +572,61 @@ disk of NVMe, the same day:
 | search, exact | | | 6.46 | 8.68 |
 | search, exact, cold | | | 46.17 | 50.20 |
 
+### The originals compressed
+
+`make originals DIR=DIRECTORY` (`examples/originals.rs`) attaches every
+file of a directory to an index of version 1 and to one of version 2,
+beside 5,000 records of 768 dimensions whose vectors are generated, and
+compacts each. No model is asked, so the writing is that of the files
+and the records alone. Run on 2027-01-01 at revision `75ac5ef`, on a
+12th Gen Intel(R) Core(TM) i7-12700H, for eight directories: files of
+the repository, files that the system had installed, and a recording of
+five minutes that ffmpeg put together from its sounds, as WAV and as
+MP3.
+
+The bytes that are stored. Version 1 stores the bytes of the files;
+"distinct" is what sharing alone would leave of them:
+
+| files | number | bytes | distinct | version 2 | and compacted |
+|---|---|---|---|---|---|
+| texts in Portuguese | 24 | 18,108 | 18,108 | 11,316 | 11,316 |
+| sources and pages of this repository | 249 | 3,009,504 | 3,009,504 | 1,004,753 | 1,004,753 |
+| `/usr/share/doc` | 6,000 | 99,484,887 | 76,691,519 | 24,821,419 | 19,064,840 |
+| PDF and Office files | 12 | 1,029,737 | 1,029,737 | 574,161 | 574,161 |
+| photographs of JPEG | 9 | 21,856,137 | 21,856,137 | 21,856,137 | 21,856,137 |
+| short sounds | 157 | 9,424,495 | 9,178,307 | 8,126,115 | 7,884,835 |
+| a recording, WAV and MP3 | 2 | 31,608,053 | 31,608,053 | 18,876,233 | 18,876,233 |
+| pictures and videos of the tests | 40 | 299,769 | 296,417 | 152,260 | 150,654 |
+
+The times in milliseconds, version 1 / version 2, before the
+compaction. The last three are medians of 400; a file that is opened is
+summed and read, and a read is of 64 KiB, or of less from a smaller
+file, at any place of the largest file:
+
+| files | written | `check` | every file summed | a file opened | a read | opened and searched |
+|---|---|---|---|---|---|---|
+| texts in Portuguese | 50.1 / 61.6 | 12.4 / 12.2 | 0.0 / 0.1 | 0.001 / 0.006 | 0.000 / 0.000 | 1.176 / 1.201 |
+| sources and pages of this repository | 51.1 / 72.9 | 16.1 / 14.5 | 1.5 / 3.8 | 0.004 / 0.019 | 0.001 / 0.001 | 1.281 / 1.258 |
+| `/usr/share/doc` | 198.5 / 519.2 | 17.4 / 75.0 | 46.2 / 105.7 | 0.002 / 0.012 | 0.001 / 0.074 | 3.415 / 2.751 |
+| PDF and Office files | 54.3 / 61.7 | 11.9 / 12.2 | 0.5 / 0.8 | 0.001 / 0.008 | 0.001 / 0.001 | 1.130 / 1.210 |
+| photographs of JPEG | 72.1 / 85.8 | 15.6 / 13.7 | 11.2 / 10.1 | 0.731 / 0.730 | 0.002 / 0.002 | 1.197 / 1.205 |
+| short sounds | 62.0 / 92.7 | 13.4 / 16.9 | 4.4 / 7.9 | 0.014 / 0.034 | 0.001 / 0.194 | 1.303 / 1.298 |
+| a recording, WAV and MP3 | 74.8 / 232.7 | 14.2 / 42.5 | 14.9 / 42.1 | 1.302 / 2.166 | 0.002 / 0.258 | 1.175 / 1.207 |
+| pictures and videos of the tests | 56.9 / 60.1 | 12.8 / 12.8 | 0.1 / 0.4 | 0.002 / 0.011 | 0.001 / 0.001 | 1.191 / 1.156 |
+
+- The sources of this repository are stored in a third of their bytes,
+  the files of `/usr/share/doc` in a fourth, and in a fifth once equal
+  ones are one block. Photographs are stored as they are.
+- A search reads no original, and a test counts that it decodes none
+  (`tests/index_compressed.rs`).
+- What costs more is the writing, `check` and the reading of an
+  original.
+- A compaction writes the new file beside the old one, in either
+  version, so the disk holds both until it ends.
+- No real index of a person's documents was measured: what one saves
+  depends on what is in it, and its vectors and the texts of its
+  records are not compressed.
+
 ## What they say
 
 **The target.** The target that was proposed, and still waits for
