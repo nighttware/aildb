@@ -30,8 +30,13 @@ pub struct Query<'a> {
     /// In a segment that has groups, score only this many of them, the
     /// nearest. The result may then miss records.
     pub probes: Option<usize>,
-    /// As `probes`, with the number that the table of each segment has
-    /// for this share of the nearest records.
+    /// The share of the nearest records that is asked for, above 0 and
+    /// at most 1. In a segment that has groups, as many are scored
+    /// first as its table has for this share, and then those that may
+    /// still hold one of the nearest by what was found
+    /// (`docs/format.md`, "What a search may leave out"). The result may
+    /// miss records, also with 1. With neither this nor `probes` the
+    /// search is exact.
     pub recall: Option<f32>,
     /// On how many threads the records are scored; 0 is as many as
     /// the machine has processors. The result does not depend on it.
