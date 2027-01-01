@@ -28,7 +28,8 @@ A reader takes no lock and is never kept out.
 `build`, `compact` and the first `index` write a file that is new:
 
 1. The whole file, its header, its segments and its root, is written
-   to `<index>.tmp.<process>.<number>`, a file that was not there.
+   to `.aildb-new.<process>.<number>` in the directory of the index, a
+   file that was not there.
 2. That file is synced.
 3. It is renamed to `<index>`, which replaces what was there in one
    step.
@@ -40,26 +41,33 @@ removes, and a writer that fails removes it itself. If step 2 fails, nothing is 
 the status is 4. If step 4 fails, the new file has the name and the
 system did not confirm that the rename is on the disk: the status is 6.
 
-Whatever has a name beside the index already is of someone else, as
-the index `report.tmp` is beside the index `report`: a writer makes
-each of its files with a name that none has, and opens no other. The
-next writer knows what a killed one left by the lock file, which has
-the line `aildb writes .tmp.<process>.<number>` while a new file is
-written and is empty otherwise. It removes the file of that name and
-no other. A lock file with anything else in it, as `Cargo.lock` is for
-an index named `Cargo`, is locked and stays as it is; what a killed
-writer of that index leaves then stays too. So does `<index>.tmp`,
-which an aildb before 0.5.0 left when it was killed: it can be removed
-when no writer runs.
+Whatever has a name beside the index already is of someone else: a
+writer makes each of its files with a name that none has, and opens no
+other. The name is not that of the index with more after it, which a
+system may find too long.
+
+The next writer knows what a killed one left by the lock file, which
+has one line while a new file is written and is empty otherwise:
+
+```
+aildb writes .aildb-new.<process>.<number> <file>.<time>
+```
+
+The last two are, in hexadecimal, the number that the file system gave
+the file and when it was made, in nanoseconds since 1970. The next
+writer removes the file of that name if it has both, and not one that
+someone put there since. Where the system does not say when a file was
+made the line is not written, and what a killed writer leaves stays. So
+it does where the lock file has anything but such a line, as
+`Cargo.lock` has for an index named `Cargo`: that file is locked and is
+never written. And so does `<index>.tmp`, which an aildb before 0.5.0
+left. Each can be removed when no writer runs.
 
 A writer of a new file keeps beside it, while it writes, what it
 would otherwise hold in memory for each record: for a segment with
-groups the files `<index>.tmp.of` and `<index>.tmp.order`, two
-numbers for each record, and for `build` the files
-`<index>.tmp.records`, `<index>.tmp.data`, `<index>.tmp.ends` and
-`<index>.tmp.vectors`, what it read of the records
-([usage.md](usage.md#build)), each with `.<process>.<number>` after
-its name. They are made after the lock is taken, they
+groups two numbers for each record, in two files, and for `build` what
+it read of the records ([usage.md](usage.md#build)), in four. Their
+names are as that of the new file. They are made after the lock is taken, they
 are mapped, they are no part of the index and they are not synced. The
 system removes them when the writer ends, also when it is killed: on
 Linux and macOS such a file loses its name as soon as it is made, and

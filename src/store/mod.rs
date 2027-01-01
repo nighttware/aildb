@@ -2,6 +2,7 @@
 //! by one writer at a time, written again by a compaction.
 
 pub mod compact;
+pub mod identity;
 pub mod reader;
 pub mod scratch;
 pub mod writer;

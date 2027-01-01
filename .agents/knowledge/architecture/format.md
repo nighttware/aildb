@@ -77,12 +77,14 @@ was chosen on 2026-12-06 and waits for review.
   and `aildb index -r` lets an index have any name: one at
   `report.tmp` was lost when `report` was made. Each file is now made
   by a name that is free. What a killed writer left is known by the
-  lock file, which names the new file of its holder, and not by the
-  look of a name; the files of the numbers have no name, or are
-  deleted as they are closed, so none is left. A lock file with other
-  words in it is someone's and is not written. Rejected: to refuse an
-  output that ends with `.tmp`, which leaves every other file of that
-  name to be lost. Waits for review.
+  lock file, which has the name of the new file, its number in the file
+  system and when it was made: a name alone may be another file by
+  then, and a number is given again. The files of the numbers have no
+  name, or are deleted as they are closed, so none is left. A lock file
+  that is not such a line to the letter is someone's and is not
+  written. Rejected: to refuse an output that ends with `.tmp`, which
+  leaves every other file of that name to be lost; and a name made of
+  that of the index, which took from how long that one may be. Waits for review.
 - **A lock that is dropped is given back, not only closed**
   (2026-12-15). The lock of a writer is a type of its own,
   `store::writer::Lock`, whose end unlocks the file before it closes

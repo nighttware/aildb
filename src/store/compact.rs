@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::reader::Index;
-use super::writer::{Items, Ordered, Part, Parts, Runs, Sink, Writer, beside, lock};
+use super::writer::{Items, Ordered, Part, Parts, Runs, Sink, Writer, lock};
 use crate::error::Result;
 use crate::format::record::{encode_keys, keys_of, rekey};
 use crate::format::rows::Rows;
@@ -144,7 +144,7 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
             index.header().dimension as usize,
             default_count(n),
             index.header().measure,
-            Some(&beside(path, ".tmp")),
+            Some(path),
         )?),
         false => None,
     };

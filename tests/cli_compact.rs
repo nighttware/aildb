@@ -213,7 +213,7 @@ fn what_lies_beside_an_index_stays() {
         b"{\"name\":\"x\",\"vector\":[1,0]}\n{\"name\":\"y\",\"vector\":[0,1]}\n",
     );
     let path = dir.path().join("i");
-    let build = || {
+    let build = |path: &std::path::Path| {
         let r = aildb(&[
             "build".as_ref(),
             path.as_os_str(),
@@ -224,12 +224,17 @@ fn what_lies_beside_an_index_stays() {
         ]);
         assert_eq!(r.code, Some(0), "{}", r.err);
     };
-    build();
-    build();
+    build(&path);
+    build(&path);
     assert_eq!(on("compact", &path).code, Some(0));
+    // a name to which the system lets no more be added than `.lock`
+    let long = dir.path().join("n".repeat(250));
+    build(&long);
+    build(&long);
+    assert_eq!(on("compact", &long).code, Some(0));
     for name in beside {
         let file = dir.path().join(format!("i.{name}"));
         assert_eq!(std::fs::read(&file).unwrap(), m.bytes, "{name}");
     }
-    assert_eq!(common::temporary(dir.path()).len(), beside.len());
+    assert!(common::temporary(dir.path()).is_empty());
 }

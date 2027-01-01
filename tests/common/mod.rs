@@ -90,7 +90,7 @@ pub fn temporary(dir: &Path) -> Vec<String> {
     let mut all: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.contains(".tmp"))
+        .filter(|name| name.starts_with(".aildb-new."))
         .collect();
     all.sort();
     all

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
+use crate::store::writer::names_new;
 
 /// The file of the index of a directory.
 pub const INDEX: &str = ".aildb";
@@ -12,9 +13,7 @@ pub const INDEX: &str = ".aildb";
 /// Whether the file is that of the index or one that a writer makes
 /// beside it.
 fn beside(path: &str) -> bool {
-    path.strip_prefix(INDEX).is_some_and(|rest| {
-        ["", ".lock", ".tmp"].contains(&rest) || rest.starts_with(".tmp.") && !rest.contains('/')
-    })
+    [INDEX, ".aildb.lock", ".aildb.tmp"].contains(&path) || names_new(path)
 }
 
 /// A file of the directory.

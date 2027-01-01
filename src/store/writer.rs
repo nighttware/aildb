@@ -7,6 +7,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use super::identity::Identity;
 use super::reader::Index;
 use super::scratch::Numbers;
 use crate::error::{Error, Result};
@@ -26,14 +27,29 @@ pub fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// A file `<base>.<process>.<number>` that was not there, made with
-/// `how`: what has a name already is another's, and is not opened.
-pub(super) fn exclusive(base: &Path, how: &mut OpenOptions) -> Result<(PathBuf, File)> {
+/// How the name of a file begins that a writer makes beside an index.
+/// It is not the name of the index with more after it, which a system
+/// may find too long.
+const NEW: &str = ".aildb-new";
+
+/// Whether `name` is one that a writer gives to such a file.
+pub fn names_new(name: &str) -> bool {
+    let number = |n: &str| n.parse::<u32>().is_ok_and(|v| v.to_string() == n);
+    name.strip_prefix(NEW)
+        .and_then(|rest| rest.strip_prefix('.')?.split_once('.'))
+        .is_some_and(|(process, n)| number(process) && number(n))
+}
+
+/// A file `.aildb-new.<process>.<number>` in the directory of `index`
+/// that was not there, made with `how`: what has a name already is
+/// another's, and is not opened.
+pub(super) fn exclusive(index: &Path, how: &mut OpenOptions) -> Result<(PathBuf, String, File)> {
     let mut n = 0u32;
     loop {
-        let path = beside(base, &format!(".{}.{n}", std::process::id()));
+        let name = format!("{NEW}.{}.{n}", std::process::id());
+        let path = index.with_file_name(&name);
         match how.create_new(true).open(&path) {
-            Ok(file) => return Ok((path, file)),
+            Ok(file) => return Ok((path, name, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
             Err(e) => return Err(Error::io(format!("cannot create {}", path.display()), e)),
         }
@@ -45,60 +61,69 @@ pub(super) fn exclusive(base: &Path, how: &mut OpenOptions) -> Result<(PathBuf, 
 /// removes what a writer that was killed left, and nothing else.
 pub struct Lock(File);
 
-/// What the lock file begins with when it names a new file, which
-/// `<index>` and the rest of the line name. A lock file that begins
-/// otherwise is the file of someone else, and is never written.
-const WRITES: &str = "aildb writes ";
+/// What a lock file says.
+enum Said {
+    Nothing,
+    /// The name of the new file, and which file it is.
+    Writes(String, Identity),
+    /// It is the file of someone else, and is never written.
+    Other,
+}
 
 impl Lock {
-    /// What the lock file says after `WRITES`; an empty text for an
-    /// empty file, and nothing for the file of someone else.
-    fn says(&mut self) -> Option<String> {
-        let mut said = Vec::new();
-        self.0.seek(SeekFrom::Start(0)).ok()?;
-        (&self.0).take(256).read_to_end(&mut said).ok()?;
-        let said = String::from_utf8(said).ok()?;
-        match said.is_empty() {
-            true => Some(said),
-            false => Some(said.strip_prefix(WRITES)?.trim_end().to_string()),
+    fn says(&mut self) -> Said {
+        let mut text = String::new();
+        let read = self.0.seek(SeekFrom::Start(0)).and_then(|_| {
+            // more than any line of a writer has
+            (&self.0).take(1024).read_to_string(&mut text)
+        });
+        if read.is_err() {
+            return Said::Other;
         }
+        if text.is_empty() {
+            return Said::Nothing;
+        }
+        let parts = || {
+            let (name, file) = text.strip_prefix("aildb writes ")?.split_once(' ')?;
+            let file = Identity::parse(file.strip_suffix('\n')?)?;
+            // the whole of it is what a writer writes, to the letter
+            (names_new(name) && line(name, &file) == text).then(|| (name.to_string(), file))
+        };
+        parts().map_or(Said::Other, |(name, file)| Said::Writes(name, file))
     }
 
-    /// Has the lock file say that the new file is `<index><suffix>`,
-    /// or that there is none. A file that cannot be written says
-    /// nothing, and what a killed writer leaves then stays.
-    fn say(&mut self, suffix: Option<&str>) {
-        if self.says().is_none() {
+    /// Has the lock file say that the new file is `name`, or that there
+    /// is none. Where it cannot be written, or the system does not say
+    /// which file the new one is, what a killed writer leaves stays.
+    fn say(&mut self, new: Option<(&str, &File)>) {
+        if matches!(self.says(), Said::Other) {
             return;
         }
         let _ = self.0.set_len(0);
-        if let Some(suffix) = suffix {
+        if let Some((name, file)) = new
+            && let Some(file) = Identity::of(file)
+        {
             let _ = self.0.seek(SeekFrom::Start(0));
-            let _ = self.0.write_all(format!("{WRITES}{suffix}\n").as_bytes());
+            let _ = self.0.write_all(line(name, &file).as_bytes());
         }
     }
 
-    /// Removes the new file of a writer of `path` that was killed.
-    fn clear(&mut self, path: &Path) {
-        let Some(suffix) = self.says().filter(|s| !s.is_empty()) else {
-            return;
-        };
-        let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-        let ours = suffix
-            .strip_prefix(NEW)
-            .and_then(|s| s.strip_prefix('.'))
-            .and_then(|s| s.split_once('.'))
-            .is_some_and(|(process, n)| number(process) && number(n));
-        if ours {
-            let _ = std::fs::remove_file(beside(path, &suffix));
+    /// Removes the new file of a writer of `index` that was killed,
+    /// unless another has its name by now.
+    fn clear(&mut self, index: &Path) {
+        if let Said::Writes(name, file) = self.says() {
+            let left = index.with_file_name(name);
+            if Identity::at(&left) == Some(file) {
+                let _ = std::fs::remove_file(left);
+            }
+            self.say(None);
         }
-        self.say(None);
     }
 }
 
-/// What a new file has after the name of its index, before its two
-/// numbers.
-const NEW: &str = ".tmp";
+fn line(name: &str, file: &Identity) -> String {
+    format!("aildb writes {name} {}\n", file.as_str())
+}
 
 impl Drop for Lock {
     fn drop(&mut self) {
@@ -321,10 +346,8 @@ impl Writer {
     /// `lock`, to write files of its own beside the index before the
     /// header was known.
     pub fn create_held(path: &Path, header: Header, mut lock: Lock) -> Result<Writer> {
-        let (target, file) = exclusive(&beside(path, NEW), OpenOptions::new().write(true))?;
-        let base = path.as_os_str().len();
-        let suffix = target.as_os_str().as_encoded_bytes().get(base..);
-        lock.say(suffix.and_then(|s| std::str::from_utf8(s).ok()));
+        let (target, name, file) = exclusive(path, OpenOptions::new().write(true))?;
+        lock.say(Some((&name, &file)));
         let bytes = header.encode();
         // dropped, it takes the file away
         let mut writer = Writer {
@@ -832,6 +855,12 @@ impl Writer {
         // the name: what was there stays
         synced.map_err(|e| self.write_error(e))?;
         crate::hook::stop("file-synced");
+        if !self.is_target() {
+            return Err(Error::io(
+                format!("cannot rename {}", self.target.display()),
+                std::io::Error::other("another file has that name now"),
+            ));
+        }
         std::fs::rename(&self.target, &self.path).map_err(|e| {
             Error::io(
                 format!(
@@ -859,6 +888,13 @@ impl Writer {
         })
     }
 
+    /// Whether the new file still has the name it was made by.
+    fn is_target(&self) -> bool {
+        let this = self.file.try_clone().and_then(same_file::Handle::from_file);
+        let named = same_file::Handle::from_path(&self.target);
+        matches!((this, named), (Ok(a), Ok(b)) if a == b)
+    }
+
     /// The root that was written is of the index, which is `end`
     /// bytes: the marks that were taken are of what is published now.
     fn published(&mut self, root: Root, end: u64) {
@@ -875,7 +911,9 @@ impl Drop for Writer {
         // a new file that was not published is taken away; what an
         // append left is cut by the next writer
         if self.new {
-            let _ = std::fs::remove_file(&self.target);
+            if self.is_target() {
+                let _ = std::fs::remove_file(&self.target);
+            }
             if let Some(lock) = &mut self.lock {
                 lock.say(None);
             }

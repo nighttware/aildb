@@ -7,7 +7,7 @@
 mod common;
 
 use aildb::store::Index;
-use common::{Maker, aildb_env, on, write};
+use common::{Maker, aildb_env, on};
 
 #[test]
 fn killed_at_each_point() {
@@ -45,14 +45,14 @@ fn killed_at_each_point() {
         let left = common::temporary(dir.path());
         assert_eq!(left.len(), usize::from(!published), "{point}: {left:?}");
         // a file of the user that has nearly its name stays
-        let mine = dir.path().join("i.tmp.1.x");
+        let mine = dir.path().join(".aildb-new.1.x");
         std::fs::write(&mine, b"mine").unwrap();
         // the lock went with the process, and what it left is no
         // hindrance
         let again = on("compact", &path);
         assert_eq!(again.code, Some(0), "{point}: {}", again.err);
         assert_eq!(Index::open(&path).unwrap().verify().unwrap().removed, 0);
-        assert_eq!(common::temporary(dir.path()), ["i.tmp.1.x"], "{point}");
+        assert_eq!(common::temporary(dir.path()), [".aildb-new.1.x"], "{point}");
         assert_eq!(std::fs::read(dir.path().join("i.lock")).unwrap(), b"");
     }
 }
@@ -76,11 +76,58 @@ fn a_lock_file_of_someone_else_stays() {
     assert_eq!(on("compact", &path).code, Some(0));
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), "version = 4\n");
 
-    // and one that names what no writer makes removes nothing
-    let other = write(dir.path(), "i.tmp.notes", b"mine");
-    std::fs::write(&lock, "aildb writes .tmp.notes\n").unwrap();
-    assert_eq!(on("compact", &path).code, Some(0));
-    assert_eq!(std::fs::read(&other).unwrap(), b"mine");
+    // and one that only begins as that of a writer does, or has more
+    let whole = "aildb writes .aildb-new.1.0 5.5\n";
+    for said in [
+        "aildb writes notes\n".to_string(),
+        "aildb writes notes 5.5\n".to_string(),
+        "aildb writes .aildb-new.1.0\n".to_string(),
+        "aildb writes .aildb-new.1.0 5.5".to_string(),
+        "aildb writes .aildb-new.01.0 5.5\n".to_string(),
+        "aildb writes ../.aildb-new.1.0 5.5\n".to_string(),
+        format!("{whole}and a line\n"),
+        format!("{whole}{whole}"),
+    ] {
+        std::fs::write(&lock, &said).unwrap();
+        let r = aildb_env(
+            &["compact".as_ref(), path.as_os_str()],
+            &[("AILDB_STOP", "file-synced")],
+        );
+        assert_ne!(r.code, Some(0));
+        assert_eq!(on("compact", &path).code, Some(0));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), said);
+    }
+}
+
+/// A file that someone put by the name of the new one of a killed
+/// writer, or wrote there when that one was gone, is theirs.
+#[test]
+fn what_has_the_name_of_an_orphan_by_now_stays() {
+    for moved in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = Maker::new();
+        m.segment("a", 2, false).root();
+        let path = m.write(dir.path(), "i");
+        let r = aildb_env(
+            &["compact".as_ref(), path.as_os_str()],
+            &[("AILDB_STOP", "file-synced")],
+        );
+        assert_ne!(r.code, Some(0));
+        let left = common::temporary(dir.path());
+        let [left] = &left[..] else {
+            panic!("{left:?}")
+        };
+        let left = dir.path().join(left);
+        match moved {
+            true => std::fs::rename(&left, dir.path().join("aside")).unwrap(),
+            false => std::fs::remove_file(&left).unwrap(),
+        }
+        std::fs::write(&left, &m.bytes).unwrap();
+        assert_eq!(on("compact", &path).code, Some(0));
+        assert_eq!(std::fs::read(&left).unwrap(), m.bytes, "{moved}");
+        assert_eq!(dir.path().join("aside").exists(), moved);
+        assert_eq!(std::fs::read(dir.path().join("i.lock")).unwrap(), b"");
+    }
 }
 
 #[test]

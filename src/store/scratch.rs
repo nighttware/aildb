@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use memmap2::{Mmap, MmapMut};
 
-use super::writer::{beside, exclusive};
+use super::writer::exclusive;
 use crate::error::{Error, Result};
 
 /// A file that the system removes when this is dropped, or when the
@@ -19,9 +19,8 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// A file `<at>.<tag>.<process>.<number>` that was not there.
-    pub fn create(at: &Path, tag: &str) -> Result<Scratch> {
-        let base = beside(at, &format!(".{tag}"));
+    /// A file beside `index` that was not there.
+    pub fn create(index: &Path) -> Result<Scratch> {
         let mut how = OpenOptions::new();
         how.read(true).write(true);
         #[cfg(windows)]
@@ -31,7 +30,7 @@ impl Scratch {
             // FILE_FLAG_DELETE_ON_CLOSE, which needs the last of them
             how.access_mode(0xC001_0000).custom_flags(0x0400_0000);
         }
-        let (path, file) = exclusive(&base, &mut how)?;
+        let (path, _, file) = exclusive(index, &mut how)?;
         // the file has no name from here on, and its bytes are there
         // for as long as it is open or mapped
         #[cfg(unix)]
@@ -117,9 +116,9 @@ pub enum Numbers {
 impl Numbers {
     /// `len` numbers, all 0: in a scratch file if `beside`
     /// names one, in memory otherwise.
-    pub fn new(len: usize, beside: Option<&Path>, tag: &str) -> Result<Numbers> {
+    pub fn new(len: usize, beside: Option<&Path>) -> Result<Numbers> {
         match beside {
-            Some(path) => Scratch::create(path, tag)?.numbers(len),
+            Some(path) => Scratch::create(path)?.numbers(len),
             None => Ok(Numbers::Held(vec![0; len])),
         }
     }
