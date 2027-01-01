@@ -6,10 +6,16 @@ use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
 
-/// The file of the index of a directory, and the two that a writer
-/// makes beside it.
+/// The file of the index of a directory.
 pub const INDEX: &str = ".aildb";
-const BESIDE: [&str; 3] = [".aildb", ".aildb.lock", ".aildb.tmp"];
+
+/// Whether the file is that of the index or one that a writer makes
+/// beside it.
+fn beside(path: &str) -> bool {
+    path.strip_prefix(INDEX).is_some_and(|rest| {
+        ["", ".lock", ".tmp"].contains(&rest) || rest.starts_with(".tmp.") && !rest.contains('/')
+    })
+}
 
 /// A file of the directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +58,7 @@ pub fn list(dir: &Path) -> Result<Listed> {
             passed_over += 1;
             continue;
         };
-        if BESIDE.contains(&path.as_str()) {
+        if beside(&path) {
             continue;
         }
         // the file itself and every directory on the way to it: none

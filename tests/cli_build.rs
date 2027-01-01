@@ -221,7 +221,7 @@ fn inputs_that_are_refused() {
         assert_eq!(r.out, "");
         // the name has what it had, and nothing is left beside it
         assert_eq!(std::fs::read(&old).unwrap(), b"what was there");
-        assert!(!dir.path().join("i.tmp").exists());
+        assert!(common::temporary(dir.path()).is_empty());
     }
 }
 

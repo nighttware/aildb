@@ -84,6 +84,18 @@ pub fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+/// The names in `dir` of the files that a writer makes beside an
+/// index while it writes, in their order.
+pub fn temporary(dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains(".tmp"))
+        .collect();
+    all.sort();
+    all
+}
+
 /// What a run of the executable printed and how it ended.
 pub struct Ran {
     pub code: Option<i32>,

@@ -1,6 +1,8 @@
 //! The writer of a file: what a publication makes the index, what is
 //! left when there is none, and the lock.
 
+mod common;
+
 use std::path::Path;
 
 use aildb::error::Error;
@@ -62,7 +64,7 @@ fn create_then_append() {
     assert!(!path.exists());
     w.publish().unwrap();
     drop(w);
-    assert!(!dir.path().join("i.aildb.tmp").exists());
+    assert!(common::temporary(dir.path()).is_empty());
     assert_eq!(names(&path), ["a0", "a1", "a2"]);
     let first = std::fs::read(&path).unwrap();
 
@@ -124,7 +126,7 @@ fn a_writer_that_does_not_publish_changes_nothing() {
     add(&mut w, "a", 3);
     drop(w);
     assert!(!path.exists());
-    assert!(!dir.path().join("i.tmp").exists());
+    assert!(common::temporary(dir.path()).is_empty());
 
     let mut w = Writer::create(&path, header()).unwrap();
     add(&mut w, "a", 3);
@@ -306,7 +308,7 @@ fn a_writer_publishes_more_than_once() {
     let first = w.publish().unwrap();
     // the file has its name, and the writer still has the lock
     assert_eq!(names(&path), ["a0", "a1"]);
-    assert!(!dir.path().join("i.aildb.tmp").exists());
+    assert!(common::temporary(dir.path()).is_empty());
     assert!(matches!(Writer::append(&path), Err(Error::Busy(_))));
     add(&mut w, "b", 1);
     w.remove(0, 0, 1).unwrap();

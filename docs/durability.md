@@ -28,17 +28,29 @@ A reader takes no lock and is never kept out.
 `build`, `compact` and the first `index` write a file that is new:
 
 1. The whole file, its header, its segments and its root, is written
-   to `<index>.tmp`.
-2. `<index>.tmp` is synced.
+   to `<index>.tmp.<process>.<number>`, a file that was not there.
+2. That file is synced.
 3. It is renamed to `<index>`, which replaces what was there in one
    step.
 4. The directory is synced.
 
 Until step 3 the name has what it had, or nothing. A writer that ends
-before it leaves `<index>.tmp`, which the next one writes anew, and a
-writer that fails removes it. If step 2 fails, nothing is renamed and
+before it leaves the new file, which the next writer of the index
+removes, and a writer that fails removes it itself. If step 2 fails, nothing is renamed and
 the status is 4. If step 4 fails, the new file has the name and the
 system did not confirm that the rename is on the disk: the status is 6.
+
+Whatever has a name beside the index already is of someone else, as
+the index `report.tmp` is beside the index `report`: a writer makes
+each of its files with a name that none has, and opens no other. The
+next writer knows what a killed one left by the lock file, which has
+the line `aildb writes .tmp.<process>.<number>` while a new file is
+written and is empty otherwise. It removes the file of that name and
+no other. A lock file with anything else in it, as `Cargo.lock` is for
+an index named `Cargo`, is locked and stays as it is; what a killed
+writer of that index leaves then stays too. So does `<index>.tmp`,
+which an aildb before 0.5.0 left when it was killed: it can be removed
+when no writer runs.
 
 A writer of a new file keeps beside it, while it writes, what it
 would otherwise hold in memory for each record: for a segment with
@@ -46,11 +58,12 @@ groups the files `<index>.tmp.of` and `<index>.tmp.order`, two
 numbers for each record, and for `build` the files
 `<index>.tmp.records`, `<index>.tmp.data`, `<index>.tmp.ends` and
 `<index>.tmp.vectors`, what it read of the records
-([usage.md](usage.md#build)). They are made after the lock is taken, they
-are mapped, they are no part of the index and they are not synced. A
-writer that ends removes them, also when it fails. One that is killed
-leaves them, and the next writer that needs one writes it anew; they
-can be removed when no writer runs.
+([usage.md](usage.md#build)), each with `.<process>.<number>` after
+its name. They are made after the lock is taken, they
+are mapped, they are no part of the index and they are not synced. The
+system removes them when the writer ends, also when it is killed: on
+Linux and macOS such a file loses its name as soon as it is made, and
+on Windows it is opened as one that is deleted when it is closed.
 
 ## An append
 

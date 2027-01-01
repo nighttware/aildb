@@ -242,9 +242,10 @@ fn units(map: memmap2::Mmap, width: usize, beside: &Path) -> Result<Held> {
 ///
 /// Nothing of a record stays in memory: as the records are read, the
 /// name and the fields of each, its data and its vector are written
-/// to files beside the index, `<out>.tmp.records`, `.data`, `.ends`
-/// and `.vectors`, which are mapped when the index is written from
-/// them and removed when the build ends
+/// to scratch files beside the index, `<out>.tmp.records`, `.data`,
+/// `.ends` and `.vectors` with two numbers after each, which are
+/// mapped when the index is written from them and gone when the build
+/// ends
 /// (`docs/durability.md`, "A new file"). What is held is the keys of
 /// the records and, with groups, their means.
 pub fn build(out: &Path, input: &Input) -> Result<Built> {

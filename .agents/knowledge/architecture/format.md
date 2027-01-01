@@ -72,6 +72,17 @@ was chosen on 2026-12-06 and waits for review.
   nothing needs while a mapping is read in any order. A compaction
   takes the lock before it reads, where it took it when it wrote: an
   append between the two was lost. Waits for review.
+- **A writer opens no file that it did not make** (2027-01-01). The
+  new file was `<index>.tmp`, cut and written anew whatever it was,
+  and `aildb index -r` lets an index have any name: one at
+  `report.tmp` was lost when `report` was made. Each file is now made
+  by a name that is free. What a killed writer left is known by the
+  lock file, which names the new file of its holder, and not by the
+  look of a name; the files of the numbers have no name, or are
+  deleted as they are closed, so none is left. A lock file with other
+  words in it is someone's and is not written. Rejected: to refuse an
+  output that ends with `.tmp`, which leaves every other file of that
+  name to be lost. Waits for review.
 - **A lock that is dropped is given back, not only closed**
   (2026-12-15). The lock of a writer is a type of its own,
   `store::writer::Lock`, whose end unlocks the file before it closes

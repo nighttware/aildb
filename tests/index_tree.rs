@@ -51,6 +51,8 @@ fn every_file_of_a_directory_that_git_does_not_know() {
     put(&dir, ".aildb", "");
     put(&dir, ".aildb.lock", "");
     put(&dir, ".aildb.tmp", "");
+    put(&dir, ".aildb.tmp.12.0", "");
+    put(&dir, ".aildb.tmp.of.12.0", "");
     put(&dir, ".git/config", "");
     put(
         &dir,

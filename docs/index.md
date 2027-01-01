@@ -12,8 +12,8 @@ in words.
 The index is one file, `DIRECTORY/.aildb`, a file of
 [format.md](format.md) with the measure `cosine`. Beside it a writer
 leaves `.aildb.lock`, the lock of its writers
-([durability.md](durability.md)), and has `.aildb.tmp` while it writes
-a new file. None of the three is a file that is indexed. There is no
+([durability.md](durability.md)), and has `.aildb.tmp.<process>.<number>`
+while it writes a new file. None of the three is a file that is indexed. There is no
 other file and no directory of the index: the configuration and the
 list of the files that were indexed are sections of the root of the
 file, and the bytes of the files are in it

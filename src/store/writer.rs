@@ -26,8 +26,79 @@ pub fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The lock of the writers of an index, held until it is dropped.
+/// A file `<base>.<process>.<number>` that was not there, made with
+/// `how`: what has a name already is another's, and is not opened.
+pub(super) fn exclusive(base: &Path, how: &mut OpenOptions) -> Result<(PathBuf, File)> {
+    let mut n = 0u32;
+    loop {
+        let path = beside(base, &format!(".{}.{n}", std::process::id()));
+        match how.create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(Error::io(format!("cannot create {}", path.display()), e)),
+        }
+    }
+}
+
+/// The lock of the writers of an index, held until it is dropped. The
+/// file says what new file its holder writes, so that the next one
+/// removes what a writer that was killed left, and nothing else.
 pub struct Lock(File);
+
+/// What the lock file begins with when it names a new file, which
+/// `<index>` and the rest of the line name. A lock file that begins
+/// otherwise is the file of someone else, and is never written.
+const WRITES: &str = "aildb writes ";
+
+impl Lock {
+    /// What the lock file says after `WRITES`; an empty text for an
+    /// empty file, and nothing for the file of someone else.
+    fn says(&mut self) -> Option<String> {
+        let mut said = Vec::new();
+        self.0.seek(SeekFrom::Start(0)).ok()?;
+        (&self.0).take(256).read_to_end(&mut said).ok()?;
+        let said = String::from_utf8(said).ok()?;
+        match said.is_empty() {
+            true => Some(said),
+            false => Some(said.strip_prefix(WRITES)?.trim_end().to_string()),
+        }
+    }
+
+    /// Has the lock file say that the new file is `<index><suffix>`,
+    /// or that there is none. A file that cannot be written says
+    /// nothing, and what a killed writer leaves then stays.
+    fn say(&mut self, suffix: Option<&str>) {
+        if self.says().is_none() {
+            return;
+        }
+        let _ = self.0.set_len(0);
+        if let Some(suffix) = suffix {
+            let _ = self.0.seek(SeekFrom::Start(0));
+            let _ = self.0.write_all(format!("{WRITES}{suffix}\n").as_bytes());
+        }
+    }
+
+    /// Removes the new file of a writer of `path` that was killed.
+    fn clear(&mut self, path: &Path) {
+        let Some(suffix) = self.says().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        let ours = suffix
+            .strip_prefix(NEW)
+            .and_then(|s| s.strip_prefix('.'))
+            .and_then(|s| s.split_once('.'))
+            .is_some_and(|(process, n)| number(process) && number(n));
+        if ours {
+            let _ = std::fs::remove_file(beside(path, &suffix));
+        }
+        self.say(None);
+    }
+}
+
+/// What a new file has after the name of its index, before its two
+/// numbers.
+const NEW: &str = ".tmp";
 
 impl Drop for Lock {
     fn drop(&mut self) {
@@ -47,11 +118,16 @@ pub fn lock(path: &Path) -> Result<Lock> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
+        .read(true)
         .write(true)
         .open(&name)
         .map_err(|e| Error::io(format!("cannot open {}", name.display()), e))?;
     match file.try_lock() {
-        Ok(()) => Ok(Lock(file)),
+        Ok(()) => {
+            let mut lock = Lock(file);
+            lock.clear(path);
+            Ok(lock)
+        }
         Err(TryLockError::WouldBlock) => Err(Error::Busy(format!(
             "another process is writing {}",
             path.display()
@@ -244,14 +320,14 @@ impl Writer {
     /// `create`, for whoever took the lock of `path` already, with
     /// `lock`, to write files of its own beside the index before the
     /// header was known.
-    pub fn create_held(path: &Path, header: Header, lock: Lock) -> Result<Writer> {
-        let target = beside(path, ".tmp");
-        let mut file = File::create(&target)
-            .map_err(|e| Error::io(format!("cannot create {}", target.display()), e))?;
+    pub fn create_held(path: &Path, header: Header, mut lock: Lock) -> Result<Writer> {
+        let (target, file) = exclusive(&beside(path, NEW), OpenOptions::new().write(true))?;
+        let base = path.as_os_str().len();
+        let suffix = target.as_os_str().as_encoded_bytes().get(base..);
+        lock.say(suffix.and_then(|s| std::str::from_utf8(s).ok()));
         let bytes = header.encode();
-        file.write_all(&bytes)
-            .map_err(|e| Error::io(format!("cannot write {}", target.display()), e))?;
-        Ok(Writer {
+        // dropped, it takes the file away
+        let mut writer = Writer {
             path: path.to_path_buf(),
             target,
             file,
@@ -267,7 +343,10 @@ impl Writer {
             attachments: BTreeMap::new(),
             undo: Vec::new(),
             lock: Some(lock),
-        })
+        };
+        let written = writer.file.write_all(&bytes);
+        written.map_err(|e| writer.write_error(e))?;
+        Ok(writer)
     }
 
     /// A writer that appends to the file at `path`. What the file has
@@ -768,6 +847,9 @@ impl Writer {
         self.published(root, len);
         self.new = false;
         self.target = self.path.clone();
+        if let Some(lock) = &mut self.lock {
+            lock.say(None);
+        }
         crate::hook::stop("renamed");
         sync_directory(&self.path).map(|()| len).map_err(|e| {
             Error::Unconfirmed(
@@ -794,6 +876,9 @@ impl Drop for Writer {
         // append left is cut by the next writer
         if self.new {
             let _ = std::fs::remove_file(&self.target);
+            if let Some(lock) = &mut self.lock {
+                lock.say(None);
+            }
         }
     }
 }

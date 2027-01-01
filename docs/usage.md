@@ -73,8 +73,9 @@ groups. As it reads the records it writes the name and the fields of
 each, its data and the vector it gives to files beside the index,
 `FILE.tmp.records`, `FILE.tmp.data`, `FILE.tmp.ends` and
 `FILE.tmp.vectors`, and with `-g` two numbers for each record to
-`FILE.tmp.of` and `FILE.tmp.order`; the index is written from them
-and they are removed. A file of vectors is read where it is. For
+`FILE.tmp.of` and `FILE.tmp.order`, each name with two numbers after
+it ([durability.md](durability.md#a-new-file)); the index is written
+from them and they are gone when the build ends. A file of vectors is read where it is. For
 `cosine` each of its vectors is divided by its length as it is
 written to the index; with `-g`, which reads the vectors in the order
 of their groups, they are copied to `FILE.tmp.vectors` with the
@@ -294,8 +295,8 @@ is written, and none of them is held. It takes the lock of the index before it r
 so nothing that another writer publishes meanwhile is lost: a
 compaction while another process writes ends with 5. For an index
 with groups it holds the means, and keeps two numbers for each
-record in the files `FILE.tmp.of` and `FILE.tmp.order`, which it
-removes; the disk has room for the new file beside the old one, and
+record in the files `FILE.tmp.of` and `FILE.tmp.order`, which are
+gone when it ends; the disk has room for the new file beside the old one, and
 for those.
 
 ## original
