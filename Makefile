@@ -65,6 +65,10 @@
 # make parts INDEX=FILE
 #                  the bytes of an index by the kind of their part, and
 #                  its data compressed
+# make originals DIR=DIRECTORY
+#                  what it saves and costs to compress the files of a
+#                  directory as an index keeps them, in both versions
+#                  of the format; no model file and no network
 # make dist [REV=]  the archive of a release for this system, in
 #                  build/dist; on Linux built in a container
 # make dist-check [MODEL=FILE] [SPEECH_MODEL=FILE SPEECH=FILE] [PROJECTOR=FILE]
@@ -140,6 +144,9 @@ eval-text:
 parts:
 	tools/parts.sh $(INDEX)
 
+originals:
+	tools/originals.sh $(DIR)
+
 pdfs:
 	tools/pdfs.sh $(DIR)
 
@@ -158,4 +165,4 @@ image-check:
 old-cpu-check:
 	MODEL=$(MODEL) ENGINE=$(ENGINE) tools/old-cpu-check.sh $(EXECUTABLE)
 
-.PHONY: all test test-model bench bench-recall eval eval-pt eval-files eval-media answer eval-large eval-text parts pdfs dist dist-check image image-check old-cpu-check
+.PHONY: all test test-model bench bench-recall eval eval-pt eval-files eval-media answer eval-large eval-text parts originals pdfs dist dist-check image image-check old-cpu-check

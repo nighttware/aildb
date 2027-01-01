@@ -528,13 +528,13 @@ and reads it. None of it is held in memory: the file is read once
 more, in pieces, as it is written and summed.
 
 In an index of version 2 ([format.md](format.md)) they are compressed
-without loss, in frames of 1 MiB of the file, each by itself with
+without loss, in frames of 256 KiB of the file, each by itself with
 Zstandard at its level 3: a reader that seeks decodes the frame it is
 in and no other, and a search decodes none. A file is stored as it is
-where its frames are not a smaller block, and where the first four of
-them leave out less than a fiftieth of what they were made of the rest
-is not tried: so a video is most often read from where the index is
-mapped. The name of a file says nothing here. The
+where its frames do not leave out a fiftieth of it, and where the
+first four do not the rest is not tried: so a photograph or a video is
+most often read from where the index is mapped
+([performance.md](performance.md#the-originals-compressed)). The name of a file says nothing here. The
 bytes are still read once: where the frames are given up, what was read
 is made of them again. While a file of more than 1 MiB is compressed its
 frames are in a file beside the index

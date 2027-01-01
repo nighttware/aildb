@@ -1,7 +1,7 @@
 //! The frames of an attachment as bytes: what a writer makes, and what
 //! a reader refuses (`docs/format.md`, "The frames of an attachment").
 
-use aildb::format::frames::{Encoder, Frames, MAX_FRAME, MIN_FRAME, encode_table, is_smaller};
+use aildb::format::frames::{Encoder, Frames, MAX_FRAME, MIN_FRAME, encode_table, is_worth};
 
 /// Bytes that are compressed to fewer, and of which no place is like
 /// another.
@@ -71,10 +71,13 @@ fn the_table_as_bytes() {
     .concat();
     assert_eq!(encode_table(65536, &[10, 300]), want);
     // a block that is as long in multiples of 8 is not smaller
-    assert!(is_smaller(1, 16, 40));
-    assert!(!is_smaller(1, 17, 40));
-    assert!(!is_smaller(1, 16, 32));
-    assert!(!is_smaller(1, u64::MAX, u64::MAX));
+    assert!(is_worth(1, 16, 40));
+    assert!(!is_worth(1, 17, 40));
+    assert!(!is_worth(1, 16, 32));
+    assert!(!is_worth(1, u64::MAX, u64::MAX));
+    // nor is one that leaves out less than a fiftieth
+    assert!(is_worth(1, 9800 - 16, 10_000));
+    assert!(!is_worth(1, 9800 - 15, 10_000));
 }
 
 #[test]

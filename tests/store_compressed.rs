@@ -75,6 +75,9 @@ fn the_form_is_the_smaller_one() {
         ("a frame and a byte", text(F + 1), Form::Frames),
         ("many", text(6 * F + 9), Form::Frames),
         ("noise", noise(3000), Form::Raw),
+        // smaller, and by less than is worth it
+        ("hardly", join(&[noise(20_000), vec![0; 300]]), Form::Raw),
+        ("just", join(&[noise(20_000), vec![0; 600]]), Form::Frames),
         ("frames of noise", noise(2 * F + 1), Form::Raw),
         // given up after four frames, with more to read and without
         ("much noise", noise(6 * F + 3), Form::Raw),

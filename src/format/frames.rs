@@ -14,8 +14,11 @@ pub const MAX_FRAME: u32 = 1 << 23;
 
 /// The bytes of a frame as a writer cuts them, and the level of
 /// Zstandard it compresses them by: the format asks for neither.
-pub const FRAME: u32 = 1 << 20;
+pub const FRAME: u32 = 1 << 18;
 const LEVEL: i32 = 3;
+/// What a writer asks that the frames leave out of the bytes they are
+/// made of: one byte in so many.
+pub const WORTH: u64 = 50;
 
 /// The bytes before the ends of the frames.
 const HEAD: usize = 8;
@@ -37,12 +40,14 @@ pub fn encode_table(frame: u32, ends: &[u64]) -> Vec<u8> {
     out
 }
 
-/// Whether `count` frames of `bytes` bytes are a smaller block than
-/// the `len` bytes they are made of.
-pub fn is_smaller(count: u64, bytes: u64, len: u64) -> bool {
+/// Whether a writer stores `count` frames of `bytes` bytes in the
+/// place of the `len` bytes they are made of: a block that is smaller,
+/// and by enough for a reader to decode it where it would have the
+/// bytes as they are.
+pub fn is_worth(count: u64, bytes: u64, len: u64) -> bool {
     table_len(count)
         .checked_add(bytes)
-        .is_some_and(|all| all.div_ceil(8) < len.div_ceil(8))
+        .is_some_and(|all| all.div_ceil(8) < len.div_ceil(8) && all <= len - len / WORTH)
         // the number of frames is in 4 bytes
         && u32::try_from(count).is_ok()
 }
@@ -174,7 +179,13 @@ pub struct Encoder(zstd::bulk::Compressor<'static>);
 
 impl Encoder {
     pub fn new() -> std::io::Result<Encoder> {
-        zstd::bulk::Compressor::new(LEVEL).map(Encoder)
+        Encoder::at(LEVEL)
+    }
+
+    /// One of another level of Zstandard, for a measurement: a writer
+    /// of an index uses `new`.
+    pub fn at(level: i32) -> std::io::Result<Encoder> {
+        zstd::bulk::Compressor::new(level).map(Encoder)
     }
 
     /// `bytes`, which are those of one frame, compressed.

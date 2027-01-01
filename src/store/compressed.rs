@@ -9,16 +9,15 @@ use std::path::Path;
 use super::scratch::{Bytes, Scratch};
 use super::writer::{ended, some_of};
 use crate::error::{Error, Result};
-use crate::format::frames::{Encoder, FRAME, decode_frame, encode_table, is_smaller};
+use crate::format::frames::{Encoder, FRAME, WORTH, decode_frame, encode_table, is_worth};
 
 /// After so many frames that came to nearly what they were made of,
 /// the rest is not tried: a video or an archive is compressed already.
 const TRIED: u64 = 4;
-/// What the frames must leave out of the bytes they were made of for
-/// the rest to be tried: one byte in so many.
-const WORTH: u64 = 50;
+/// The bytes of the longest attachment whose frames are in memory.
+const HELD: u64 = 1 << 20;
 
-/// The frames of an attachment of up to `FRAME` bytes are in memory,
+/// The frames of an attachment of up to `HELD` bytes are in memory,
 /// and those of a longer one in a file that is gone with them.
 enum Held {
     Memory(Vec<u8>),
@@ -41,6 +40,7 @@ pub(super) struct Compressed {
 /// compressed beside `index`, or as many of them as it takes to see
 /// that it is not worth it: `from` is then where the frames end.
 pub(super) fn compress(
+    encoder: &mut Encoder,
     index: &Path,
     name: &str,
     len: u64,
@@ -48,8 +48,7 @@ pub(super) fn compress(
 ) -> Result<Compressed> {
     // no error of these is one of the bytes that are to be kept
     let failed = |e| Error::io(format!("cannot compress {name:?}"), e);
-    let mut encoder = Encoder::new().map_err(failed)?;
-    let scratch = match len > u64::from(FRAME) {
+    let scratch = match len > HELD {
         true => Some(Scratch::create(index)?),
         false => None,
     };
@@ -106,11 +105,11 @@ impl Compressed {
     }
 
     /// The table and the frames, if they are all of the attachment and
-    /// a smaller block than its bytes.
+    /// worth it in the place of its bytes.
     pub fn stored(&self) -> Option<(Vec<u8>, &[u8])> {
         let frames = self.frames();
         let count = self.ends.len() as u64;
-        (self.read == self.len && is_smaller(count, frames.len() as u64, self.len))
+        (self.read == self.len && is_worth(count, frames.len() as u64, self.len))
             .then(|| (encode_table(FRAME, &self.ends), frames))
     }
 

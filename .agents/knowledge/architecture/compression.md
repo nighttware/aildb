@@ -34,6 +34,15 @@ alone. A search reads none of them in either version.
   is read where it is mapped, with no copy. The first four frames say
   whether the rest is tried, and not the ending of the name, by which
   the drawn videos of `example/eval-media` would not have been tried.
+- **A fiftieth at the least, and frames of 256 KiB** (2027-01-01),
+  by `make originals`. Nine photographs lost a six-hundredth of their
+  bytes and with it the reading where they are mapped. A recording of 29
+  MB, not compressed before, is smaller in frames of 256 KiB than in
+  those of 1 MiB or 4 MiB, and a seek in it decodes a fourth: Zstandard
+  has other settings for 256 KiB and less. For texts the length of a
+  frame changes next to nothing. The level 9 takes three to six
+  times as long as the level 3 for five to seven hundredths less
+  (`docs/performance.md`).
 - **The source is read once.** A file may be written while a run reads
   it. So what was given up is decoded from its frames again and is not
   read a second time, and the one sum of `index::keep` is of what is

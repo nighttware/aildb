@@ -14,6 +14,7 @@ use super::scratch::Numbers;
 use crate::error::{Error, Result};
 use crate::format::attachment::{self, Attachment, Form};
 use crate::format::bytes::pad8;
+use crate::format::frames::Encoder;
 use crate::format::record::{Record, encode};
 use crate::format::root::{Root, SegmentRef};
 use crate::format::rows::Rows;
@@ -391,6 +392,8 @@ pub struct Writer {
     /// before, in the order it was done, for `back_to`.
     attachments: BTreeMap<String, Attachment>,
     undo: Vec<(String, Option<Attachment>)>,
+    /// What compresses the attachments, once one was to be compressed.
+    encoder: Option<Encoder>,
     /// The lock, which is there until the writer gives it on.
     lock: Option<Lock>,
 }
@@ -429,6 +432,7 @@ impl Writer {
             marks: Vec::new(),
             attachments: BTreeMap::new(),
             undo: Vec::new(),
+            encoder: None,
             lock: Some(lock),
         };
         let written = writer.file.write_all(&bytes);
@@ -518,6 +522,7 @@ impl Writer {
             marks: Vec::new(),
             attachments,
             undo: Vec::new(),
+            encoder: None,
             lock: Some(lock),
         })
     }
@@ -723,8 +728,8 @@ impl Writer {
     ///
     /// In a file whose version has compressed attachments they are
     /// compressed first, in a file beside the index where they are
-    /// more than a frame, and stored as they are where that would not
-    /// make them fewer.
+    /// more than 1 MiB, and stored as they are where that would not
+    /// make them fewer by a fiftieth.
     pub fn attach(&mut self, name: &str, len: u64, from: &mut dyn Read) -> Result<()> {
         if !attachment::name_is_valid(name) {
             return Err(Error::invalid(format!(
@@ -735,7 +740,14 @@ impl Writer {
         if self.header.version == VERSION || len == 0 {
             return self.put(name, len, from, &raw);
         }
-        let compressed = compress(&self.path, name, len, from)?;
+        let encoder = match &mut self.encoder {
+            Some(encoder) => encoder,
+            none => none.insert(
+                Encoder::new()
+                    .map_err(|e| Error::io("cannot begin to compress an attachment", e))?,
+            ),
+        };
+        let compressed = compress(encoder, &self.path, name, len, from)?;
         crate::hook::stop("attachment-compressed");
         match compressed.stored() {
             Some((table, frames)) => {
