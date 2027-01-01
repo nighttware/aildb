@@ -275,6 +275,29 @@ fn a_table_that_is_damaged_within_is_mended_by_a_run() {
         3
     );
 
+    // an end that is moved and still between its neighbours has the
+    // shape of one: a run does not see it, and nothing is given of it
+    let mut bad = good.clone();
+    bad[ends..][..8].copy_from_slice(&(end(0) + 1).to_le_bytes());
+    std::fs::write(&file, &bad).unwrap();
+    let done = go(&dir, "fake:8", None);
+    assert_eq!((done.unchanged, done.embedded), (3, 0));
+    assert!(std::fs::read(&file).unwrap() == bad);
+    let back = top.path().join("back");
+    for args in [
+        &["check".as_ref(), file.as_os_str()][..],
+        &[
+            "restore".as_ref(),
+            file.as_os_str(),
+            "-o".as_ref(),
+            back.as_os_str(),
+        ],
+    ] {
+        let r = common::aildb(args);
+        assert_eq!((r.code, r.out.as_str()), (Some(3), ""), "{}", r.err);
+    }
+    assert!(!back.exists());
+
     for (n, to) in [(0, 0), (1, end(0)), (0, end(2) + 1), (1, u64::MAX)] {
         let mut bad = good.clone();
         bad[ends + n * 8..][..8].copy_from_slice(&to.to_le_bytes());

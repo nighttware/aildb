@@ -541,8 +541,12 @@ run keeps them. A run over the directory keeps again the bytes of a
 file whose block it cannot find, or of which the table of frames is not
 one, wherever in the table that is; the run that a search makes of its
 directory does so too, and a search with `--stale` looks at none of
-them. Neither decodes a frame to look: bytes that were changed within
-one are found by `aildb check`.
+them. What is looked at is the shape of the table: that each frame has
+bytes, begins where the one before ends and is within the block. None is
+decoded, so an end that is a wrong one and still between its neighbours,
+and bytes that were changed within a frame, are not seen by a run, which
+leaves them. `aildb check` finds both, and `original` and `restore`
+refuse them.
 
 In an index of version 2 they are compressed
 without loss, in frames of 256 KiB of the file, each by itself with
