@@ -34,4 +34,4 @@ jobs:
       # and with the engine and the stop points of the tests
       - run: cargo test --features fake-embedder,failpoints
       # the scores and the bounds as the optimized loops compute them
-      - run: cargo test --release --test oracle_search --test search_threads --test search_int8 --test search_groups
+      - run: cargo test --release --test oracle_search --test search_threads --test search_int8 --test search_groups --test search_sums

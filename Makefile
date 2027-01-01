@@ -106,7 +106,7 @@ test:
 	$(CARGO) clippy --all-targets $(TESTING) -- -D warnings
 	$(CARGO) test
 	$(CARGO) test $(TESTING)
-	$(CARGO) test --release --test oracle_search --test search_threads --test search_int8 --test search_groups
+	$(CARGO) test --release --test oracle_search --test search_threads --test search_int8 --test search_groups --test search_sums
 
 test-model:
 	AILDB_TEST_MODEL=$(abspath $(MODEL)) $(if $(PROJECTOR),AILDB_TEST_PROJECTOR=$(abspath $(PROJECTOR))) $(if $(SPEECH_MODEL),AILDB_TEST_SPEECH_MODEL=$(abspath $(SPEECH_MODEL)) AILDB_TEST_SPEECH=$(abspath $(SPEECH))) $(CARGO) test -- --ignored
