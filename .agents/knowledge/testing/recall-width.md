@@ -15,6 +15,8 @@ early. That share is now taken wider, the more the more is asked for:
 steps, the most promising first, chosen again before each step, until
 none may hold a record or, below 0.99, a step has found nothing. A step
 has more groups where the index has more of them for its records. The
+share is never taken less than what chance alone gives, and six groups
+of a segment are read before it is measured ("A least share"). The
 sections below are in the order in which it came to this; the last ones
 say what the rule is now. It waits for review.
 
@@ -738,13 +740,131 @@ another, `92a5b56`, 2026-12-31, in `build/bench-recall-runs/l2/ten`:
 - **Four segments find the least**, and not sixteen; the time grows with
   each segment. Every layout is below 0.95 for a query unlike the
   records: the end is not the cause, since `ce0ae81`, with two steps of
-  64 groups, finds 0.8187 to 0.9353 in the same files. The width is.
+  64 groups, finds 0.8187 to 0.9353 in the same files. The width was
+  taken for the cause and is not: see the next section, with which
+  each finds 0.95 or more.
 - A query near the records finds 0.9993 or more in each.
 - `compact` of 16 segments took 634.1 s. By the medians, for queries that
   come one at a time and are unlike the records, that is what some 16,300
   searches for 0.95 or 7,500 for 0.99 gain by it, and some 99,000 for
   queries near the records. It needs room on the disk for a second index
   while it runs.
+
+## A least share, and six groups to begin with
+
+**What was lost was lost in the first groups, and not by the width.**
+Query by query at ten million records (2026-12-31), those that found 0
+to 3 of the ten nearest had read one group of each segment, measured a
+share of 0.06 to 0.13 in the few records of it, found 0 to some tens of
+groups that might hold a record by that, and ended after one step or
+none. What they missed needed 0.08 to 0.19. Two changes:
+
+- **The share is never less than sqrt(ln(records) / dimension)**
+  (2027-01-01), 0.145 at ten million records of 768 dimensions and
+  0.134 at a million, before it is widened. If the records of a group
+  lie about its mean in every direction alike, the product of one and a
+  direction has the deviation 1 / sqrt(dimension) of the scale, and the
+  greatest of `n` is about sqrt(2 ln(n)) times that; `n` is the square
+  root of the records, the size of a group. It has no number that was
+  fitted. A query like some records measures more, and so do the
+  passages: for them it changes nothing.
+- **Six groups of each segment are read before the share is measured**,
+  or an eighth of its groups if that is less (2027-01-01). A query
+  between two or three centres found 0.74 and 0.66 at ten million
+  records, with any width: the one group of the table was often a wide
+  one, whose share says too little for the others. Chosen on 16 drawings
+  of an index of 20,000 records and 200 centres in 141 groups, recall
+  0.95: found between two and between three centres, 0.788 and 0.713
+  before, 0.940 and 0.903 with three groups, 0.956 and 0.933 with four,
+  0.969 and 0.957 with six, 0.975 and 0.968 with eight. It is a mean:
+  the worst drawing with six found 0.900.
+
+`e349923` against the change, queries of seeds that had no part in the
+choice, `cosine`, 768 dimensions, 2026-12-31, in
+`build/bench-recall-runs/least`. At ten million records each query is
+searched once and the engine before the change first, with its exact
+search slower too (224.38 ms against 181.28 in one segment), so that its
+times are rather too great; at a million it is the least of three times:
+
+| records | segments | recall | queries | found | p50 ms | p99 ms | records read |
+|---|---|---|---|---|---|---|---|
+| 10M | 1 | 0.95 | unlike every record, 200 | 0.9295 → 0.9935 | 7.88 → 23.25 | 38.94 → 61.79 | 381678 → 731217 |
+| 10M | 1 | 0.95 | near a centre, 60 | 1.0000 → 1.0000 | 1.47 → 1.90 | 2.19 → 2.28 | 3862 → 16102 |
+| 10M | 1 | 0.95 | between two centres, 60 | 0.7400 → 1.0000 | 1.55 → 1.95 | 16.36 → 8.30 | 4480 → 17978 |
+| 10M | 1 | 0.95 | between three, 60 | 0.6583 → 1.0000 | 1.48 → 1.93 | 10.14 → 11.20 | 3829 → 18641 |
+| 10M | 1 | 0.99 | unlike every record, 200 | 0.9825 → 0.9990 | 19.07 → 44.85 | 77.20 → 90.59 | 1165329 → 1889168 |
+| 10M | 1 | 0.99 | between two centres, 60 | 0.7567 → 1.0000 | 1.00 → 1.76 | 2.25 → 2.68 | 5985 → 19929 |
+| 10M | 1 | 0.99 | between three, 60 | 0.6583 → 1.0000 | 0.91 → 1.83 | 2.74 → 3.21 | 5329 → 20426 |
+| 10M | 4 | 0.95 | unlike every record, 200 | 0.8215 → 0.9660 | 20.25 → 26.72 | 85.08 → 82.07 | 918216 → 1459379 |
+| 10M | 4 | 0.95 | near a centre, 60 | 1.0000 → 1.0000 | 2.48 → 2.39 | 6.93 → 3.18 | 5509 → 18649 |
+| 10M | 4 | 0.95 | between two centres, 60 | 0.8417 → 1.0000 | 3.48 → 3.64 | 7.74 → 8.81 | 7475 → 21151 |
+| 10M | 4 | 0.95 | between three, 60 | 0.6950 → 1.0000 | 2.76 → 2.84 | 8.13 → 7.39 | 8464 → 25634 |
+| 10M | 4 | 0.99 | unlike every record, 200 | 0.9540 → 0.9975 | 61.58 → 74.02 | 120.19 → 120.67 | 2968589 → 3775985 |
+| 10M | 4 | 0.99 | between two centres, 60 | 0.9183 → 1.0000 | 2.90 → 3.06 | 23.10 → 22.80 | 62709 → 109937 |
+| 10M | 4 | 0.99 | between three, 60 | 0.7417 → 1.0000 | 3.00 → 4.18 | 25.70 → 28.13 | 92527 → 270848 |
+| 10M | 16 | 0.95 | unlike every record, 200 | 0.8810 → 0.9725 | 41.72 → 53.37 | 108.62 → 107.58 | 1738820 → 2242076 |
+| 10M | 16 | 0.95 | near a centre, 60 | 0.9950 → 0.9950 | 8.10 → 8.18 | 9.89 → 9.35 | 8856 → 23967 |
+| 10M | 16 | 0.95 | between two centres, 60 | 0.9100 → 0.9967 | 10.56 → 8.81 | 17.42 → 13.57 | 14688 → 38904 |
+| 10M | 16 | 0.95 | between three, 60 | 0.8700 → 0.9900 | 10.59 → 8.92 | 27.90 → 27.61 | 52405 → 80735 |
+| 10M | 16 | 0.99 | unlike every record, 200 | 0.9945 → 1.0000 | 111.06 → 106.09 | 151.97 → 138.64 | 4626233 → 4855248 |
+| 10M | 16 | 0.99 | between two centres, 60 | 0.9783 → 1.0000 | 24.20 → 19.39 | 74.89 → 73.30 | 973342 → 984649 |
+| 10M | 16 | 0.99 | between three, 60 | 0.9767 → 1.0000 | 35.87 → 33.91 | 93.99 → 88.42 | 1396568 → 1408369 |
+| 1M | 1 | 0.95 | unlike every record, 200 | 0.9510 → 0.9980 | 1.14 → 2.11 | 3.75 → 4.32 | 40386 → 83168 |
+| 1M | 1 | 0.95 | near a centre, 60 | 1.0000 → 1.0000 | 0.45 → 0.55 | 0.80 → 0.67 | 1269 → 6012 |
+| 1M | 1 | 0.95 | between two centres, 60 | 0.7217 → 1.0000 | 0.41 → 0.53 | 0.76 → 0.70 | 1283 → 6291 |
+| 1M | 1 | 0.95 | between three, 60 | 0.6750 → 1.0000 | 0.40 → 0.53 | 0.56 → 0.68 | 1316 → 6773 |
+| 1M | 1 | 0.99 | unlike every record, 200 | 0.9920 → 1.0000 | 2.21 → 3.48 | 5.78 → 6.00 | 97408 → 148424 |
+| 1M | 1 | 0.99 | between two centres, 60 | 0.9417 → 1.0000 | 0.43 → 0.52 | 0.58 → 0.65 | 2494 → 6291 |
+| 1M | 1 | 0.99 | between three, 60 | 0.8283 → 1.0000 | 0.39 → 0.53 | 0.78 → 0.64 | 2667 → 6884 |
+| 1M | 16 | 0.95 | unlike every record, 200 | 0.9140 → 0.9865 | 5.19 → 7.80 | 11.87 → 11.53 | 148868 → 238510 |
+| 1M | 16 | 0.95 | near a centre, 60 | 1.0000 → 1.0000 | 1.83 → 1.99 | 2.06 → 2.36 | 2173 → 8007 |
+| 1M | 16 | 0.95 | between two centres, 60 | 0.8767 → 1.0000 | 1.91 → 2.03 | 2.23 → 2.32 | 3112 → 8923 |
+| 1M | 16 | 0.95 | between three, 60 | 0.8200 → 0.9967 | 1.94 → 2.03 | 2.33 → 2.52 | 4480 → 11489 |
+| 1M | 16 | 0.99 | unlike every record, 200 | 0.9880 → 0.9985 | 10.76 → 11.82 | 14.92 → 15.29 | 346055 → 403078 |
+| 1M | 16 | 0.99 | between two centres, 60 | 0.9817 → 1.0000 | 2.28 → 2.54 | 4.82 → 5.13 | 24625 → 34815 |
+| 1M | 16 | 0.99 | between three, 60 | 0.9483 → 0.9967 | 2.52 → 2.94 | 6.85 → 7.58 | 43576 → 61572 |
+
+- **Each row for 0.95 finds 0.966 or more**, and for 0.99 0.9967 or
+  more. A query unlike every record pays for it: at the median 23.25 ms
+  where it took 7.88 in one segment of ten million, where the exact
+  search takes 181.28. One near a centre takes 0.4 ms more there.
+- **The passages read and find what they did**, to the record, with six
+  sets of queries in one segment and in 16, for 0.95 and 0.99, and so
+  does Qwen3. The word vectors find 0.9869 → 0.9871 in one segment and
+  0.9935 → 0.9936 in 16, and read 87861 → 88081 and 89738 → 89886.
+- `l2` and `dot` with `NORMS=4`, a million records, the seed 5, 200
+  queries, recall 0.95, anywhere: `l2` 0.970 → 0.986 in one segment and
+  0.983 → 0.993 in 16, 4.99 → 5.16 ms and 12.13 → 12.60 ms; `dot` 0.984
+  → 0.980 and 0.980 → 0.979, 0.90 → 1.11 ms and 5.43 → 4.83 ms, and near
+  0.980 → 0.970 and 0.961 → 0.965.
+
+With fewer dimensions the least share is greater and more groups are
+read. A million records, `cosine`, the seed 5, 200 queries, recall 0.95,
+2027-01-01:
+
+| dimensions | segments | found anywhere | p50 ms | records read | exact, p50 ms |
+|---|---|---|---|---|---|
+| 64 | 1 | 0.960 → 1.000 | 0.28 → 0.41 | 10105 → 47601 | 1.38 |
+| 64 | 16 | 0.895 → 0.999 | 1.44 → 1.95 | 30095 → 102490 | 4.13 |
+| 128 | 1 | 0.968 → 1.000 | 0.30 → 0.43 | 10715 → 38617 | 2.86 |
+| 128 | 16 | 0.889 → 0.994 | 1.61 → 1.94 | 38165 → 99545 | 5.77 |
+| 384 | 1 | 0.963 → 1.000 | 0.41 → 0.59 | 12249 → 34805 | 9.68 |
+| 384 | 16 | 0.887 → 0.988 | 1.83 → 2.95 | 53602 → 105446 | 12.15 |
+
+Rejected, by a program that computes from what each group holds what a
+rule would read, in 1, 2, 4, 8 and 16 segments of ten million records:
+
+- **A greater width.** With 1.2 two and four segments find 0.90 to 0.93,
+  and with 1.4 to 1.6 one finds less again, since the groups come in
+  another order and the search ends sooner. With 1.4 a query near a
+  centre takes 13.22 ms in four segments where it took 1.89.
+- **A greater width only while few groups are read.** It finds as much
+  with fewer records for the queries unlike the records, and makes one
+  near a centre read 125,000 to 584,000 records in four segments.
+
+With the least share the two layouts that are not in the table, of two
+and of eight segments, find 0.957 and 0.978 or more by that program,
+with two groups to begin with.
 
 ## An exact search in place of the last steps
 

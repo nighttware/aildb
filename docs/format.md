@@ -475,11 +475,13 @@ records.
 **A search with a share** (`--recall SHARE`) reads first, of each
 segment with groups, the fewest groups for which the table of the
 segment has at least that share, every group if no entry has it, in
-the same order, but with `dot` and a share below 0.99 no more than 64
-of a segment; and, while those hold fewer than `k` records, the
-next groups in the order of their means. Then it reads on where the
-query asks for it, by where the records of a group are expected and
-by a scale of how much they differ in it.
+the same order. They are never fewer than 6, or than an eighth of the
+groups of the segment, rounded down, where that is less; and with
+`dot` and a share below 0.99 no more than 64. While those hold fewer
+than `k` records, the next groups in the order of their means are
+read with them. Then it reads on where the query asks for it, by where
+the records of a group are expected and by a scale of how much they
+differ in it.
 
 For `cosine` and `dot` a record is expected at the product of the
 query and the mean of its group, and the scale is the length of the
@@ -500,15 +502,20 @@ times the spread.
 Each of the `k` nearest records found so far is nearer than expected,
 which with a product is that the product is greater, by a share of the
 scale of its own group; a group whose scale is 0 is not counted. Let
-`s` be the greatest of those shares, and at most 1. An `s` above 0 is
-taken `1.1 + 3.75 * (SHARE - 0.95)` times as great, never less than it
-was and still at most 1: 1.1 times for the share 0.95 and 1.25 times
-for 0.99, and with `dot` never less than 1.25 times. A group that was not read may hold one of the nearest if a
-record that is nearer than expected by `s` times its scale is not
-farther than the `k`-th record found. Of those groups, of every
-segment together, the ones for which such a record is nearest are
-read, in steps; before each step `s` and the `k`-th record are taken
-again from all that was read.
+`s` be the greatest of those shares, and never less than the root of
+`ln(n) / d`, for the `n` records of all the segments, removed ones
+too, and their dimension `d`: about what the nearest of the records of
+a group would have if they lay about its mean in every direction
+alike. It is taken `1.1 + 3.75 * (SHARE - 0.95)` times as great, never
+less than it was and at most 1: 1.1 times for the share 0.95 and 1.25
+times for 0.99, and with `dot` never less than 1.25 times.
+
+A group that was not read may hold one of the nearest if a record that
+is nearer than expected by `s` times its scale is not farther than the
+`k`-th record found. Of those groups, of every segment together, the
+ones for which such a record is nearest are read, in steps; before
+each step `s` and the `k`-th record are taken again from all that was
+read.
 
 The first step has 64 groups, and each step after it twice as many as
 the one before. Where the segments have together more groups than the

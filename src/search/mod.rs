@@ -177,14 +177,22 @@ struct Unit<'a> {
 /// reads by the table, below 0.99.
 const FIRST_OF_DOT: usize = 64;
 
+/// The fewest groups of a segment that a search by `recall` reads before
+/// it measures. The records nearest to a query that lies between a few
+/// centres are in the groups of them all, and a wide group read alone
+/// says too small a share for the others. Of a segment of few groups it
+/// is an eighth of them, so that little of it is read.
+const FIRST_LEAST: usize = 6;
+
 /// How many groups of a segment a search by `recall` reads before it
-/// measures: those of the table. With `dot` the table is measured with
+/// measures: those of the table, and `FIRST_LEAST` at the least. With `dot` the table is measured with
 /// queries whose nearest are the longest records, which lie in every
 /// group where the lengths differ, and it may say most of the groups;
 /// below 0.99 they are `FIRST_OF_DOT` at most, and what is measured in
 /// them says the others.
 pub fn first_groups(measure: Measure, recall: f32, groups: &groups::Groups) -> usize {
-    let table = groups.probes_for(recall);
+    let least = FIRST_LEAST.min(groups.len() / 8);
+    let table = groups.probes_for(recall).max(least);
     match measure {
         Measure::Dot if recall < 0.99 => table.min(FIRST_OF_DOT),
         _ => table,
@@ -234,7 +242,8 @@ pub fn place_of(
 /// nearest. The share is of this query: one that is like the records
 /// of a group finds them no nearer than expected, and reads few other
 /// groups, and one that is unlike every record reads many. It is at
-/// most 1. It is taken greater, the more the more is asked for
+/// most 1, and never less than `least_share`, since a few records may
+/// say nearly nothing. It is taken greater, the more the more is asked for
 /// (`width_of`), since the records that are found first say too little
 /// of how near one of another group can be, and it is taken again from
 /// all that was read before each step of groups.
@@ -255,6 +264,25 @@ pub fn width_of(measure: Measure, recall: f32) -> f64 {
         Measure::Cosine | Measure::L2 => 1.0,
     };
     (1.1 + 3.75 * (f64::from(recall) - 0.95)).max(least)
+}
+
+/// The least that the share of `Reach` is taken to be, in an index of
+/// `records` records of `dimension` elements.
+///
+/// A query that is unlike every record has its first groups as if at
+/// random, and the few records found in them may be hardly nearer than
+/// expected: the search then ended after a handful of groups. In a
+/// group whose records lie about their mean in every direction alike,
+/// the product of a record and a direction has the deviation of
+/// 1 / sqrt(dimension) of the scale, and the greatest of `n` of them is
+/// about sqrt(2 ln(n)) times that. With the square root of the records
+/// as `n`, what a group of one segment of them has, that is
+/// sqrt(ln(records) / dimension). A query that is like some records
+/// measures more and is not changed by it.
+pub fn least_share(records: u64, dimension: usize) -> f64 {
+    ((records.max(1) as f64).ln() / dimension as f64)
+        .sqrt()
+        .min(1.0)
 }
 
 /// How many groups a search by `recall` reads on in its first step
@@ -286,7 +314,7 @@ pub fn quiet_of(measure: Measure, recall: f32) -> Option<usize> {
 }
 
 impl Reach {
-    fn new(taken: &[Unit], top: &TopK, width: f64) -> Reach {
+    fn new(taken: &[Unit], top: &TopK, (least, width): (f64, f64)) -> Reach {
         let mut most: Option<f64> = None;
         for found in top.kept() {
             let of = taken.iter().find(|u| {
@@ -302,11 +330,9 @@ impl Reach {
                 most = Some(most.map_or(share, |m| m.max(share)));
             }
         }
-        let share = most.unwrap_or(0.0).min(1.0);
+        let share = most.unwrap_or(0.0).max(least);
         Reach {
-            // a share below 0, of records that are all farther than
-            // expected, is not widened: that would read less
-            share: (share * width).min(1.0).max(share),
+            share: (share * width).min(1.0),
         }
     }
 
@@ -663,10 +689,11 @@ fn searched(
         if by_share {
             let records = index.segments().iter().map(|s| s.reference.records).sum();
             let (mut step, mut quiet) = (first_step(taken.len() + left.len(), records), 0);
+            let least = least_share(records, q.len());
             let end = query.recall.and_then(|r| quiet_of(measure, r));
             while end.is_none_or(|most| quiet < most) {
                 let bound = top.bound().unwrap_or(f32::INFINITY);
-                let reach = Reach::new(&taken, &top, width);
+                let reach = Reach::new(&taken, &top, (least, width));
                 let (mut now, later): (Vec<Unit>, Vec<Unit>) =
                     left.into_iter().partition(|u| can(&reach, u, bound));
                 left = later;

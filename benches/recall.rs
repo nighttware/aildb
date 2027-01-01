@@ -46,8 +46,8 @@ use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::groups::{arrange, count_within};
 use aildb::search::{
-    Query, first_groups, first_step, place_of, quiet_of, score, search_counted, search_traced,
-    width_of,
+    Query, first_groups, first_step, least_share, place_of, quiet_of, score, search_counted,
+    search_traced, width_of,
 };
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{Lcg, Run, env, milliseconds};
@@ -326,8 +326,8 @@ fn read(
                 false => f64::INFINITY,
             };
             let most = near.iter().filter_map(|x| x.1).reduce(f64::max);
-            share = most.unwrap_or(0.0).min(1.0);
-            let wide = (share * margin).min(1.0).max(share);
+            share = most.unwrap_or(0.0).max(least_share(records, q.len()));
+            let wide = (share * margin).min(1.0);
             let least = |i: usize| seen[i].expected - wide * seen[i].scale;
             now = (0..seen.len())
                 .filter(|i| !on[*i] && least(*i) <= bound)

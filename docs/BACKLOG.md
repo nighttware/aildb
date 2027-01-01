@@ -952,3 +952,11 @@ What is done, under the step of `TODO.md` it was an item of.
   and the engine without AVX takes ten times as long
   ([recall-width.md](../.agents/knowledge/testing/recall-width.md),
   [readers.md](../.agents/knowledge/testing/readers.md)).
+- [x] A search by `recall` at ten million records finds what is asked
+  for (2027-01-01): the share it measures has a least value, and it
+  reads six groups of a segment first. For 0.95 and a query unlike the
+  records it finds 0.9935 in one segment where it found 0.9295, 0.9660
+  in four where it found 0.8215 and 0.9725 in 16 where it found 0.8810,
+  and between two centres 1.0000 where it found 0.7400
+  (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).

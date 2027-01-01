@@ -12,7 +12,7 @@ use aildb::format::record::Record;
 use aildb::format::rows::Rows;
 use aildb::format::{Header, Measure};
 use aildb::search::groups::{arrange, count_within, default_count, permute, reorder};
-use aildb::search::{Counts, Hit, Query, first_step, quiet_of, search_counted};
+use aildb::search::{Counts, Hit, Query, first_step, least_share, quiet_of, search_counted};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{aildb, on, write};
 
@@ -314,9 +314,10 @@ fn read_by_the_rule(
     let (mut now, mut others): (Vec<Group>, Vec<Group>) = Default::default();
     for (n, s) in index.segments().iter().enumerate() {
         let groups = index.groups(s).unwrap().unwrap();
+        let table = groups.probes_for(recall).max(6.min(groups.len() / 8));
         let table = match measure {
-            Measure::Dot if recall < 0.99 => groups.probes_for(recall).min(64),
-            _ => groups.probes_for(recall),
+            Measure::Dot if recall < 0.99 => table.min(64),
+            _ => table,
         };
         let mut order: Vec<(f64, usize)> = (0..groups.len())
             .map(|g| (far(groups.mean(g)), g))
@@ -348,6 +349,8 @@ fn read_by_the_rule(
     while now.iter().map(|g| g.3.1).sum::<u64>() < limit as u64 {
         now.push(others.remove(0));
     }
+    let records: u64 = index.segments().iter().map(|s| s.reference.records).sum();
+    let least_share = ((records as f64).ln() / q.len() as f64).sqrt();
     let (mut found, mut read) = (Vec::new(), 0);
     let (mut step, mut same) = (first_step, 0);
     let mut last = None;
@@ -367,12 +370,8 @@ fn read_by_the_rule(
             break;
         }
         last = Some(of);
-        let share = found.iter().map(|f| f.2).fold(f64::MIN, f64::max).min(1.0);
-        let share = if share > 0.0 {
-            (share * width).min(1.0)
-        } else {
-            share
-        };
+        let share = found.iter().map(|f| f.2).fold(least_share, f64::max);
+        let share = (share * width).min(1.0);
         let bound = found[limit - 1].0;
         let least = |g: &Group| g.1 - share * g.2;
         (now, others) = others.into_iter().partition(|g| least(g) <= bound);
@@ -558,6 +557,71 @@ fn recall_with_dot_where_the_lengths_differ() {
     assert!(table > 64, "the table says {table} groups");
     assert!(found >= 380, "{found} of 400");
     assert!(read < 40 * MANY as u64 / 2, "{read} records read");
+}
+
+#[test]
+fn recall_of_queries_unlike_the_records_and_between_centres() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut numbers = Numbers(28);
+    // more centres than groups, so that some groups are of several
+    const WIDE: usize = 256;
+    const MANY: usize = 20_000;
+    let centres: Vec<Vec<f32>> = (0..200)
+        .map(|_| (0..WIDE).map(|_| numbers.unit()).collect())
+        .collect();
+    let mut bytes = Vec::new();
+    for i in 0..MANY {
+        for c in &centres[i % 200] {
+            bytes.extend((c + 0.35 * numbers.unit()).to_le_bytes());
+        }
+    }
+    let rows = Rows::whole(WIDE * 4, &bytes);
+    let arranged = arrange(&rows, WIDE, 141, Measure::Cosine, None).unwrap();
+    let runs: Vec<&[u8]> = arranged
+        .order
+        .iter()
+        .map(|i| rows.row(i as usize))
+        .collect();
+    let named = vec![Record::new("r"); MANY];
+    let path = dir.path().join("between");
+    let header = Header::new(WIDE as u32, Measure::Cosine).unwrap();
+    let mut writer = Writer::create(&path, header).unwrap();
+    writer
+        .add(&NewSegment {
+            vectors: &runs,
+            records: &named,
+            data: None,
+            integers: true,
+            groups: Some(&arranged.part),
+        })
+        .unwrap();
+    writer.publish().unwrap();
+    drop(writer);
+    let index = Index::open(&path).unwrap();
+    let share = least_share(MANY as u64, WIDE);
+    assert!((share - 0.196_688).abs() < 1e-5, "{share}");
+    assert_eq!(least_share(0, WIDE), 0.0);
+    assert_eq!(least_share(MANY as u64, 2), 1.0);
+    // of no centre, and the middle of two and of three
+    for of in [0, 2, 3] {
+        let (mut found, mut read) = (0, 0);
+        for round in 0..40 {
+            let mut q: Vec<f32> = (0..WIDE).map(|_| numbers.unit()).collect();
+            if of > 0 {
+                for (i, x) in q.iter_mut().enumerate() {
+                    let sum: f32 = (0..of).map(|c| centres[round * 5 + c][i]).sum();
+                    *x = sum / of as f32 + 0.35 * *x;
+                }
+            }
+            let (exact, _) = run(&index, &q, 10, None, None);
+            let (recall, r) = run(&index, &q, 10, None, Some(0.95));
+            found += among(&recall, &exact);
+            read += r.passed;
+        }
+        println!("{of} centres: {found} of 400, {read} of {} read", 40 * MANY);
+        assert!(found >= 380, "{of} centres: {found} of 400");
+        assert!(read < 40 * MANY as u64 / 2, "{of} centres: {read} read");
+    }
 }
 
 #[test]

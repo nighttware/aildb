@@ -117,7 +117,9 @@ fn the_same_result_on_any_number_of_threads() {
     }
 }
 
-const WIDE: usize = 48;
+// enough that a query reads on in more than one step: the fewer the
+// dimensions, the more groups may hold a record (`least_share`)
+const WIDE: usize = 192;
 
 /// Segments of the records `counts`, each vector given twice, about
 /// centres that are far apart, with a record alone far from them all.
