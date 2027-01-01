@@ -1,6 +1,6 @@
 ---
 title: Many searches at once
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 sources: src/search/mod.rs, src/search/groups.rs
 status: current
 ---
@@ -74,6 +74,30 @@ from the arrival to the answer:
   unused, and four answer fewer at a million records.
 - The engine has no such limit and a program that serves many sets its
   own; `aildb mcp` answers one request at a time.
+
+**Since the share has a least value the machine answers fewer such
+queries** (`188a9d7`, 2027-01-01, in `build/bench-recall-runs/apart`).
+Half of the queries of this test are unlike every record, and those read
+about twice as much. One segment, as above:
+
+| records | a second | at once | total p50 ms | total p99 ms | answered a second |
+|---|---|---|---|---|---|
+| 10M | 120 | 8 | 849.07 | 2211.78 | 107 |
+| 10M | 120 | 16 | 440.54 | 1949.90 | 109 |
+| 10M | 120 | no limit | 44.39 | 11501.44 | 111 |
+| 10M | 200 | 8 | 5738.42 | 12291.35 | 121 |
+| 10M | 200 | no limit | 5049.60 | 31860.35 | 121 |
+| 1M | 1,000 | 8 | 127.80 | 212.26 | 975 |
+| 1M | 1,000 | 16 | 63.44 | 129.46 | 986 |
+| 1M | 1,000 | no limit | 12.36 | 3255.56 | 985 |
+| 1M | 1,500 | 8 | 2485.41 | 5140.92 | 987 |
+| 1M | 1,500 | no limit | 2311.51 | 14641.12 | 1005 |
+
+- **About 121 a second at ten million where it was 193, and 1,000 at a
+  million where it was 1,849.** Where more arrive than that, the queue
+  grows for as long as they do, with any limit.
+- What a limit is for is as before: near what the machine can answer, 8
+  to 16 at once make the p99 a fifth or less, and the median longer.
 
 Not measured: readers that are processes, each with a pool of its own,
 as several `aildb search` are.

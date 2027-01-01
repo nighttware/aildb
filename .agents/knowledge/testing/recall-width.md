@@ -1,6 +1,6 @@
 ---
 title: What a search by recall misses
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 sources: benches/recall.rs, src/search/mod.rs, tests/search_groups.rs, docs/format.md
 status: current
 ---
@@ -828,6 +828,7 @@ times are rather too great; at a million it is the least of three times:
   more. A query unlike every record pays for it: at the median 23.25 ms
   where it took 7.88 in one segment of ten million, where the exact
   search takes 181.28. One near a centre takes 0.4 ms more there.
+  Searched in turns it is less, 6.95 to 12.13 ms ([below](#the-two-changes-apart-and-other-drawings)).
 - **The passages read and find what they did**, to the record, with six
   sets of queries in one segment and in 16, for 0.95 and 0.99, and so
   does Qwen3. The word vectors find 0.9869 → 0.9871 in one segment and
@@ -864,7 +865,91 @@ rule would read, in 1, 2, 4, 8 and 16 segments of ten million records:
 
 With the least share the two layouts that are not in the table, of two
 and of eight segments, find 0.957 and 0.978 or more by that program,
-with two groups to begin with.
+with two groups to begin with. The engine has searched them since
+([below](#the-two-changes-apart-and-other-drawings)).
+
+## The two changes apart, and other drawings
+
+Measured 2027-01-01 with a copy of the engine in which the rule is a
+variable, so that each query is searched by every rule in turn and none
+has the warmer file; the results, the programs and what was changed of
+the engine are in `build/bench-recall-runs/apart`. `cosine`, recall
+0.95, queries of seeds that had no part in a choice. A million records,
+found and p50 in ms:
+
+| rule | segments | unlike every record, 200 | near, 60 | between two, 60 | between three, 60 |
+|---|---|---|---|---|---|
+| neither | 1 | 0.9355, 1.21 | 1.0000, 0.38 | 0.8133, 0.35 | 0.7200, 0.33 |
+| the least share alone | 1 | 0.9940, 2.24 | 1.0000, 0.41 | 0.8133, 0.39 | 0.7233, 0.38 |
+| six groups alone | 1 | 0.9495, 1.17 | 1.0000, 0.49 | 1.0000, 0.49 | 1.0000, 0.50 |
+| both | 1 | 0.9925, 2.15 | 1.0000, 0.45 | 1.0000, 0.44 | 1.0000, 0.45 |
+| neither | 16 | 0.9015, 5.46 | 1.0000, 1.92 | 0.9167, 2.11 | 0.8367, 2.10 |
+| the least share alone | 16 | 0.9820, 7.37 | 1.0000, 1.92 | 0.9167, 2.08 | 0.8367, 2.05 |
+| six groups alone | 16 | 0.9155, 5.61 | 1.0000, 2.05 | 1.0000, 2.00 | 1.0000, 1.98 |
+| both | 16 | 0.9820, 7.30 | 1.0000, 2.02 | 1.0000, 2.02 | 1.0000, 2.00 |
+
+- **Each change is of its own queries**, and neither does the work of
+  the other. Two groups find 0.8617 between three centres in one
+  segment; four find what six do here, and fewer on small indexes.
+- **At ten million the change costs less than was measured before**: in
+  one segment 6.95 to 12.13 ms for queries unlike the records, and 1.26
+  to 1.36 for near ones, where the engine that ran first gave 7.88 and
+  23.25. In four segments 16.21 to 23.80, found 0.8694 to 0.9775.
+- **Two and eight segments of ten million, in the engine**: 0.9683 and
+  0.9708 for 0.95, 25.89 and 40.32 ms, and 0.9950 and 1.0000 for 0.99,
+  66.05 and 88.47 ms, for queries unlike every record. Between two and
+  three centres they find 0.9975 or more.
+
+Rejected:
+
+- **A lesser least share.** Nine tenths of it take 21.31 ms where the
+  whole takes 23.80 in four segments of ten million, and find 0.9525,
+  which is no margin.
+- **First groups that are read two by two while they change what was
+  found.** They find as much from fewer records and take longer, 0.51 to
+  0.60 ms where six at once take 0.45: the threads meet more often.
+
+**What the groups are drawn as moves the result of real queries.** The
+groups begin from records drawn at random. The same million passages in
+eight drawings of one segment, four of them with the trial below:
+
+| queries | found, mean | worst | best | records read |
+|---|---|---|---|---|
+| of the collection, 238 | 0.9890 | 0.9849 | 0.9929 | 114930 |
+| Portuguese, 68 | 0.9693 | 0.9544 | 0.9809 | 410151 |
+| source code, 198 | 0.9683 | 0.9652 | 0.9737 | 190593 |
+| Portuguese, others, 150 | 0.9719 | 0.9627 | 0.9787 | 362069 |
+| Spanish, 149 | 0.9548 | 0.9221 | 0.9711 | 326412 |
+
+So a figure of one index is of its drawing, and 0.95 is held as a mean
+over drawings and not in each. Of what was tried for it none is taken:
+
+| rule | Spanish, mean and worst | records read |
+|---|---|---|
+| as it is | 0.9548, 0.9221 | 326412 |
+| a width of 1.2 | 0.9646, 0.9463 | 374186 |
+| an end after two steps | 0.9695, 0.9302 | 451296 |
+
+A width of 1.2 of what was measured, with the least share as it is,
+takes 2.05 ms for the queries of the collection where it took 1.40, for
+0.9899 where it found 0.9895. Who needs more asks for 0.97.
+
+**In a collection of uneven topics one group is the rest of them.**
+Twelve indexes of 20,000 records about 200 centres, the size of each as
+one over its rank and its noise 0.15 to 0.6. Queries between two and
+between three centres find 0.927 and 0.903 in one segment, the worst
+index 0.8275 and 0.6950, and 0.977 and 0.980 in four, 0.998 or more in
+16. What is missed is in one group of 1,700 to 2,500 records: the means
+are drawn from the records, so a small topic has none, and the records
+of all such are put together about a mean that is of none. Neither
+twelve first groups nor a greater least share finds them. Tried: to move
+the means that serve least to the groups that are farthest from their
+records, in the first five rounds. A near query then reads 4,227
+records where it read 8,150, and those between centres find no more,
+since there are more topics than groups. On passages and word vectors it
+changes what is found by less than a drawing does and reads no less, so
+it is not taken. It is the first thing to try if a real collection is
+seen to be so.
 
 ## An exact search in place of the last steps
 
