@@ -909,6 +909,54 @@ Rejected:
   found.** They find as much from fewer records and take longer, 0.51 to
   0.60 ms where six at once take 0.45: the threads meet more often.
 
+**What the processor counts.** The same rules by `perf_event_open`, read
+before and after each search in every thread, the program and the kernel,
+with queries of seeds not used before (81 and 82), on the six fast cores
+of an i7-12700H and their twelve threads; `counters/` and
+`programs/src/bin/count.rs` of the same directory. One segment, `cosine`,
+0.95. The cycles are of all threads; the misses are of the last cache:
+
+| records | queries | rule | found | p50 ms | records read | million cycles | cycles a record | misses a record |
+|---|---|---|---|---|---|---|---|---|
+| 1M | unlike, 100 | neither | 0.9560 | 1.00 | 48579 | 37.39 | 770 | 11.05 |
+| 1M | unlike, 100 | both | 1.0000 | 1.72 | 83493 | 64.69 | 775 | 10.92 |
+| 1M | unlike, 100 | nine tenths | 0.9980 | 1.24 | 62373 | 49.03 | 786 | 10.89 |
+| 1M | near, 40 | neither | 1.0000 | 0.32 | 1448 | 3.26 | 2255 | 9.94 |
+| 1M | near, 40 | both | 1.0000 | 0.39 | 5985 | 7.16 | 1197 | 5.45 |
+| 1M | near, 40 | two by two | 1.0000 | 0.45 | 4098 | 5.47 | 1335 | 5.32 |
+| 10M | unlike, 80 | neither | 0.9475 | 5.94 | 297929 | 284.53 | 955 | 12.65 |
+| 10M | unlike, 80 | both | 1.0000 | 14.93 | 650065 | 614.94 | 946 | 12.34 |
+| 10M | unlike, 80 | nine tenths | 0.9875 | 10.86 | 422736 | 403.44 | 954 | 12.51 |
+| 10M | near, 20 | neither | 1.0000 | 1.14 | 4151 | 10.77 | 2594 | 31.75 |
+| 10M | near, 20 | both | 1.0000 | 1.34 | 16450 | 18.92 | 1150 | 15.38 |
+| 10M | near, 20 | two by two | 1.0000 | 1.54 | 11323 | 14.82 | 1309 | 17.05 |
+
+- **The rule reads more records and each costs the same**: what it takes
+  more for queries unlike the records is the records, and not worse use
+  of the processor. So only fewer records, or fewer bytes of each, make
+  it faster.
+- **A record comes whole from the memory.** About 12 misses of 64 bytes
+  are the 768 bytes of its integers.
+- **The second thread of a core adds little.** One thread takes
+  321 cycles a record, one on each of six cores 458, and two on each 808:
+  p50 5.61, 1.98 and 1.95 ms at a million, and 13.88 and 12.42 ms at ten
+  million with six and twelve.
+- **First groups read two by two take fewer cycles and longer**, which
+  is the meeting of the threads said above. They would serve a machine
+  with many searches at once better than one search; that was not
+  measured.
+- **On the passages the rules read the same records**, 703 to 720 cycles
+  each, so neither change costs the real queries anything there. In this
+  index a width of 1.2 raises the Portuguese of others from 0.9587 to
+  0.9753 for a third more cycles, 151.08 to 200.92 million.
+- In 16 segments of a million the two changes take 47.71 million cycles
+  for near queries where neither takes 43.31: most is what each segment
+  costs before its records.
+
+The rule stays: nine tenths of the least share are faster here too, and
+for queries unlike the records find less than the whole in every layout
+measured.
+
 **What the groups are drawn as moves the result of real queries.** The
 groups begin from records drawn at random. The same million passages in
 eight drawings of one segment, four of them with the trial below:
