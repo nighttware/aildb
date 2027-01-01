@@ -290,7 +290,8 @@ bytes are there once, however many paths have them. Every later run of
 or without it, and a compaction copies what is compressed already. An
 aildb before 0.5.0 does not read such an index, and no command makes it
 one of version 1 again. Without the option an index of version 1 stays
-one.
+one. `aildb index` makes a new index of version 2, unless it is to keep
+no file, and `aildb build` one of version 1.
 
 The old file is checked first as `check` checks it, and a file that is
 not valid is left as it is, with status 3. The new file takes the name

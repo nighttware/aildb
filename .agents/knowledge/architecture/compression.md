@@ -22,6 +22,13 @@ alone. A search reads none of them in either version.
   has, and becomes of another by being written again, by
   `aildb compact --compress`. Rejected: to change the header in place,
   the only byte of a file that would be written over.
+- **A new index that keeps its files is of version 2** (2027-01-01),
+  once the measurements showed that a search takes as long and that
+  files that do not compress stay as they are. An index that was there
+  keeps its version, also when a run makes it anew or compacts it: no
+  index that an older aildb reads is taken from it by a run. `build`,
+  and `index --store off`, have nothing to compress and make version 1.
+  Rejected: an option to make a new index of version 1.
 - **Frames of one length, each alone.** A reader that seeks in a video
   decodes one frame. Rejected: one frame for a file, which is decoded
   from its start, and one for several files, which decodes files nobody

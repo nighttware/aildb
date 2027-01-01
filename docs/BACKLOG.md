@@ -537,12 +537,13 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] The originals of an index compressed without loss (2027-01-01):
   version 2 of the format, in which each is in frames of 256 KiB that
   Zstandard compressed one by one, or as it is where they do not leave
-  out a fiftieth, and equal ones are one block after a compaction. `aildb
-  compact --compress` makes an index of version 1 one of it, and every
-  later run keeps it. A search decodes none, and a reader that seeks
+  out a fiftieth, and equal ones are one block after a compaction. A new
+  index that keeps its files is of it, `aildb compact --compress`
+  makes an index of version 1 one of it, and every later run keeps the
+  version an index has. A search decodes none, and a reader that seeks
   one frame (`docs/format.md`, `docs/index.md`,
   `tests/store_compressed.rs`, `tests/store_shared.rs`,
-  `tests/index_compressed.rs`).
+  `tests/index_compressed.rs`, `tests/index_version.rs`).
 
 ## 7. The MCP server
 

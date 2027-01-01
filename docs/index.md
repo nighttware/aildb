@@ -527,15 +527,22 @@ the two has no original until the next run, which finds it changed
 and reads it. None of it is held in memory: the file is read once
 more, in pieces, as it is written and summed.
 
-In an index of version 2 ([format.md](format.md)) they are compressed
+A new index that keeps its files is of version 2 of the format
+([format.md](format.md)), of a directory and of a repository, and an
+aildb before 0.5.0 does not read it. One that was there stays of the
+version it has, whatever a run does with it: also one that a run makes
+anew for another model, or compacts. One that is begun with `--store
+off` is of version 1, and stays so when it is told to keep its files.
+
+In an index of version 2 they are compressed
 without loss, in frames of 256 KiB of the file, each by itself with
 Zstandard at its level 3: a reader that seeks decodes the frame it is
 in and no other, and a search decodes none. A file is stored as it is
 where its frames do not leave out a fiftieth of it, and where the
 first four do not the rest is not tried: so a photograph or a video is
 most often read from where the index is mapped
-([performance.md](performance.md#the-originals-compressed)). The name of a file says nothing here. The
-bytes are still read once: where the frames are given up, what was read
+([performance.md](performance.md#the-originals-compressed)). The name
+of a file says nothing here. The bytes are still read once: where the frames are given up, what was read
 is made of them again. While a file of more than 1 MiB is compressed its
 frames are in a file beside the index
 ([durability.md](durability.md#a-new-file)).

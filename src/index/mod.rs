@@ -1434,10 +1434,14 @@ fn run_at(
     // the file that is read, which is the one that is written or that
     // the new one is put in the place of
     let mut expected = Expected::Nothing;
+    // the version of the format it has, which a file that is put in
+    // its place has too
+    let mut version = None;
     let old = match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {
             let (found, index) = Found::open(path)?;
             expected = Expected::This(found);
+            version = Some(index.header().version);
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
@@ -2059,6 +2063,13 @@ fn run_at(
                 Measure::Cosine,
             )
             .map_err(|e| Error::Embedding(format!("the model gives no vector to keep: {e}")))?;
+            // the originals of a new index are compressed; one that was
+            // there stays one that the aildb that made it reads
+            let header = match version {
+                Some(version) => Header { version, ..header },
+                None if config.store => header.compressed(),
+                None => header,
+            };
             Writer::create_held(path, header, lock)?.expects(expected)
         }
     };

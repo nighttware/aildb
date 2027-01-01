@@ -59,7 +59,18 @@ fn a_directory_whose_originals_are_compressed() {
         model: Some("fake:8".into()),
         ..Default::default()
     };
-    run(&dir, &options, &mut |_| {}).unwrap();
+    // an index that was begun without originals is of version 1, and
+    // has them as they are once it is told to keep them
+    let none = Options {
+        store: Some(false),
+        ..options.clone()
+    };
+    run(&dir, &none, &mut |_| {}).unwrap();
+    let kept = Options {
+        store: Some(true),
+        ..options
+    };
+    run(&dir, &kept, &mut |_| {}).unwrap();
     let file: PathBuf = dir.join(".aildb");
     let plain = top.path().join("plain.aildb");
     std::fs::copy(&file, &plain).unwrap();

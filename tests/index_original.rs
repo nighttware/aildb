@@ -8,7 +8,7 @@ mod common;
 
 use std::path::Path;
 
-use aildb::format::VERSION;
+use aildb::format::COMPRESSED;
 use aildb::index::{Options, run};
 use aildb::store::{Index, Writer};
 use common::{docx_file, docx_p, pdf_file, png_head, xlsx_file};
@@ -94,6 +94,13 @@ fn the_bytes_of_each_file_that_has_records_are_kept() {
     assert_eq!((same.unchanged, same.embedded, same.originals), (8, 0, 4));
     assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), bytes);
 
+    let index = Index::open(&dir.join(".aildb")).unwrap();
+    let old: u64 = ["c.xlsx", "d.docx", "docs/b.pdf"]
+        .map(|name| index.attachments()[name].stored)
+        .iter()
+        .sum();
+    drop(index);
+
     // a file that changed has its new bytes in the place of the old,
     // one that went away has none, one that gives no record now has
     // none, and a new one has its own
@@ -115,7 +122,7 @@ fn the_bytes_of_each_file_that_has_records_are_kept() {
     );
     // the old bytes are in the file until it is written again
     let report = Index::open(&dir.join(".aildb")).unwrap().verify().unwrap();
-    assert!(report.detached > (pdf.len() + workbook.len() + document.len()) as u64);
+    assert!(report.detached > old);
 
     // a file written again with the bytes it had keeps its original
     put("new.md", b"# a new file\n");
@@ -336,7 +343,8 @@ fn a_file_that_is_read_in_parts_has_its_original() {
     assert_eq!(done.originals, 1);
     let index = Index::open(&dir.join(".aildb")).unwrap();
     index.verify().unwrap();
-    assert!(index.attachment("long.txt").unwrap().unwrap().raw() == Some(text.as_bytes()));
+    let kept = index.attachment("long.txt").unwrap().unwrap();
+    assert!(*kept.bytes().unwrap() == *text.as_bytes());
 }
 
 #[test]
@@ -363,7 +371,7 @@ fn an_index_that_names_originals_it_has_not_gets_them_again() {
     root.sequence += 1;
     root.sections.insert(
         attachment::SECTION.to_string(),
-        attachment::encode(VERSION, &all),
+        attachment::encode(COMPRESSED, &all),
     );
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(&root.block());
