@@ -8,6 +8,7 @@ use serde_json::{Map, Value as Json, json};
 
 use aildb::error::{Error, Result};
 use aildb::format::record::ValueRef;
+use aildb::index::repository::of_repository;
 use aildb::search::filter::Filter;
 use aildb::search::{Query, at_least, search};
 use aildb::store::Index;
@@ -78,9 +79,10 @@ fn exists(place: &Path) -> Result<()> {
 
 /// Refresh an indexed directory before embedding a query, unless
 /// `--stale` was given or another writer holds the lock. The file of
-/// an index has no directory here to be refreshed from.
+/// an index has no directory here to be refreshed from, and neither
+/// has the index of a repository, wherever it lies.
 fn refresh_directory(args: &Args) -> Result<()> {
-    if !args.stale && args.file.is_dir() {
+    if !args.stale && args.file.is_dir() && !of_repository(&aildb::index::index_path(args.file))? {
         let options = aildb::index::Options {
             engine: args.engine.clone(),
             ..Default::default()

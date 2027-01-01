@@ -309,3 +309,38 @@ fn a_copy_that_was_left_is_removed_by_the_next_run() {
     left.sort();
     assert_eq!(left, ["aildb-other", "aildb-repository.2.0"]);
 }
+
+/// The index of a repository that lies where that of a directory does
+/// is no index of that directory: no search and no run takes the files
+/// of the directory in the place of those of the commit.
+#[test]
+fn a_directory_around_the_index_of_a_repository() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    repository(at);
+    std::fs::create_dir(at.join("here")).unwrap();
+    std::fs::write(at.join("here/local.txt"), "stripes of this directory").unwrap();
+    let args = ["index", "-r", "books", "-o", "here/.aildb"];
+    line(&run(at, &[&args[..], &["-m", "fake:8"]].concat()));
+    let before = std::fs::read(at.join("here/.aildb")).unwrap();
+    for text in ["stripes", "one"] {
+        let r = run(at, &["search", "here", "--text", text]);
+        assert_eq!(r.code, Some(0), "{}", r.err);
+        assert_eq!(r.out.lines().count(), 2);
+        assert!(!r.out.contains("local.txt"), "{}", r.out);
+    }
+    // as `aildb mcp -d` does before each query
+    let engine = aildb::embed::Options::default();
+    let mut texts = aildb::index::Texts::open(&at.join("here"), &engine).unwrap();
+    let as_it_is = texts.refresh(&at.join("here"), &engine).unwrap();
+    assert_eq!((as_it_is.files, as_it_is.embedded), (2, 0));
+    for model in [&[][..], &["-m", "fake:16"]] {
+        let r = run(at, &[&["index", "here"], model].concat());
+        assert_eq!(r.code, Some(2), "{}", r.err);
+        assert!(r.err.contains("of the repository"), "{}", r.err);
+    }
+    assert_eq!(std::fs::read(at.join("here/.aildb")).unwrap(), before);
+    assert_eq!(line(&run(at, &args))["unchanged"], 2);
+    line(&run(at, &["restore", "here", "-o", "out"]));
+    assert!(at.join("out/src/one.rs").exists() && !at.join("out/local.txt").exists());
+}

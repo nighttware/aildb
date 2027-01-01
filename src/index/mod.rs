@@ -36,7 +36,7 @@ use crate::store::{Index, NewSegment, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
 use extract::{FileExtractor, Modality, Place};
-use repository::{Origin, REPOSITORY};
+use repository::{Fetched, Origin, REPOSITORY, of_repository, origin};
 use state::{CONFIG, Config, Filed, MANIFEST, Manifest, RULES, Rules};
 
 /// The chunks that are embedded and written before the index is
@@ -1293,15 +1293,21 @@ pub struct Loaded<'a> {
 /// nothing if `options` ask for another configuration than it has.
 fn as_it_is(path: &Path, options: &Options) -> Result<Option<Summary>> {
     let index = Index::open(path)?;
-    let (config, manifest) = of_files(&index)?;
+    let (config, _) = of_files(&index)?;
+    if configure(Some(&config), options)? != config {
+        return Ok(None);
+    }
+    standing(&index, path).map(Some)
+}
+
+/// What a run that changes nothing says of an index.
+fn standing(index: &Index, path: &Path) -> Result<Summary> {
+    let (config, manifest) = of_files(index)?;
     let rules = match index.root().sections.get(MANIFEST) {
         Some(m) => Rules::decode(m)?,
         None => Rules::default(),
     };
-    if configure(Some(&config), options)? != config {
-        return Ok(None);
-    }
-    Ok(Some(Summary {
+    Ok(Summary {
         files: manifest.files.len() as u64,
         records: index.root().live(),
         unchanged: manifest.files.len() as u64,
@@ -1314,7 +1320,7 @@ fn as_it_is(path: &Path, options: &Options) -> Result<Option<Summary>> {
         skipped: skipped_of(&rules),
         incomplete: incomplete_of(&rules),
         ..Summary::default()
-    }))
+    })
 }
 
 /// The writer of a run: one that appends to the index, or the lock
@@ -1340,11 +1346,12 @@ pub fn run_with(
 }
 
 /// `run_with` for an index that is the file `path`, wherever it is,
-/// and that says of `origin` that it is of it, if there is one.
+/// and that says it is of the repository of `fetched`, if there is
+/// one. An index that is of something else is not written.
 fn run_at(
     dir: &Path,
     path: &Path,
-    origin: Option<&Origin>,
+    fetched: Option<&Fetched>,
     options: &Options,
     given: Option<Loaded>,
     progress: &mut dyn FnMut(Progress),
@@ -1371,6 +1378,19 @@ fn run_at(
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
+            match (fetched, origin(sections)?) {
+                (Some(fetched), _) => fetched.may_write(&index, path)?,
+                // its files are nowhere else, and are not those of
+                // the directory it lies in
+                (None, Some(o)) => {
+                    return Err(Error::Usage(format!(
+                        "{} is the index of the repository {}, which -r refreshes, and not of a directory",
+                        path.display(),
+                        o.url
+                    )));
+                }
+                (None, None) => {}
+            }
             had_origin = sections.get(REPOSITORY).cloned();
             let (config, manifest) = state(sections, path)?;
             // `state` found the manifest
@@ -1391,7 +1411,8 @@ fn run_at(
     let mut summary = Summary::default();
     // the root says the commit once every file of it is in the index
     let said = |done: bool| {
-        origin.map(|o| {
+        fetched.map(|f| {
+            let o = f.origin;
             let commit = if done {
                 o.commit.clone()
             } else {
@@ -2636,8 +2657,14 @@ impl Texts {
     /// The index refreshed as `run` does it, with the engine that is
     /// loaded if the index is still of its model. If the index is of
     /// another model, the run loads that one, and it is then loaded
-    /// here in the place of the one that was.
+    /// here in the place of the one that was. The index of a
+    /// repository is left as it is.
     pub fn refresh(&mut self, dir: &Path, engine: &embed::Options) -> Result<Summary> {
+        let path = file_at(dir);
+        if of_repository(&path)? {
+            self.reload(dir, engine)?;
+            return standing(&Index::open(&path)?, &path);
+        }
         // a refresh asks for no other configuration than the index
         // has, whatever the options of the engine say of a picture
         let options = Options {

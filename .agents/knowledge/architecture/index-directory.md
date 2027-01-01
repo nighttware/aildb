@@ -1,7 +1,7 @@
 ---
 title: The index of a directory
 last-verified: 2027-01-01
-sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs
+sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs, tests/index_repository_race.rs
 status: current
 ---
 
@@ -1047,6 +1047,15 @@ refused by the command itself.
   the index can be passed on, and nothing on the disk has to be kept
   as the index was made of it. Rejected: to clone to a directory and
   index that, which is `git clone` and `aildb index` as they are.
+- **What an index is of is asked under the lock** (2027-01-01), by
+  every run. The files of a repository are in its index alone, so a
+  run on the directory it lies in, which a search makes too, took
+  them out and put those of the directory in their place, and left
+  the commit as current. And a fetch is long: what was asked before
+  it is not so after it. A run that finds the index written meanwhile
+  ends, also for the same repository, since its commit may be the
+  older one. Rejected: to hold the lock while git fetches, which
+  keeps every writer out for as long. Waits for review.
 - **What changed is fetched whole** (2027-01-01). Without a copy git
   has nothing to fetch a difference to. The commit is asked for first
   (`git ls-remote`), so a run on a repository that did not change

@@ -587,6 +587,15 @@ nothing is written. Otherwise the commit is fetched whole, and the
 files that the index has with the same bytes are not embedded again,
 as in a directory. A file that is there and is the index of another
 repository, or of none, ends the command with 2 and stays as it was.
+That is asked again when the files were fetched, under the lock: where
+another process wrote the same index meanwhile the command ends with
+5, and the command again goes on from what that one wrote.
+
+An index of a repository may be given any name, also that of the index
+of a directory, `DIRECTORY/.aildb`. It is still of the repository:
+`aildb index DIRECTORY` ends with 2, and a search of `DIRECTORY` in
+words or by a picture, and `aildb mcp -d DIRECTORY`, search it as it
+is, without a refresh.
 
 The line has three keys more: `repository`, `commit` and `file`. A
 repository that git cannot read ends the command with 4, with what git

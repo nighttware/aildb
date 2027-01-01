@@ -58,6 +58,46 @@ pub fn origin(sections: &BTreeMap<String, Vec<u8>>) -> Result<Option<Origin>> {
         .ok_or_else(|| Error::invalid("the section of the repository of the index is not valid"))
 }
 
+/// Whether the index at `file` is of a repository: it is refreshed
+/// from there, and never from a directory it lies in.
+pub fn of_repository(file: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(file) {
+        Ok(_) => Ok(origin(&Index::open(file)?.root().sections)?.is_some()),
+        Err(_) => Ok(false),
+    }
+}
+
+/// What an index was when a run on a repository began.
+#[derive(PartialEq, Eq)]
+struct Seen {
+    origin: Origin,
+    sequence: u64,
+}
+
+/// What a run on a repository gives the writer of the index: what the
+/// files are of, and what the index was before they were fetched.
+pub(super) struct Fetched<'a> {
+    pub origin: &'a Origin,
+    seen: Option<Seen>,
+}
+
+impl Fetched<'_> {
+    /// Asked under the lock, where nothing changes any more: an error
+    /// if the index that is there now is not the one that was seen,
+    /// since another run may have made it of something else or of a
+    /// later commit while this one fetched.
+    pub fn may_write(&self, index: &Index, file: &Path) -> Result<()> {
+        let now = ours(index, file, &self.origin.url)?;
+        if self.seen.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        Err(Error::Busy(format!(
+            "another process wrote {} while the repository was fetched: the command again refreshes it",
+            file.display()
+        )))
+    }
+}
+
 /// What a run on a repository did.
 pub struct Indexed {
     pub summary: Summary,
@@ -103,7 +143,7 @@ pub fn run_repository(
         None => PathBuf::from(format!("{}.aildb", name_of(&whole)?)),
     };
     let had = match std::fs::symlink_metadata(&file) {
-        Ok(_) => Some(ours(&file, &url)?),
+        Ok(_) => Some(ours(&Index::open(&file)?, &file, &url)?),
         Err(_) => None,
     };
     if had.is_none() && options.model.is_none() {
@@ -121,7 +161,7 @@ pub fn run_repository(
         commit,
         aildb: env!("CARGO_PKG_VERSION").to_string(),
     };
-    if had.as_ref() == Some(&origin)
+    if had.as_ref().is_some_and(|h| h.origin == origin)
         && let Some(summary) = as_it_is(&file, options)?
     {
         return Ok(Indexed {
@@ -137,7 +177,19 @@ pub fn run_repository(
         commit: git.fetch(&copy.files())?,
         ..origin
     };
-    let summary = run_at(&copy.files(), &file, Some(&origin), options, None, progress)?;
+    crate::hook::stop("repository-fetched");
+    let fetched = Fetched {
+        origin: &origin,
+        seen: had,
+    };
+    let summary = run_at(
+        &copy.files(),
+        &file,
+        Some(&fetched),
+        options,
+        None,
+        progress,
+    )?;
     // a run that was told to end has a part of the commit alone
     let origin = match summary.stopped {
         true => Origin {
@@ -153,14 +205,16 @@ pub fn run_repository(
     })
 }
 
-/// The repository that the index `file` is of, which must be `url`.
-fn ours(file: &Path, url: &str) -> Result<Origin> {
-    let index = Index::open(file)?;
+/// What the index `file` is now, which must be of the repository `url`.
+fn ours(index: &Index, file: &Path, url: &str) -> Result<Seen> {
     let sections = &index.root().sections;
     match origin(sections)? {
         Some(o) if o.url == url => {
             state(sections, file)?;
-            Ok(o)
+            Ok(Seen {
+                origin: o,
+                sequence: index.root().sequence,
+            })
         }
         Some(o) => Err(Error::Usage(format!(
             "{} is the index of the repository {}: -o names another file",
