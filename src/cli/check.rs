@@ -6,7 +6,6 @@ use std::path::Path;
 use serde_json::{Map, json};
 
 use aildb::error::Result;
-use aildb::format::VERSION;
 use aildb::store::Index;
 
 pub fn run(file: &Path, out: &mut dyn Write) -> Result<()> {
@@ -19,7 +18,7 @@ pub fn run(file: &Path, out: &mut dyn Write) -> Result<()> {
     super::line(
         out,
         &json!({
-            "version": VERSION,
+            "version": report.version,
             "dimension": report.dimension,
             "measure": report.measure,
             "records": report.records,
@@ -33,6 +32,7 @@ pub fn run(file: &Path, out: &mut dyn Write) -> Result<()> {
             "sections": sections,
             "attachments": report.attachments,
             "attached": report.attached,
+            "stored": report.stored,
             "detached": report.detached,
         }),
     )

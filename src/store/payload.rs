@@ -7,8 +7,10 @@ use std::borrow::{Borrow, Cow};
 use super::reader::Index;
 use crate::error::{Error, Result};
 use crate::format::attachment::Attachment;
+use crate::format::frames::Frames;
 
-/// The most bytes of a piece.
+/// The bytes of a piece of what is stored as it is; of what is in
+/// frames a piece is a frame.
 const PIECE: usize = 1 << 20;
 
 /// An attachment of an index that is open. It is where the bytes are,
@@ -16,18 +18,29 @@ const PIECE: usize = 1 << 20;
 /// summed (`Index::attachment`). Two are equal if the index keeps the
 /// same bytes of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Payload<'a> {
-    bytes: &'a [u8],
+pub struct Payload<'a>(Form<'a>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form<'a> {
+    Raw(&'a [u8]),
+    Frames(Frames<'a>),
 }
 
 impl<'a> Payload<'a> {
-    pub(super) fn new(bytes: &'a [u8]) -> Payload<'a> {
-        Payload { bytes }
+    pub(super) fn raw_of(bytes: &'a [u8]) -> Payload<'a> {
+        Payload(Form::Raw(bytes))
+    }
+
+    pub(super) fn frames_of(frames: Frames<'a>) -> Payload<'a> {
+        Payload(Form::Frames(frames))
     }
 
     /// The number of bytes that were attached.
     pub fn len(&self) -> u64 {
-        self.bytes.len() as u64
+        match &self.0 {
+            Form::Raw(bytes) => bytes.len() as u64,
+            Form::Frames(frames) => frames.len(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -35,16 +48,29 @@ impl<'a> Payload<'a> {
     }
 
     /// The bytes where the index is mapped, if the file has them as
-    /// they were attached.
+    /// they were attached, and nothing if it has them compressed.
     pub fn raw(&self) -> Option<&'a [u8]> {
-        Some(self.bytes)
+        match self.0 {
+            Form::Raw(bytes) => Some(bytes),
+            Form::Frames(_) => None,
+        }
     }
 
     /// All the bytes. Where the file has them in another form they are
     /// made in memory, as many as `len` says: `pieces` and
     /// `AttachmentReader` are for those of a file of any length.
     pub fn bytes(&self) -> Result<Cow<'a, [u8]>> {
-        Ok(Cow::Borrowed(self.bytes))
+        if let Some(bytes) = self.raw() {
+            return Ok(Cow::Borrowed(bytes));
+        }
+        // the length is what a file says, and the bytes are made as
+        // the frames give them
+        let mut all = Vec::new();
+        let mut pieces = self.pieces();
+        while let Some(piece) = pieces.next_piece()? {
+            all.extend_from_slice(piece);
+        }
+        Ok(Cow::Owned(all))
     }
 
     /// The bytes from the first to the last, a piece at a time.
@@ -52,25 +78,45 @@ impl<'a> Payload<'a> {
         Pieces {
             payload: *self,
             next: 0,
+            decoded: Vec::new(),
+        }
+    }
+
+    /// The bytes of a piece, but for the last.
+    fn step(&self) -> u64 {
+        match &self.0 {
+            Form::Raw(_) => PIECE as u64,
+            Form::Frames(frames) => frames.frame(),
         }
     }
 
     fn count(&self) -> u64 {
-        self.len().div_ceil(PIECE as u64)
+        self.len().div_ceil(self.step())
     }
 
     /// The piece that has the byte `at`, which is before the last, and
     /// where the piece begins.
     fn piece_of(&self, at: u64) -> (u64, u64) {
-        let n = at / PIECE as u64;
-        (n, n * PIECE as u64)
+        let n = at / self.step();
+        (n, n * self.step())
     }
 
-    /// The piece `n`, which is below `count`.
-    fn piece(&self, n: u64) -> Result<&'a [u8]> {
-        let from = n as usize * PIECE;
-        let to = self.bytes.len().min(from + PIECE);
-        Ok(&self.bytes[from..to])
+    /// The piece `n`, which is below `count`: where the file is
+    /// mapped, or in `decoded`.
+    fn piece<'b>(&self, n: u64, decoded: &'b mut Vec<u8>) -> Result<&'b [u8]>
+    where
+        'a: 'b,
+    {
+        match &self.0 {
+            Form::Raw(bytes) => {
+                let from = n as usize * PIECE;
+                Ok(&bytes[from..bytes.len().min(from + PIECE)])
+            }
+            Form::Frames(frames) => {
+                frames.decode(n, decoded)?;
+                Ok(decoded)
+            }
+        }
     }
 }
 
@@ -78,6 +124,7 @@ impl<'a> Payload<'a> {
 pub struct Pieces<'a> {
     payload: Payload<'a>,
     next: u64,
+    decoded: Vec<u8>,
 }
 
 impl Pieces<'_> {
@@ -88,18 +135,24 @@ impl Pieces<'_> {
             return Ok(None);
         }
         self.next += 1;
-        self.payload.piece(self.next - 1).map(Some)
+        self.payload
+            .piece(self.next - 1, &mut self.decoded)
+            .map(Some)
     }
 }
 
 /// An attachment as a file that is read and sought in. It holds the
 /// index, or a reference to one, so an index that is given to it stays
 /// mapped for as long as it is read, also when another file takes the
-/// name of that one. The bytes are not summed.
+/// name of that one. Of an attachment in frames it holds the one that
+/// was read last. The bytes are not summed.
 pub struct AttachmentReader<I: Borrow<Index>> {
     index: I,
     attachment: Attachment,
     at: u64,
+    /// The frame that was decoded last, and which one it is.
+    decoded: Vec<u8>,
+    frame: Option<u64>,
 }
 
 impl<I: Borrow<Index>> AttachmentReader<I> {
@@ -114,6 +167,8 @@ impl<I: Borrow<Index>> AttachmentReader<I> {
             index,
             attachment,
             at: 0,
+            decoded: Vec::new(),
+            frame: None,
         }))
     }
 
@@ -132,7 +187,17 @@ impl<I: Borrow<Index>> AttachmentReader<I> {
         }
         let payload = self.index.borrow().payload(&self.attachment)?;
         let (n, begins) = payload.piece_of(self.at);
-        let piece = payload.piece(n)?;
+        let piece = match self.frame == Some(n) {
+            true => &self.decoded[..],
+            false => {
+                self.frame = None;
+                let piece = payload.piece(n, &mut self.decoded)?;
+                if payload.raw().is_none() {
+                    self.frame = Some(n);
+                }
+                piece
+            }
+        };
         let from = (self.at - begins) as usize;
         let n = out.len().min(piece.len() - from);
         out[..n].copy_from_slice(&piece[from..from + n]);

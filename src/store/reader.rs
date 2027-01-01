@@ -10,12 +10,15 @@ use memmap2::Mmap;
 
 use super::payload::Payload;
 use crate::error::{Error, Result};
-use crate::format::attachment::{self, Attachment};
+use crate::format::attachment::{self, Attachment, Form};
 use crate::format::bytes::{crc, f32s};
+use crate::format::frames::Frames;
 use crate::format::record::{Blobs, Records};
 use crate::format::root::{Root, SegmentRef};
 use crate::format::segment::{Part, PartKind, SegmentHead, padding_is_zero};
-use crate::format::{BLOCK_HEADER_LEN, BlockHeader, BlockKind, HEADER_LEN, Header, Measure};
+use crate::format::{
+    BLOCK_HEADER_LEN, BlockHeader, BlockKind, HEADER_LEN, Header, Measure, VERSION,
+};
 use crate::search::groups::Groups;
 use crate::search::score::is_unit;
 
@@ -64,6 +67,8 @@ pub struct Index {
 /// What `check` says of a file that it accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
+    /// The version of the format that the file has.
+    pub version: u32,
     pub dimension: u32,
     pub measure: &'static str,
     pub records: u64,
@@ -79,11 +84,13 @@ pub struct Report {
     /// The bytes of the file after that.
     pub tail: u64,
     pub sections: Vec<(String, u64)>,
-    /// The attachments of the index, the bytes they are, and the
-    /// bytes of the blocks of attachments that the root names no
-    /// longer, which a compaction leaves out.
+    /// The attachments of the index, the bytes they are, those that
+    /// the file has of them, each block counted once, and the bytes
+    /// of the blocks of attachments that the root names no longer,
+    /// which a compaction leaves out.
     pub attachments: u64,
     pub attached: u64,
+    pub stored: u64,
     pub detached: u64,
 }
 
@@ -170,7 +177,7 @@ impl Index {
             });
         }
         let attachments = match root.sections.get(attachment::SECTION) {
-            Some(section) => attachment::decode(section)?,
+            Some(section) => attachment::decode(header.version, section)?,
             None => BTreeMap::new(),
         };
         let loose = blocks[..found]
@@ -291,13 +298,13 @@ impl Index {
         let at = usize::try_from(a.offset).ok()?;
         let i = self.loose.binary_search_by(|b| b.at.cmp(&at)).ok()?;
         let block = self.loose[i];
-        (block.header.body_len == a.len.checked_add(7)? / 8 * 8).then_some(block)
+        (block.header.body_len == a.stored.checked_add(7)? / 8 * 8).then_some(block)
     }
 
     /// The bytes of the attachment `name`, or nothing if the index
     /// has none of that name. They are not summed: `check` does that,
     /// and whoever is to trust them sums them against the CRC-32 that
-    /// `attachments` has.
+    /// `attachments` has. None is decoded before it is asked for.
     pub fn attachment(&self, name: &str) -> Result<Option<Payload<'_>>> {
         let Some(a) = self.attachments.get(name) else {
             return Ok(None);
@@ -324,15 +331,19 @@ impl Index {
             .ok_or_else(|| Error::invalid("the file has not the attachment that was named"))?;
         // the walk saw the body end within the file, and the bytes
         // are no more than the body
-        Ok(&self.map[block.body()..block.body() + a.len as usize])
+        Ok(&self.map[block.body()..block.body() + a.stored as usize])
     }
 
     pub(super) fn payload(&self, a: &Attachment) -> Result<Payload<'_>> {
-        self.stored(a).map(Payload::new)
+        let stored = self.stored(a)?;
+        match a.form {
+            Form::Raw => Ok(Payload::raw_of(stored)),
+            Form::Frames => Frames::open(stored, a.len).map(Payload::frames_of),
+        }
     }
 
-    /// The bytes of the attachments of the index, and the bytes of
-    /// the blocks of attachments before the root that it does not
+    /// The bytes of the attachments of the index, as they were given
+    /// and those of each name, and the bytes of the blocks of attachments before the root that it does not
     /// name, with their block headers.
     pub fn attachment_bytes(&self) -> (u64, u64) {
         let named: std::collections::BTreeSet<u64> =
@@ -411,17 +422,24 @@ impl Index {
                 d.validate()?;
             }
         }
-        let mut places = std::collections::BTreeSet::new();
+        let mut places: BTreeMap<u64, Attachment> = BTreeMap::new();
         for (name, a) in &self.attachments {
             // for an error that names it
-            self.attachment(name)?;
-            let bytes = self.stored(a)?;
-            if !places.insert(a.offset) {
-                return Err(Error::invalid(format!(
-                    "the attachment {name:?} is in the block of another"
-                )));
+            if !self.has(a) {
+                self.attachment(name)?;
             }
-            if crc(bytes) != a.crc {
+            match places.insert(a.offset, *a) {
+                None => {}
+                // what was checked of the block is so of this name too
+                Some(same) if same == *a && self.header.version != VERSION => continue,
+                Some(_) => {
+                    return Err(Error::invalid(format!(
+                        "the attachment {name:?} is in the block of another"
+                    )));
+                }
+            }
+            let bytes = self.stored(a)?;
+            if crc(bytes) != a.stored_crc {
                 return Err(Error::invalid(format!(
                     "the attachment {name:?} has another CRC-32 than the root says"
                 )));
@@ -432,8 +450,26 @@ impl Index {
                     "the attachment {name:?} has bytes that are not zeros after it"
                 )));
             }
+            if a.form == Form::Raw {
+                continue;
+            }
+            // what it decodes to
+            let of = |e: Error| Error::invalid(format!("the attachment {name:?}: {e}"));
+            let frames = Frames::open(bytes, a.len).map_err(of)?;
+            frames.validate().map_err(of)?;
+            let mut pieces = Payload::frames_of(frames).pieces();
+            let mut sum = crc32fast::Hasher::new();
+            while let Some(piece) = pieces.next_piece().map_err(of)? {
+                sum.update(piece);
+            }
+            if sum.finalize() != a.crc {
+                return Err(Error::invalid(format!(
+                    "the attachment {name:?} decodes to bytes of another CRC-32 than the root says"
+                )));
+            }
         }
         let (attached, detached) = self.attachment_bytes();
+        let stored = places.values().map(|a| a.stored).sum();
         let total: u64 = self.root.segments.iter().map(|s| s.records).sum();
         let mut groups = 0;
         for s in &self.segments {
@@ -445,6 +481,7 @@ impl Index {
             .filter(|s| s.head.part(PartKind::Integers).is_some())
             .count();
         Ok(Report {
+            version: self.header.version,
             dimension: self.header.dimension,
             measure: self.header.measure.name(),
             records: self.root.live(),
@@ -463,6 +500,7 @@ impl Index {
                 .collect(),
             attachments: self.attachments.len() as u64,
             attached,
+            stored,
             detached,
         })
     }

@@ -243,12 +243,12 @@ checks all that [format.md](format.md#validation) lists. For a file it
 accepts it prints one line:
 
 ```
-{"version":1,"dimension":768,"measure":"cosine","records":1200,"removed":40,"segments":2,"groups":35,"int8":0,"sequence":3,"bytes":3904512,"tail":0,"sections":{"config":212},"attachments":0,"attached":0,"detached":0}
+{"version":1,"dimension":768,"measure":"cosine","records":1200,"removed":40,"segments":2,"groups":35,"int8":0,"sequence":3,"bytes":3904512,"tail":0,"sections":{"config":212},"attachments":0,"attached":0,"stored":0,"detached":0}
 ```
 
 | Field | Is |
 |---|---|
-| `version` | the version of the format |
+| `version` | the version of the format that the file has, 1 or 2 ([format.md](format.md)) |
 | `dimension` | the number of elements of a vector |
 | `measure` | `cosine`, `l2` or `dot` |
 | `records` | the records of the index |
@@ -261,7 +261,8 @@ accepts it prints one line:
 | `tail` | the bytes of the file after that, which a writer that was interrupted left; they are no fault |
 | `sections` | the name of each section of the root and the length of its bytes |
 | `attachments` | the attachments of the index ([format.md](format.md#attachments)): the files whose bytes the index of a directory keeps |
-| `attached` | the bytes they are |
+| `attached` | the bytes they are, as the files had them |
+| `stored` | the bytes that the file has of them: fewer where they are compressed, or where several are one block, which is counted once |
 | `detached` | the bytes of the blocks of attachments that the index names no longer; `compact` frees them |
 
 For a file it does not accept it ends with 3 and says the first thing

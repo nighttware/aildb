@@ -3,25 +3,30 @@
 
 use std::collections::BTreeMap;
 
-use aildb::format::attachment::{self, Attachment};
-use aildb::format::{BlockHeader, BlockKind};
+use aildb::format::attachment::{self, Attachment, Form};
+use aildb::format::{BlockHeader, BlockKind, COMPRESSED, VERSION};
 
 fn table(all: &[(&str, u64, u64, u32)]) -> BTreeMap<String, Attachment> {
     all.iter()
-        .map(|&(name, offset, len, crc)| (name.to_string(), Attachment { offset, len, crc }))
+        .map(|&(name, offset, len, crc)| (name.to_string(), Attachment::raw(offset, len, crc)))
         .collect()
 }
 
 fn why(section: &[u8]) -> String {
-    attachment::decode(section).unwrap_err().to_string()
+    attachment::decode(VERSION, section)
+        .unwrap_err()
+        .to_string()
 }
 
 #[test]
 fn the_section_as_bytes() {
-    assert_eq!(attachment::encode(&BTreeMap::new()), [0u8; 8]);
-    assert_eq!(attachment::decode(&[0u8; 8]).unwrap(), BTreeMap::new());
+    assert_eq!(attachment::encode(VERSION, &BTreeMap::new()), [0u8; 8]);
+    assert_eq!(
+        attachment::decode(VERSION, &[0u8; 8]).unwrap(),
+        BTreeMap::new()
+    );
     let all = table(&[("b/long name.txt", 32, 5, 0xDEADBEEF), ("a", 4096, 0, 7)]);
-    let bytes = attachment::encode(&all);
+    let bytes = attachment::encode(VERSION, &all);
     #[rustfmt::skip]
     let want: Vec<u8> = [
         // two attachments
@@ -35,16 +40,61 @@ fn the_section_as_bytes() {
     ]
     .concat();
     assert_eq!(bytes, want);
-    assert_eq!(attachment::decode(&bytes).unwrap(), all);
+    assert_eq!(attachment::decode(VERSION, &bytes).unwrap(), all);
+}
+
+#[test]
+fn the_section_of_the_second_version_as_bytes() {
+    let mut all = table(&[("a", 32, 5, 7)]);
+    let frames = Attachment {
+        offset: 72,
+        stored: 1000,
+        stored_crc: 0xDEADBEEF,
+        form: Form::Frames,
+        len: 70000,
+        crc: 9,
+    };
+    all.insert("b".into(), frames);
+    let bytes = attachment::encode(COMPRESSED, &all);
+    #[rustfmt::skip]
+    let want: Vec<u8> = [
+        &[2u8, 0, 0, 0, 0, 0, 0, 0][..],
+        &[1, 0, b'a', 0, 0, 0, 0, 0],
+        &32u64.to_le_bytes(), &5u64.to_le_bytes(), &5u64.to_le_bytes(),
+        &7u32.to_le_bytes(), &7u32.to_le_bytes(), &[0; 4], &[0; 4],
+        &[1, 0, b'b', 0, 0, 0, 0, 0],
+        &72u64.to_le_bytes(), &1000u64.to_le_bytes(), &70000u64.to_le_bytes(),
+        &0xDEADBEEFu32.to_le_bytes(), &9u32.to_le_bytes(), &1u32.to_le_bytes(), &[0; 4],
+    ]
+    .concat();
+    assert_eq!(bytes, want);
+    assert_eq!(attachment::decode(COMPRESSED, &bytes).unwrap(), all);
+    // the other version reads none of it as its own
+    assert!(attachment::decode(VERSION, &bytes).is_err());
+
+    for end in 0..bytes.len() {
+        assert!(attachment::decode(COMPRESSED, &bytes[..end]).is_err());
+    }
+    let why = |at: usize, byte: u8| {
+        let mut b = bytes.clone();
+        b[at] = byte;
+        attachment::decode(COMPRESSED, &b).unwrap_err().to_string()
+    };
+    // a form that is not known, and bytes where zeros are
+    assert!(why(48, 2).contains("the form 2, which is not known"));
+    assert!(why(52, 1).contains("not zeros"));
+    // what is stored as it is has one length and one sum
+    assert!(why(24, 6).contains("another length or sum"));
+    assert!(why(40, 6).contains("another length or sum"));
 }
 
 #[test]
 fn sections_that_are_refused() {
     let all = table(&[("a", 32, 5, 1), ("b", 72, 9, 2)]);
-    let bytes = attachment::encode(&all);
+    let bytes = attachment::encode(VERSION, &all);
     // cut anywhere, and with bytes after the last
     for end in 0..bytes.len() {
-        assert!(attachment::decode(&bytes[..end]).is_err(), "{end}");
+        assert!(attachment::decode(VERSION, &bytes[..end]).is_err(), "{end}");
     }
     let mut more = bytes.clone();
     more.extend_from_slice(&[0; 8]);
@@ -62,7 +112,7 @@ fn sections_that_are_refused() {
     assert!(why(&order).contains("distinct and in order"));
     let mut unnamed = bytes.clone();
     unnamed[8] = 0;
-    assert!(attachment::decode(&unnamed).is_err());
+    assert!(attachment::decode(VERSION, &unnamed).is_err());
     // a name that is not UTF-8, and bytes where zeros are
     let mut name = bytes.clone();
     name[10] = 0xFF;
@@ -72,7 +122,7 @@ fn sections_that_are_refused() {
     assert!(why(&zeros).contains("not zeros"));
     let mut pad = bytes;
     pad[12] = 1;
-    assert!(attachment::decode(&pad).is_err());
+    assert!(attachment::decode(VERSION, &pad).is_err());
 }
 
 #[test]

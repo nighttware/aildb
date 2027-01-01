@@ -437,7 +437,12 @@ fn original_of<'a>(
         if told() {
             return Ok(None);
         }
-        let Some(part) = pieces.next_piece()? else {
+        let part = pieces.next_piece().map_err(|e| {
+            Error::invalid(format!(
+                "the bytes that the index keeps of {path} cannot be read: {e}"
+            ))
+        })?;
+        let Some(part) = part else {
             break;
         };
         crc.update(part);

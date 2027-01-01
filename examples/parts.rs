@@ -51,7 +51,7 @@ fn rest(index: &Index, path: &Path, parts: u64) -> Result<Rest> {
     let attachments: BTreeMap<u64, u64> = index
         .attachments()
         .values()
-        .map(|a| (a.offset, a.len))
+        .map(|a| (a.offset, a.stored))
         .collect();
     let mut rest = Rest {
         headers: HEADER_LEN as u64,

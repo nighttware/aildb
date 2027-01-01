@@ -8,6 +8,7 @@ mod common;
 
 use std::path::Path;
 
+use aildb::format::VERSION;
 use aildb::index::{Options, run};
 use aildb::store::{Index, Writer};
 use common::{docx_file, docx_p, pdf_file, png_head, xlsx_file};
@@ -360,8 +361,10 @@ fn an_index_that_names_originals_it_has_not_gets_them_again() {
         a.offset += 8;
     }
     root.sequence += 1;
-    root.sections
-        .insert(attachment::SECTION.to_string(), attachment::encode(&all));
+    root.sections.insert(
+        attachment::SECTION.to_string(),
+        attachment::encode(VERSION, &all),
+    );
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(&root.block());
     std::fs::write(&path, bytes).unwrap();

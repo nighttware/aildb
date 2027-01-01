@@ -153,6 +153,11 @@ written for 0.4.1 is changed in these places for 0.5.0:
 |---|---|
 | takes the bytes of `index::Original::Kept` or of `store::Index::attachment` as a slice | each gives a `store::Payload`: `bytes` gives them all, borrowed from the mapping where the file has them as they were and made in memory where not, `raw` only those of the mapping, and `pieces` a piece at a time. `Original::bytes` is the first of these for an original |
 
+| makes a `format::attachment::Attachment` | `Attachment::raw` makes the one it was; it has `stored`, `stored_crc` and `form` too, what the file has of its bytes |
+| calls `format::attachment::encode` or `decode` | each has the version of the file before its argument |
+| makes a `format::Header` with every member, or a `store::Report` | the first has `version`, and `Header::new` makes the one it was; the second has `version` and `stored` |
+| takes every index to be of version 1 | an index whose originals are compressed is of version 2 ([format.md](format.md)), `Header::version` |
+
 What is new: `store::AttachmentReader`, an attachment as a file that is
 read and sought in, which holds the index or a reference to one.
 

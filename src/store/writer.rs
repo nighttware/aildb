@@ -745,11 +745,7 @@ impl Writer {
         drop(out);
         self.torn = false;
         let crc = hasher.finalize();
-        let put = Attachment {
-            offset: self.end,
-            len,
-            crc,
-        };
+        let put = Attachment::raw(self.end, len, crc);
         let before = self.attachments.insert(name.to_string(), put);
         self.undo.push((name.to_string(), before));
         let whole = header.encode().to_vec();
@@ -940,7 +936,7 @@ impl Writer {
             true => root.sections.remove(attachment::SECTION),
             false => root.sections.insert(
                 attachment::SECTION.to_string(),
-                attachment::encode(&self.attachments),
+                attachment::encode(self.header.version, &self.attachments),
             ),
         };
         root.sequence += 1;
