@@ -865,3 +865,9 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] Link the listing of the MCP server on Glama (2026-12-30):
   `glama.json` names the maintainer who may claim it, and the
   README has the link to it (`README.md`).
+- [x] Write every file that an index keeps to a directory
+  (2027-01-01): `aildb restore FILE -o DIRECTORY` and
+  `index::restore::restore`, to a new directory or an empty one, with
+  the files it has no bytes of said with why. A path that leaves the
+  directory is refused before anything is written (`docs/usage.md`,
+  `tests/cli_restore.rs`).

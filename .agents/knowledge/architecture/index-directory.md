@@ -1026,3 +1026,19 @@ refused by the command itself.
   queries do not use them. Concurrent appends under the same
   configuration continue to succeed. Covered deterministically via
   `after-query-embed` in `tests/index_query_race.rs`.
+- **Every file that an index keeps is written at once by a command of
+  its own, `aildb restore`** (2027-01-01), and not by `aildb original`
+  without a path, which prints the sum of one file and may write to a
+  pipe. It writes to a directory that is new or empty: nothing is
+  asked of what is there, no file is written over, and no link in it
+  leads a path elsewhere. What the index has no bytes of is said and is
+  no error, since a directory has seldom none such. Rejected: to keep
+  the bytes of every file, also of those without a record, so that the
+  directory comes back whole; an index of a directory with many
+  programs or archives in it would be mostly them. Waits for review.
+- **The paths of an index are checked before one is written**
+  (2027-01-01). An index is one portable file that is passed on, and
+  its list of files is bytes as any: a path with `..` or from the root
+  would be written where it says. One in a directory `.git` is refused
+  too, since no list of files has one and git runs what is in it.
+  Waits for review.

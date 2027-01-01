@@ -532,8 +532,9 @@ is compacted, as the records that were taken out do
 ([what a run does again](#what-a-run-does-again)).
 
 `aildb original FILE PATH -o OUTPUT` writes them to a file
-([usage.md](usage.md#original)), and a program that calls the
-library asks `index::original` for them, with an index that is open
+([usage.md](usage.md#original)), `aildb restore FILE -o DIRECTORY`
+those of every file ([usage.md](usage.md#restore)), and a program that
+calls the library asks `index::original` for them, with an index that is open
 and the path: it gives the bytes where the file of the index is
 mapped, copies none, and has summed them, by the CRC-32 of the root
 and by the SHA-256 and the length that the list of the files has.

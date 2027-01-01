@@ -14,6 +14,7 @@ aildb devices
 aildb check FILE
 aildb compact FILE
 aildb original FILE PATH -o OUTPUT
+aildb restore FILE -o DIRECTORY
 aildb --version
 aildb --help
 ```
@@ -369,3 +370,38 @@ A system that does not answer has not said that they are two: when
 a file is at `OUTPUT` and the two cannot be compared, as in a
 process that may open no file more, the command ends with 4 and a
 line `cannot tell whether OUTPUT is the index`, and writes nothing.
+
+## restore
+
+`aildb restore FILE -o DIRECTORY` writes every file whose bytes the
+index keeps ([index.md](index.md#the-original-of-a-file)) to
+`DIRECTORY`, under the path its records have, with the directories on
+the way to it. `FILE` is the file of the index, or the directory that
+was indexed, which is not read otherwise and need not be there. It
+prints:
+
+```
+{"files":2,"bytes":48961,"missing":[{"path":"tools/run.bin","reason":"the file gave no record, and the bytes of such a file are not kept"}]}
+```
+
+`missing` is the files of the index that it has no bytes of, each
+with why: a file that is no text and has no reader, an empty one, one
+that its reader could not read, and every file of an index that was
+made with `--store off`. With files that are missing the command ends
+with 0. The index has the bytes of a file and its path alone: a file
+is written with the mode and the time of a new one, so a script is
+not executable, and a link and an empty directory are not there.
+
+`DIRECTORY` is made if it is not there, in a directory that is, and
+is empty if it is: no file is written over, and one that has anything
+in it ends the command with 2. The files are written to a directory
+within it, `.aildb-restore.<process>.tmp`, and take their places when
+all of them are written. A command that fails removes what it wrote;
+one that is killed may leave that directory.
+
+The paths of an index are not believed, since an index may come from
+anyone: one with a path that leaves the directory, or that is in a
+directory `.git`, ends the command with 3, and nothing is written. The
+bytes of each file are summed before they are written, as those of
+`aildb original` are, and two paths that are one file to the system,
+as `A` and `a` may be, end it with 4.

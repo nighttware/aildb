@@ -6,6 +6,7 @@ pub mod chunk;
 pub mod docx;
 pub mod extract;
 pub mod picture;
+pub mod restore;
 #[cfg(feature = "video")]
 pub mod scene;
 pub mod source;
@@ -335,16 +336,48 @@ pub fn original_until<'a>(
     path: &str,
     stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Option<Original<'a>>> {
-    let told = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
-    let found = |o: Original<'a>| Ok(Some(o));
+    let (config, manifest) = of_files(index)?;
+    original_of(index, (&config, &manifest), path, stop)
+}
+
+/// The configuration and the list of the files of the index of a
+/// directory.
+fn of_files(index: &Index) -> Result<(Config, Manifest)> {
     let sections = &index.root().sections;
     let (Some(config), Some(manifest)) = (sections.get(CONFIG), sections.get(MANIFEST)) else {
         return Err(Error::invalid(
             "the file is no index of a directory, and keeps the bytes of no file",
         ));
     };
-    let config = Config::decode(config)?;
-    let manifest = Manifest::decode(manifest)?;
+    Ok((Config::decode(config)?, Manifest::decode(manifest)?))
+}
+
+/// The paths of the files of the index of a directory, in their
+/// order, also of those that gave no record.
+fn files_of(index: &Index) -> Result<Vec<String>> {
+    Ok(of_files(index)?.1.files.into_keys().collect())
+}
+
+/// What `original` gives of each file of the index, in the order of
+/// their paths.
+fn each_original(index: &Index, each: &mut dyn FnMut(&str, Original) -> Result<()>) -> Result<()> {
+    let (config, manifest) = of_files(index)?;
+    for path in manifest.files.keys() {
+        if let Some(original) = original_of(index, (&config, &manifest), path, None)? {
+            each(path, original)?;
+        }
+    }
+    Ok(())
+}
+
+fn original_of<'a>(
+    index: &'a Index,
+    (config, manifest): (&Config, &Manifest),
+    path: &str,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Option<Original<'a>>> {
+    let told = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
+    let found = |o: Original<'a>| Ok(Some(o));
     let Some(filed) = manifest.files.get(path) else {
         return found(Original::NotKept(NotKept::NoFile));
     };
