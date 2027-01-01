@@ -4,7 +4,7 @@
 //! in the same one.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -18,6 +18,8 @@ use crate::format::{BLOCK_HEADER_LEN, BlockHeader, BlockKind};
 pub(super) struct Last {
     at: u64,
     end: u64,
+    /// The header of its block, which has the CRC-32 of the rest.
+    header: Vec<u8>,
     sum: [u8; 32],
 }
 
@@ -26,6 +28,7 @@ impl Last {
         Last {
             at,
             end: at + block.len() as u64,
+            header: block[..BLOCK_HEADER_LEN].to_vec(),
             sum: Sha256::digest(block).into(),
         }
     }
@@ -117,15 +120,9 @@ pub(super) struct Block {
 }
 
 impl Block {
-    fn has_head(&self, file: &mut File) -> std::io::Result<bool> {
-        file.seek(SeekFrom::Start(self.at))?;
-        let mut head = vec![0; self.head.len()];
-        Ok(whole(file.read_exact(&mut head))? && head == self.head)
-    }
-
     /// `part` is where the bytes are read to.
     fn is_of(&self, file: &mut File, part: &mut [u8]) -> std::io::Result<bool> {
-        if !self.has_head(file)? {
+        if !has_bytes(file, self.at, &self.head)? {
             return Ok(false);
         }
         for &(len, crc) in &self.parts {
@@ -150,6 +147,12 @@ impl Block {
         }
         Ok(true)
     }
+}
+
+fn has_bytes(file: &mut File, at: u64, bytes: &[u8]) -> std::io::Result<bool> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut now = vec![0; bytes.len()];
+    Ok(whole(file.read_exact(&mut now))? && now == bytes)
 }
 
 /// Whether what was read was there; other errors stay errors.
@@ -192,29 +195,37 @@ pub(super) fn is_there(
 }
 
 /// Whether a writer may write at `end`, where what it has in `file`
-/// ends: what it wrote last is there, and no root after it. It is asked
-/// before each block, and so reads no more than the head of the last.
+/// ends. It is asked before each block. At the end of the file nothing
+/// is written over, and what the writer wrote last is there. Before it
+/// are zeros that could not be cut, or what someone else put there: the
+/// blocks are then followed from the last root on, since `end` may be
+/// within one of another.
 pub(super) fn may_write(
     file: &mut File,
     last: &Last,
     added: Option<&Block>,
     end: u64,
 ) -> std::io::Result<bool> {
-    let there = match added {
-        Some(block) => block.has_head(file)?,
-        None => last.is_of(file)?,
-    };
-    Ok(there && !has_root(file, end)?)
+    if end < file.metadata()?.len() {
+        return Ok(has_bytes(file, last.at, &last.header)? && !has_root(file, last.end)?);
+    }
+    match added {
+        Some(block) => has_bytes(file, block.at, &block.head),
+        None => last.is_of(file),
+    }
 }
 
-/// Whether a reader of the file finds a root from `at` on, where a block
-/// begins. It would take that one: what a writer leaves after its last
-/// root has none, whole or not.
+/// Whether a reader of the file takes a root from `at` on, where a block
+/// begins: a whole one that has its CRC-32, as `Index::open` takes it. A
+/// root that is damaged, or that was not written to its end, is passed
+/// over as it is there.
 fn has_root(file: &mut File, mut at: u64) -> std::io::Result<bool> {
     let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(at))?;
+    // small blocks are many to a read
+    let mut file = BufReader::new(file);
     let mut header = [0; BLOCK_HEADER_LEN];
     loop {
-        file.seek(SeekFrom::Start(at))?;
         if !whole(file.read_exact(&mut header))? {
             return Ok(false);
         }
@@ -225,10 +236,26 @@ fn has_root(file: &mut File, mut at: u64) -> std::io::Result<bool> {
         if header.body_len > len.saturating_sub(at) {
             return Ok(false);
         }
-        if header.kind == BlockKind::Root {
+        at += header.body_len;
+        if header.kind != BlockKind::Root {
+            file.seek_relative(header.body_len as i64)?;
+            continue;
+        }
+        let mut sum = crc32fast::Hasher::new();
+        let mut left = header.body_len;
+        while left > 0 {
+            let part = file.fill_buf()?;
+            if part.is_empty() {
+                return Ok(false);
+            }
+            let n = left.min(part.len() as u64) as usize;
+            sum.update(&part[..n]);
+            file.consume(n);
+            left -= n as u64;
+        }
+        if sum.finalize() == header.head_crc {
             return Ok(true);
         }
-        at += header.body_len;
     }
 }
 

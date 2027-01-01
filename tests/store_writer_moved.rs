@@ -9,7 +9,7 @@ use std::path::Path;
 
 use aildb::error::{Error, Result};
 use aildb::format::{Header, Measure};
-use aildb::store::{Index, Writer};
+use aildb::store::{Found, Index, Writer, compact};
 
 /// An index of one attachment and a later one of two, which begins with
 /// the same bytes.
@@ -94,4 +94,81 @@ fn a_root_that_came_after_that_of_a_writer_stays() {
         }
     }
     aildb::hook::fail(None);
+    inside_an_attachment(&top.path().join("inside.aildb"));
+    damaged(&top.path().join("damaged.aildb"));
+}
+
+/// Where the writer is to write over zeros, the later index has an
+/// attachment, whose bytes are there what the writer wrote last and
+/// zeros after it: that it looks like its own does not say that it is.
+fn inside_an_attachment(path: &Path) {
+    let (base, _) = snapshots(path);
+    std::fs::write(path, &base).unwrap();
+    let steps = |w: &mut Writer| {
+        w.attach("c", 32, &mut &[1; 32][..]).unwrap();
+        let at = w.length().unwrap().min(base.len() as u64 + 64) as usize;
+        w.attach("d", 5, &mut &b"hello"[..]).unwrap();
+        at
+    };
+    let mut w = Writer::append(path).unwrap();
+    let at = steps(&mut w);
+    drop(w);
+    let mut bytes = vec![0; 32];
+    bytes.extend_from_slice(&std::fs::read(path).unwrap()[at..]);
+    bytes.resize(512, 0);
+    std::fs::write(path, &base).unwrap();
+    let mut w = Writer::append(path).unwrap();
+    w.attach("b", 512, &mut &bytes[..]).unwrap();
+    w.publish().unwrap();
+    drop(w);
+    let later = std::fs::read(path).unwrap();
+
+    let mut zeros = base.clone();
+    zeros.resize(later.len(), 0);
+    std::fs::write(path, &zeros).unwrap();
+    aildb::hook::fail(Some("cut"));
+    let mut w = Writer::append(path).unwrap();
+    aildb::hook::fail(None);
+    steps(&mut w);
+    std::fs::write(path, &later).unwrap();
+    let done = w.attach("e", 5, &mut &b"world"[..]);
+    assert!(matches!(done, Err(Error::Busy(_))), "{done:?}");
+    assert!(std::fs::read(path).unwrap() == later);
+    drop(w);
+    Index::open(path).unwrap().verify().unwrap();
+}
+
+/// A root that has not its CRC-32 is none to a reader, and is no other
+/// writer's: the index before it is found, compacted and appended to.
+/// Where a whole one is after it, a reader takes that one.
+fn damaged(path: &Path) {
+    let (base, later) = snapshots(path);
+    let mut torn = later.clone();
+    *torn.last_mut().unwrap() ^= 1;
+    std::fs::write(path, &torn).unwrap();
+    let (found, index) = Found::open(path).unwrap();
+    assert_eq!(index.end(), base.len() as u64);
+    drop(index);
+    assert!(found.is_at(path));
+    compact(path).unwrap();
+    assert_eq!(Index::open(path).unwrap().verify().unwrap().tail, 0);
+    std::fs::write(path, &torn).unwrap();
+    Writer::append(path).unwrap().publish().unwrap();
+    assert_eq!(Index::open(path).unwrap().verify().unwrap().tail, 0);
+
+    // the writer has zeros, and gets the damaged root and a whole one
+    let root = Index::open(path).unwrap().root_at() as usize;
+    let root = std::fs::read(path).unwrap()[root..].to_vec();
+    let mut other = torn.clone();
+    other.extend_from_slice(&root);
+    let mut zeros = base.clone();
+    zeros.resize(other.len(), 0);
+    std::fs::write(path, &zeros).unwrap();
+    aildb::hook::fail(Some("cut"));
+    let mut w = Writer::append(path).unwrap();
+    aildb::hook::fail(None);
+    std::fs::write(path, &other).unwrap();
+    let done = w.attach("c", 5, &mut &b"third"[..]);
+    assert!(matches!(done, Err(Error::Busy(_))), "{done:?}");
+    assert!(std::fs::read(path).unwrap() == other);
 }
