@@ -400,8 +400,17 @@ not executable, and a link and an empty directory are not there.
 is empty if it is: no file is written over, and one that has anything
 in it ends the command with 2. The files are written to a directory
 within it, `.aildb-restore.<process>.tmp`, and take their places when
-all of them are written. A command that fails removes what it wrote;
-one that is killed may leave that directory.
+all of them are written. A file or a directory that someone makes
+there meanwhile, by a name that is to be placed, ends the command with
+4 and stays. A command that fails before the last file has its place
+removes what it wrote and nothing else; one that is killed may leave
+that directory and a part of the files.
+
+Once every file has its place nothing is undone. The command may still
+end with 4, where that directory cannot be removed or where the line
+cannot be written, as to a pipe that is closed: the error then begins
+with `every file is in DIRECTORY`, and the command is not to be given
+again.
 
 The paths of an index are not believed, since an index may come from
 anyone: one with a path that leaves the directory, or that is in a

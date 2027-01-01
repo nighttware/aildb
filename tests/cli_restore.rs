@@ -168,3 +168,30 @@ fn bytes_that_were_changed_leave_no_part() {
     assert_eq!(r.code, Some(3), "{}", r.err);
     assert_eq!(names(top.path()), ["d"]);
 }
+
+/// The line that says what was written may not be: the files are there,
+/// and the error says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_that_is_full_says_that_the_files_are_there() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), b"a text").unwrap();
+    index(&dir, &["-m", "fake:8"]);
+    let to = top.path().join("out");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let r = std::process::Command::new(env!("CARGO_BIN_EXE_aildb"))
+        .arg("restore")
+        .args([&dir, Path::new("-o"), &to])
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(4));
+    let said = String::from_utf8(r.stderr).unwrap();
+    assert!(said.contains("every file is in"), "{said}");
+    assert_eq!(names(&to), ["a.txt"]);
+}

@@ -1,7 +1,7 @@
 ---
 title: The index of a directory
 last-verified: 2027-01-01
-sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs, tests/index_repository_race.rs
+sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs, tests/index_repository_race.rs, tests/index_restore_race.rs
 status: current
 ---
 
@@ -1042,6 +1042,14 @@ refused by the command itself.
   would be written where it says. One in a directory `.git` is refused
   too, since no list of files has one and git runs what is in it.
   Waits for review.
+- **A restored file gets its place as a second name of the one that
+  was staged** (2027-01-01), since a rename takes the place of a file
+  that was written after the directory was found empty, and a link
+  does not. While the staged one is there it also says whether a file
+  is still the one that was placed, before it is taken away after an
+  error. A file system without links gets a copy to a new file.
+  Rejected: the renames without replacement of each system, which are
+  three calls outside the standard library. Waits for review.
 - **The index of a repository is a file alone** (2027-01-01), and its
   files are in it as originals: no copy of the repository stays. So
   the index can be passed on, and nothing on the disk has to be kept
