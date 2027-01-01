@@ -81,17 +81,19 @@ impl Found {
     }
 
     /// What a writer has in `file`, whose root in use is `last`.
-    pub(super) fn of(file: &File, last: &Last) -> std::io::Result<Found> {
+    pub(super) fn of(file: &File, last: &Last, len: u64) -> std::io::Result<Found> {
         Ok(Found {
             file: same_file::Handle::from_file(file.try_clone()?)?,
             last: last.clone(),
-            len: file.metadata()?.len(),
+            len,
         })
     }
 
     /// Whether it is what has the name `path` now, with nothing more.
     pub fn is_at(&self, path: &Path) -> bool {
-        has(path, &self.file, &self.last, Some(self.len)).unwrap_or(false)
+        File::open(path)
+            .and_then(|mut now| has(&mut now, &self.file, &self.last, self.len))
+            .unwrap_or(false)
     }
 
     /// Whether it is `file`.
@@ -101,22 +103,87 @@ impl Found {
     }
 }
 
-/// Whether what has the name `path` is the file of a writer, with the
-/// root `last` in it, whatever the writer wrote after that.
-pub(super) fn is_there(path: &Path, file: &File, last: &Last) -> bool {
-    let file = file.try_clone().and_then(same_file::Handle::from_file);
-    file.and_then(|file| has(path, &file, last, None))
-        .unwrap_or(false)
+/// A block that a writer added and no root names yet, as it is to be in
+/// the file.
+#[derive(Debug)]
+pub(super) struct Block {
+    pub at: u64,
+    /// The header of the block, and the head of a segment.
+    pub head: Vec<u8>,
+    /// Each part that follows: its bytes, with the zeros after them
+    /// left out, and their CRC-32.
+    pub parts: Vec<(u64, u32)>,
 }
 
-fn has(
+impl Block {
+    fn is_of(&self, file: &mut File) -> std::io::Result<bool> {
+        file.seek(SeekFrom::Start(self.at))?;
+        let mut head = vec![0; self.head.len()];
+        if !whole(file.read_exact(&mut head))? || head != self.head {
+            return Ok(false);
+        }
+        let mut part = vec![0; 1 << 18];
+        for &(len, crc) in &self.parts {
+            let mut sum = crc32fast::Hasher::new();
+            let mut left = len;
+            while left > 0 {
+                let want = left.min(part.len() as u64) as usize;
+                if !whole(file.read_exact(&mut part[..want]))? {
+                    return Ok(false);
+                }
+                sum.update(&part[..want]);
+                left -= want as u64;
+            }
+            let mut zeros = [0; 8];
+            let zeros = &mut zeros[..(len.next_multiple_of(8) - len) as usize];
+            if !whole(file.read_exact(zeros))? || zeros.iter().any(|b| *b != 0) {
+                return Ok(false);
+            }
+            if sum.finalize() != crc {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Whether what was read was there; other errors stay errors.
+fn whole(read: std::io::Result<()>) -> std::io::Result<bool> {
+    match read {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether what has the name `path` is the file of a writer, of `len`
+/// bytes, with the root `last` and the blocks `added` after it. A root
+/// that another program put after `last` makes the file longer.
+pub(super) fn is_there(
     path: &Path,
-    file: &same_file::Handle,
+    file: &File,
     last: &Last,
-    len: Option<u64>,
+    len: u64,
+    added: &[Block],
 ) -> std::io::Result<bool> {
-    let mut now = File::open(path)?;
+    let file = same_file::Handle::from_file(file.try_clone()?)?;
+    let mut now = match File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        now => now?,
+    };
+    if !has(&mut now, &file, last, len)? {
+        return Ok(false);
+    }
+    for block in added {
+        if !block.is_of(&mut now)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn has(now: &mut File, file: &same_file::Handle, last: &Last, len: u64) -> std::io::Result<bool> {
     Ok(same_file::Handle::from_file(now.try_clone()?)? == *file
-        && len.is_none_or(|len| now.metadata().is_ok_and(|m| m.len() == len))
-        && last.is_of(&mut now)?)
+        && now.metadata()?.len() == len
+        && last.is_of(now)?)
 }

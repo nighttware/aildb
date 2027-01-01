@@ -1475,11 +1475,10 @@ fn run_at(
     };
     let (held, mut manifest, mut rules) = match &old {
         Some((c, m, r)) if c.same_records(&config) => {
-            let read = match &expected {
-                Expected::This(found) => Some(found),
-                _ => None,
+            let writer = match &expected {
+                Expected::This(found) => Writer::append_read(path, lock, found)?,
+                _ => Writer::append_held(path, lock)?,
             };
-            let writer = Writer::append_held(path, lock, read)?;
             (Held::Append(Box::new(writer)), m.clone(), r.clone())
         }
         Some(_) => {
@@ -2636,7 +2635,14 @@ fn run_at(
     // written again
     let detached = match writer.attachments().is_empty() && originals.is_empty() {
         true => 0,
-        false => Index::open(path)?.attachment_bytes().1,
+        false => match Index::open(path) {
+            Ok(index) => index.attachment_bytes().1,
+            // it may be that the index has not the name any more
+            Err(e) => {
+                writer.still_there()?;
+                return Err(e);
+            }
+        },
     };
     // what was read by the name is of the index that the run wrote
     writer.still_there()?;

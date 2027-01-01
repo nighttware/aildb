@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use super::found::{Found, Last, is_there};
+use super::found::{Block, Found, Last, is_there};
 use super::identity::Identity;
 use super::scratch::Numbers;
 use crate::error::{Error, Result};
@@ -343,6 +343,13 @@ pub struct Writer {
     expected: Expected,
     /// The root in use as the file has it; none for a file that is new.
     last: Option<Last>,
+    /// What was added since that root, for an append to find it in the
+    /// file before it is named. A new file has a name of its own until
+    /// it is published, and is not read again.
+    added: Vec<Block>,
+    /// How long the file is by what the writer did; none after a write
+    /// that failed.
+    extent: Option<u64>,
     header: Header,
     root: Root,
     end: u64,
@@ -388,6 +395,8 @@ impl Writer {
             new: true,
             expected: Expected::Anything,
             last: None,
+            added: Vec::new(),
+            extent: None,
             header,
             root: Root::default(),
             end: bytes.len() as u64,
@@ -413,14 +422,23 @@ impl Writer {
     /// knows no attachment, leaves the section that names them and
     /// none of their blocks.
     pub fn append(path: &Path) -> Result<Writer> {
-        Writer::append_held(path, lock(path)?, None)
+        Writer::append_held(path, lock(path)?)
     }
 
     /// `append`, for whoever took the lock of `path` already, with
-    /// `lock`, to read the file before it chose to append to it. It
-    /// is `Error::Busy` if the index is not `read` any more, and
-    /// nothing of it is changed then.
-    pub fn append_held(path: &Path, lock: Lock, read: Option<&Found>) -> Result<Writer> {
+    /// `lock`, to read the file before it chose to append to it.
+    pub fn append_held(path: &Path, lock: Lock) -> Result<Writer> {
+        Writer::append_to(path, lock, None)
+    }
+
+    /// `append_held`, to the index that was `read`: where another
+    /// program changed it since, it is `Error::Busy` and nothing of it
+    /// is changed.
+    pub fn append_read(path: &Path, lock: Lock, read: &Found) -> Result<Writer> {
+        Writer::append_to(path, lock, Some(read))
+    }
+
+    fn append_to(path: &Path, lock: Lock, read: Option<&Found>) -> Result<Writer> {
         let name = path.display();
         let mut file = OpenOptions::new()
             .write(true)
@@ -445,7 +463,9 @@ impl Writer {
                     .collect::<BTreeMap<String, Attachment>>(),
             )
         };
+        let mut extent = end;
         if tail > 0 && (crate::hook::fails("cut") || file.set_len(end).is_err()) {
+            extent += tail;
             // Windows does not cut a file that a reader has mapped:
             // zeros, which are no block, are written in the place of
             // what is not cut
@@ -463,6 +483,8 @@ impl Writer {
             new: false,
             expected: Expected::Anything,
             last: Some(last),
+            added: Vec::new(),
+            extent: Some(extent),
             header,
             root,
             end,
@@ -485,7 +507,7 @@ impl Writer {
     pub(super) fn into_lock(mut self) -> Result<(PathBuf, Lock, Option<Found>)> {
         let found = match &self.last {
             Some(last) => Some(
-                Found::of(&self.file, last)
+                Found::of(&self.file, last, self.length()?)
                     .map_err(|e| Error::io(format!("cannot read {}", self.path.display()), e))?,
             ),
             None => None,
@@ -627,6 +649,7 @@ impl Writer {
         // until the segment is whole, what is written of it is bytes
         // after the end of what the writer has
         self.at_end()?;
+        let extent = self.extent.take();
         self.torn = true;
         let zeros = [0u8; 8];
         let failed = |e| self.write_error(e);
@@ -655,7 +678,10 @@ impl Writer {
             records: n,
             removed: Vec::new(),
         });
-        self.end += 32 + block.body_len;
+        let mut whole = block.encode().to_vec();
+        whole.extend_from_slice(&head);
+        let parts = sums.iter().map(|&(_, len, crc)| (len, crc)).collect();
+        self.wrote(whole, parts, 32 + block.body_len, extent);
         self.unsynced = true;
         Ok(())
     }
@@ -680,6 +706,7 @@ impl Writer {
         }
         let header = attachment::block_header(len);
         self.at_end()?;
+        let extent = self.extent.take();
         self.torn = true;
         let failed = |e| self.write_error(e);
         let mut out = BufWriter::with_capacity(1 << 20, &self.file);
@@ -716,17 +743,33 @@ impl Writer {
         out.flush().map_err(failed)?;
         drop(out);
         self.torn = false;
+        let crc = hasher.finalize();
         let put = Attachment {
             offset: self.end,
             len,
-            crc: hasher.finalize(),
+            crc,
         };
         let before = self.attachments.insert(name.to_string(), put);
         self.undo.push((name.to_string(), before));
-        self.end += 32 + header.body_len;
+        let whole = header.encode().to_vec();
+        self.wrote(whole, vec![(len, crc)], 32 + header.body_len, extent);
         self.unsynced = true;
         crate::hook::stop("attachment-written");
         Ok(())
+    }
+
+    /// A block that is whole in the file, of `len` bytes, is what the
+    /// writer has at its end; the file was `extent` bytes before it.
+    fn wrote(&mut self, head: Vec<u8>, parts: Vec<(u64, u32)>, len: u64, extent: Option<u64>) {
+        if self.last.is_some() {
+            self.added.push(Block {
+                at: self.end,
+                head,
+                parts,
+            });
+        }
+        self.end += len;
+        self.extent = Some(extent.unwrap_or(0).max(self.end));
     }
 
     /// The attachment `name` taken out of the index, as of the next
@@ -792,6 +835,7 @@ impl Writer {
         }
         self.torn |= self.end > mark.end;
         self.end = mark.end;
+        self.added.retain(|b| b.at < mark.end);
         self.at_end()
     }
 
@@ -800,8 +844,18 @@ impl Writer {
     /// write goes there: a write that fails leaves the file at any
     /// place within what it was writing.
     fn at_end(&mut self) -> Result<()> {
+        let len = self.file.metadata().map_err(|e| self.write_error(e))?.len();
+        // what another program put in the file is not written over, nor
+        // cut: a look at the length tells most of it, and the root in
+        // use is looked at before anything is cut
+        if let Some(last) = &self.last {
+            let same = self.extent.is_none_or(|extent| extent == len)
+                && (!self.torn || self.has(last, len, &[])?);
+            if !same {
+                return Err(changed(&self.path, "nothing more is written to it"));
+            }
+        }
         if self.torn {
-            let len = self.file.metadata().map_err(|e| self.write_error(e))?.len();
             let tail = len.saturating_sub(self.end);
             if tail > 0 && (crate::hook::fails("cut") || self.file.set_len(self.end).is_err()) {
                 // as for the tail that an interrupted writer left:
@@ -813,6 +867,11 @@ impl Writer {
                     .map_err(|e| self.write_error(e))?;
             }
             self.torn = false;
+            self.extent = None;
+        }
+        // as long as the writer has it, or longer by zeros
+        if self.extent.is_none() {
+            self.extent = Some(self.length()?);
         }
         self.file
             .seek(SeekFrom::Start(self.end))
@@ -880,7 +939,7 @@ impl Writer {
             self.unsynced = false;
         }
         crate::hook::stop("segments-synced");
-        if !self.is_there() {
+        if !self.is_there(&self.added)? {
             return Err(changed(&self.path, "nothing is published"));
         }
         let block = root.block();
@@ -888,18 +947,20 @@ impl Writer {
         // until it is of the index: if it is not written whole, or
         // the new file does not get its name, the next write cuts it
         self.at_end()?;
+        let extent = self.extent.take();
         self.torn = true;
         self.file
             .write_all(&block)
             .map_err(|e| self.write_error(e))?;
         let last = Last::new(self.end, &block);
         let len = self.end + block.len() as u64;
+        let extent = extent.unwrap_or(0).max(len);
         crate::hook::stop("root-written");
         let synced = self.file.sync_all();
         if !self.new {
             // a reader finds the root, whatever the system says of
             // the disk
-            self.published(root, last, len);
+            self.published(root, last, len, extent);
             synced.map_err(|e| {
                 Error::Unconfirmed(format!("cannot sync {}", self.path.display()), e)
             })?;
@@ -912,7 +973,7 @@ impl Writer {
         self.take_name()?;
         // the file has its name: nothing is to be removed, and what
         // follows is appended to it
-        self.published(root, last, len);
+        self.published(root, last, len, extent);
         self.new = false;
         self.expected = Expected::Anything;
         self.target = self.path.clone();
@@ -992,7 +1053,7 @@ impl Writer {
     /// of the index any more: what is said of it would be said of
     /// another.
     pub fn still_there(&self) -> Result<()> {
-        match self.is_there() {
+        match self.is_there(&[])? {
             true => Ok(()),
             false => Err(changed(
                 &self.path,
@@ -1001,20 +1062,33 @@ impl Writer {
         }
     }
 
-    /// Whether the index still has its name; a new file has none yet.
-    fn is_there(&self) -> bool {
+    /// Whether the index still has its name, with the blocks `added`
+    /// and nothing that the writer did not write; a new file has no
+    /// name yet.
+    fn is_there(&self, added: &[Block]) -> Result<bool> {
         match &self.last {
-            Some(last) => is_there(&self.path, &self.file, last),
-            None => true,
+            Some(last) => self.has(last, self.length()?, added),
+            None => Ok(true),
         }
     }
 
-    /// The bytes of the file that the writer has, whatever has its name.
-    pub fn length(&self) -> Result<u64> {
-        let about = self.file.metadata();
-        about
-            .map(|m| m.len())
+    fn has(&self, last: &Last, len: u64, added: &[Block]) -> Result<bool> {
+        is_there(&self.path, &self.file, last, len, added)
             .map_err(|e| Error::io(format!("cannot read {}", self.path.display()), e))
+    }
+
+    /// The bytes of the file that the writer has, as it left them:
+    /// where its last root ends, but where bytes after it could not be
+    /// cut.
+    pub fn length(&self) -> Result<u64> {
+        match self.extent {
+            Some(extent) => Ok(extent),
+            None => self
+                .file
+                .metadata()
+                .map(|m| m.len())
+                .map_err(|e| self.write_error(e)),
+        }
     }
 
     /// Whether the new file still has the name it was made by.
@@ -1026,7 +1100,9 @@ impl Writer {
 
     /// The root that was written is of the index, which is `end`
     /// bytes: the marks that were taken are of what is published now.
-    fn published(&mut self, root: Root, last: Last, end: u64) {
+    fn published(&mut self, root: Root, last: Last, end: u64, extent: u64) {
+        self.added.clear();
+        self.extent = Some(extent);
         self.root = root;
         self.last = Some(last);
         self.marks.clear();

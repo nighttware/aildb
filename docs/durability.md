@@ -53,8 +53,11 @@ moves a file. So before step 3 `index` and `compact` look whether what
 has the name is the index they read, or nothing where they found none,
 and end with 5 where it is not. An index is the same if it is the same
 file, of the same length, with the same bytes in its last root. `build`
-replaces whatever is there. An append looks before it writes its root,
-and again once the root is on the disk: where the index was moved in
+replaces whatever is there. An append looks before it writes its root:
+the file is as long as the writer left it, so that no root of another
+came after the last, and each block that was added since is read again
+and has the head and the CRC-32 it was written with. It looks at the
+file, its length and its last root again once the root is on the disk: where the index was moved in
 between, the command ends with 5 and the file that was moved has what
 was indexed. The compaction that ends a run is of the index that the
 run published, or ends with 5. Between the look and the rename over a file that was read there is a
@@ -62,7 +65,9 @@ moment in which another program may still put one there; for a name
 that was free there is none, but where the file system has no second
 names for a file. An append has such a moment too, and bytes that
 another program writes into the file while segments are added to it may
-get those after them.
+get those after them, where they make it as long as it was; where not,
+nothing more is written. The blocks of a new file are not read again:
+it has a name of its own until it is published.
 
 The next writer knows what a killed one left by the lock file, which
 has one line while a new file is written and is empty otherwise:

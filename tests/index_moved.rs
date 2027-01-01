@@ -172,4 +172,103 @@ fn what_another_program_puts_in_the_place_of_an_index_stays() {
     std::fs::write(&to, &was).unwrap();
     compact(&to).unwrap();
     index(&p, &to, &prefixed).unwrap();
+
+    snapshots(&at.join("snapshots"));
+}
+
+/// An index is copied back over itself as it was before or is later: its
+/// roots before the last are in both, so that none of them says which
+/// one it is. With the files themselves in the index and without.
+fn snapshots(at: &Path) {
+    std::fs::create_dir(at).unwrap();
+    for store in [true, false] {
+        let options = Options {
+            store: Some(store),
+            ..options("fake:8")
+        };
+        let prefixed = Options {
+            query_prefix: Some("search ".into()),
+            ..options.clone()
+        };
+        let dir = at.join(format!("store-{store}"));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(".aildb");
+        let b = dir.join("b.txt");
+        std::fs::write(dir.join("a.txt"), "first\n").unwrap();
+        run(&dir, &options, &mut |_| {}).unwrap();
+        let base = std::fs::read(&file).unwrap();
+
+        // what an append has in the file before its root, for another
+        // text that is as long
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (from, to) = (file.clone(), kept.clone());
+        then("segments-synced", move || {
+            *to.lock().unwrap() = std::fs::read(&from).unwrap();
+        });
+        std::fs::write(&b, "orange\n").unwrap();
+        run(&dir, &options, &mut |_| {}).unwrap();
+        let later = std::fs::read(&file).unwrap();
+        assert!(later.starts_with(&base) && later.len() > base.len());
+        let orange = kept.lock().unwrap().clone();
+
+        let put = |point: &str, bytes: &[u8]| {
+            let (file, bytes) = (file.clone(), bytes.to_vec());
+            then(point, move || std::fs::write(&file, &bytes).unwrap());
+        };
+        let refused = |options: &Options, stays: &[u8], what: &str| {
+            let done = run(&dir, options, &mut |_| {});
+            assert!(matches!(done, Err(Error::Busy(_))), "{what}: {done:?}");
+            assert!(std::fs::read(&file).unwrap() == stays, "{what}");
+        };
+
+        // blocks that are not those that were written
+        std::fs::write(&file, &base).unwrap();
+        std::fs::write(&b, "purple\n").unwrap();
+        put("segments-synced", &orange);
+        refused(&options, &orange, "as long");
+        // and that are not there
+        std::fs::write(&file, &base).unwrap();
+        put("segments-synced", &base);
+        refused(&options, &base, "before");
+        // a later one, for a run that adds no block
+        std::fs::remove_file(&b).unwrap();
+        std::fs::write(&file, &base).unwrap();
+        put("segments-synced", &later);
+        refused(&prefixed, &later, "later");
+        // and once the root of the run is in the file
+        std::fs::write(&file, &base).unwrap();
+        let from = file.clone();
+        then("batch-published", move || {
+            let mut longer = std::fs::read(&from).unwrap();
+            let root = longer[base.len()..].to_vec();
+            longer.extend_from_slice(&root);
+            std::fs::write(&from, &longer).unwrap();
+        });
+        let done = run(&dir, &prefixed, &mut |_| {});
+        assert!(matches!(done, Err(Error::Busy(_))), "{done:?}");
+
+        // the index goes away once it is published, or has another in
+        // its place
+        for other in [None, Some(&later)] {
+            std::fs::remove_file(&file).unwrap();
+            let (from, aside) = (file.clone(), at.join("aside"));
+            let (to, copied) = (aside.clone(), other.cloned());
+            then("batch-published", move || {
+                std::fs::rename(&from, &to).unwrap();
+                if let Some(copied) = &copied {
+                    std::fs::write(&from, copied).unwrap();
+                }
+            });
+            let done = run(&dir, &options, &mut |_| {});
+            assert!(matches!(done, Err(Error::Busy(_))), "{done:?}");
+            assert!(std::fs::read(&file).ok().as_ref() == other);
+            let moved = Index::open(&aside).unwrap();
+            assert_eq!(moved.verify().unwrap().records, 1);
+            drop(moved);
+            std::fs::remove_file(&aside).unwrap();
+            std::fs::write(&file, &later).unwrap();
+        }
+        run(&dir, &options, &mut |_| {}).unwrap();
+        Index::open(&file).unwrap().verify().unwrap();
+    }
 }

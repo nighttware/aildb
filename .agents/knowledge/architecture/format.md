@@ -93,13 +93,23 @@ was chosen on 2026-12-06 and waits for review.
   compared before the rename: the file, held open, its length and the
   SHA-256 of its last root, since a copy into the same file keeps its
   number, and the sequence of a root says little. An append compares
-  the same, but for the length, before its root and after, and a run
-  gives its compaction the index it published. The root is read and
+  the same before its root and after, with the length its own writes
+  give the file: an older or a later copy of an index has the same
+  root in the same place. Before the root it reads the blocks it added
+  again, since a copy may be as long and have others, and compares
+  their heads, which it holds, and their CRC-32. Rejected: a sum of all
+  that is written, which costs as much again as the SHA-256 of an
+  original, and a CRC-32 of whole blocks, which have their own in them
+  and so all give the same. A run gives its compaction the index it
+  published. The root is read and
   summed each time: 40,000 small files with `fake:8`, which are about
   40 publications, took 1.66 to 2.22 s where they took 1.45 to 1.71,
   and one changed file of them 0.24 to 0.27 s where it took 0.22 to
   0.30, in five runs each by turns of the release profile on a 12th
-  Gen i7-12700H. Rejected: an exchange of two
+  Gen i7-12700H. To read the blocks again took no more that could be
+  told: 1.88 to 2.60 s for those files where it took 1.62 to 2.78, with
+  2.42 to 2.50 s of the processor and not 2.19 to 2.32, and 2.42 to
+  3.57 s for 8 files in an index of 577 MB where it took 2.38 to 5.60. Rejected: an exchange of two
   names, which Linux and macOS have and Windows has not, for the moment
   between the two. Waits for review.
 - **A lock that is dropped is given back, not only closed**
