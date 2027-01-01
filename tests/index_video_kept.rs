@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use aildb::index::video::{Kept, Picture, Stopped, Video};
-use aildb::index::{NotKept, Options, Original, original_until, run, sum_until};
+use aildb::index::{NotKept, Options, original_until, run, sum_until};
 use aildb::store::Index;
 
 fn kept(name: &str) -> PathBuf {
@@ -120,8 +120,13 @@ fn what_an_index_gives_that_has_no_video_to_read() {
     let stop = AtomicBool::new(false);
     let bytes = std::fs::read(kept("scenes.mp4")).unwrap();
     assert_eq!(
-        original_until(&index, "scenes.mp4", Some(&stop)).unwrap(),
-        Some(Original::Kept(&bytes[..]))
+        original_until(&index, "scenes.mp4", Some(&stop))
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &bytes[..]
     );
     assert!(matches!(
         Video::kept(open(), "scenes.mp4", "mp4", Some(&stop)).unwrap(),

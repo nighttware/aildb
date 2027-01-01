@@ -33,7 +33,7 @@ use crate::search::groups::{arrange, count_within, permute, reorder};
 use crate::search::score::normalize;
 use crate::store::writer::Expected;
 use crate::store::writer::lock;
-use crate::store::{Found, Index, NewSegment, Writer, compact_held};
+use crate::store::{Found, Index, NewSegment, Payload, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
 use extract::{FileExtractor, Modality, Place};
@@ -332,16 +332,28 @@ impl std::fmt::Display for NotKept {
 /// not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Original<'a> {
-    Kept(&'a [u8]),
+    Kept(Payload<'a>),
     NotKept(NotKept),
+}
+
+impl<'a> Original<'a> {
+    /// All the bytes, in memory where the index has them in another
+    /// form than the file had (`Payload::bytes`), or nothing if it
+    /// keeps none.
+    pub fn bytes(&self) -> Result<Option<std::borrow::Cow<'a, [u8]>>> {
+        match self {
+            Original::Kept(payload) => payload.bytes().map(Some),
+            Original::NotKept(_) => Ok(None),
+        }
+    }
 }
 
 /// The bytes of the file `path` of the index of a directory, as they
 /// were when its records were made: `path` is as the records have
 /// it, from the directory and with `/` between its names. They are
-/// where the index is mapped and none is copied, and they are summed
-/// before they are given: an index that has other bytes than its
-/// root and its list say is an error. The directory is not read, and
+/// read where the index is mapped and none is copied, and they are
+/// summed before they are given: an index that has other bytes than
+/// its root and its list say is an error. The directory is not read, and
 /// need not be there.
 pub fn original<'a>(index: &'a Index, path: &str) -> Result<Original<'a>> {
     // nothing tells it to end, so it has ended with what it found
@@ -413,17 +425,21 @@ fn original_of<'a>(
     };
     // an attachment that the root names where the file has none is
     // what a compaction by an aildb before 0.4.0 leaves
-    let (Some(named), Ok(Some(bytes))) = (index.attachments().get(path), index.attachment(path))
+    let (Some(named), Ok(Some(payload))) = (index.attachments().get(path), index.attachment(path))
     else {
         return found(Original::NotKept(absent));
     };
     // the two sums of the bytes, a part at a time
     let mut crc = crc32fast::Hasher::new();
     let mut sum = Sha256::new();
-    for part in bytes.chunks(SUMMED) {
+    let mut pieces = payload.pieces();
+    loop {
         if told() {
             return Ok(None);
         }
+        let Some(part) = pieces.next_piece()? else {
+            break;
+        };
         crc.update(part);
         sum.update(part);
     }
@@ -435,10 +451,10 @@ fn original_of<'a>(
     }
     // bytes of the file as it was before its records were made
     // again, which a run of an aildb before 0.4.0 leaves
-    if bytes.len() as u64 != filed.bytes || sum != filed.sha256 {
+    if payload.len() != filed.bytes || sum != filed.sha256 {
         return found(Original::NotKept(NotKept::NotYet));
     }
-    found(Original::Kept(bytes))
+    found(Original::Kept(payload))
 }
 
 /// The bytes that are summed between two looks at what tells a sum

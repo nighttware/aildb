@@ -23,7 +23,13 @@ fn originals(dir: &Path) -> Vec<(String, Vec<u8>)> {
         .map(|name| {
             (
                 name.clone(),
-                index.attachment(name).unwrap().unwrap().to_vec(),
+                index
+                    .attachment(name)
+                    .unwrap()
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec(),
             )
         })
         .collect()
@@ -263,7 +269,15 @@ fn originals_that_the_index_keeps_no_longer_are_compacted_away() {
     assert_eq!((report.attachments, report.detached), (2, 0));
     assert_eq!(done.bytes, report.bytes);
     assert!(report.bytes < long.len() as u64);
-    assert_eq!(index.attachment("b.docx").unwrap(), Some(&short[..]));
+    assert_eq!(
+        index
+            .attachment("b.docx")
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap(),
+        &short[..]
+    );
 }
 
 #[test]
@@ -321,7 +335,7 @@ fn a_file_that_is_read_in_parts_has_its_original() {
     assert_eq!(done.originals, 1);
     let index = Index::open(&dir.join(".aildb")).unwrap();
     index.verify().unwrap();
-    assert!(index.attachment("long.txt").unwrap() == Some(text.as_bytes()));
+    assert!(index.attachment("long.txt").unwrap().unwrap().raw() == Some(text.as_bytes()));
 }
 
 #[test]

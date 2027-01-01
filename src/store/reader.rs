@@ -8,6 +8,7 @@ use std::path::Path;
 
 use memmap2::Mmap;
 
+use super::payload::Payload;
 use crate::error::{Error, Result};
 use crate::format::attachment::{self, Attachment};
 use crate::format::bytes::{crc, f32s};
@@ -297,18 +298,37 @@ impl Index {
     /// has none of that name. They are not summed: `check` does that,
     /// and whoever is to trust them sums them against the CRC-32 that
     /// `attachments` has.
-    pub fn attachment(&self, name: &str) -> Result<Option<&[u8]>> {
+    pub fn attachment(&self, name: &str) -> Result<Option<Payload<'_>>> {
         let Some(a) = self.attachments.get(name) else {
             return Ok(None);
         };
-        let block = self.attached(a).ok_or_else(|| {
-            Error::invalid(format!(
+        if !self.has(a) {
+            return Err(Error::invalid(format!(
                 "the root names the attachment {name:?} where the file has none"
-            ))
-        })?;
+            )));
+        }
+        self.payload(a).map(Some)
+    }
+
+    /// Whether the file has the block of the attachment where the root
+    /// says.
+    pub(super) fn has(&self, a: &Attachment) -> bool {
+        self.attached(a).is_some()
+    }
+
+    /// The bytes that the file has of an attachment, in the form it
+    /// has them.
+    fn stored(&self, a: &Attachment) -> Result<&[u8]> {
+        let block = self
+            .attached(a)
+            .ok_or_else(|| Error::invalid("the file has not the attachment that was named"))?;
         // the walk saw the body end within the file, and the bytes
         // are no more than the body
-        Ok(Some(&self.map[block.body()..block.body() + a.len as usize]))
+        Ok(&self.map[block.body()..block.body() + a.len as usize])
+    }
+
+    pub(super) fn payload(&self, a: &Attachment) -> Result<Payload<'_>> {
+        self.stored(a).map(Payload::new)
     }
 
     /// The bytes of the attachments of the index, and the bytes of
@@ -393,9 +413,9 @@ impl Index {
         }
         let mut places = std::collections::BTreeSet::new();
         for (name, a) in &self.attachments {
-            let Some(bytes) = self.attachment(name)? else {
-                continue;
-            };
+            // for an error that names it
+            self.attachment(name)?;
+            let bytes = self.stored(a)?;
             if !places.insert(a.offset) {
                 return Err(Error::invalid(format!(
                     "the attachment {name:?} is in the block of another"

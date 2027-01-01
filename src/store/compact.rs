@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::found::Found;
+use super::payload::AttachmentReader;
 use super::reader::Index;
 use super::writer::{Expected, Items, Ordered, Part, Parts, Runs, Sink, Writer, lock};
 use crate::error::{Error, Result};
@@ -242,7 +243,7 @@ fn written(
     // the attachments that the root names, each from where the old
     // file is mapped: those it names no longer are left out
     for (name, a) in index.attachments() {
-        if let Some(mut bytes) = index.attachment(name)? {
+        if let Some(mut bytes) = AttachmentReader::new(&index, name)? {
             writer.attach(name, a.len, &mut bytes)?;
         }
     }

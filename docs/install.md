@@ -147,7 +147,17 @@ start its engine.
 A program names aildb as a dependency by the address of this
 repository and a tag, and calls `src/lib.rs`. What is public there
 can be another from one version to the next. A program that was
-written for 0.3.2 is changed in these places for 0.4.0:
+written for 0.4.1 is changed in these places for 0.5.0:
+
+| A program for 0.4.1 | For 0.5.0 |
+|---|---|
+| takes the bytes of `index::Original::Kept` or of `store::Index::attachment` as a slice | each gives a `store::Payload`: `bytes` gives them all, borrowed from the mapping where the file has them as they were and made in memory where not, `raw` only those of the mapping, and `pieces` a piece at a time. `Original::bytes` is the first of these for an original |
+
+What is new: `store::AttachmentReader`, an attachment as a file that is
+read and sought in, which holds the index or a reference to one.
+
+One that was written for 0.3.2 is changed in these places for 0.4.0
+too:
 
 | A program for 0.3.2 | For 0.4.0 |
 |---|---|

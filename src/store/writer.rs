@@ -459,7 +459,7 @@ impl Writer {
                 index
                     .attachments()
                     .iter()
-                    .filter(|(name, _)| index.attachment(name).is_ok())
+                    .filter(|(_, a)| index.has(a))
                     .map(|(name, a)| (name.clone(), *a))
                     .collect::<BTreeMap<String, Attachment>>(),
             )

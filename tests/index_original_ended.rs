@@ -22,7 +22,7 @@ fn kept(dir: &Path, path: &str) -> Result<Vec<u8>, NotKept> {
     let index = Index::open(&dir.join(".aildb")).unwrap();
     index.verify().unwrap();
     match original(&index, path).unwrap() {
-        Original::Kept(bytes) => Ok(bytes.to_vec()),
+        Original::Kept(bytes) => Ok(bytes.bytes().unwrap().to_vec()),
         Original::NotKept(why) => Err(why),
     }
 }

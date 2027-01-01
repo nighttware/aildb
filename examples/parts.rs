@@ -104,8 +104,14 @@ fn originals(index: &Index) -> Result<()> {
         kind.0 += 1;
         kind.1 += a.len;
         all += a.len;
-        let bytes = index.attachment(path)?.unwrap_or(&[]);
-        if seen.insert(<[u8; 32]>::from(Sha256::digest(bytes))) {
+        let mut sum = Sha256::new();
+        if let Some(payload) = index.attachment(path)? {
+            let mut pieces = payload.pieces();
+            while let Some(piece) = pieces.next_piece()? {
+                sum.update(piece);
+            }
+        }
+        if seen.insert(<[u8; 32]>::from(sum.finalize())) {
             distinct += a.len;
         }
     }

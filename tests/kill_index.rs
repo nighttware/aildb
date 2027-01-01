@@ -73,7 +73,11 @@ fn killed_while_it_appends() {
         } else {
             b"alpha\n"
         };
-        assert_eq!(kept.attachment("a.txt").unwrap(), Some(a), "{point}");
+        assert_eq!(
+            kept.attachment("a.txt").unwrap().unwrap().bytes().unwrap(),
+            a,
+            "{point}"
+        );
         assert_eq!(kept.attachments().len(), if published { 3 } else { 2 });
         drop(kept);
         assert_eq!(live(&dir), if published { 3 } else { 2 }, "{point}");
@@ -119,7 +123,11 @@ fn killed_while_it_appends() {
             ("b.txt", b"beta\n"),
             ("c.txt", b"gamma\n"),
         ] {
-            assert_eq!(index.attachment(name).unwrap(), Some(bytes), "{point}");
+            assert_eq!(
+                index.attachment(name).unwrap().unwrap().bytes().unwrap(),
+                bytes,
+                "{point}"
+            );
         }
     }
 }

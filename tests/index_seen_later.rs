@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aildb::index::state::Rules;
-use aildb::index::{Options, Original, original, picture, run, source};
+use aildb::index::{Options, original, picture, run, source};
 use aildb::store::Index;
 
 fn kept(name: &str) -> PathBuf {
@@ -203,8 +203,12 @@ fn the_scenes_that_the_first_reader_cut(top: &Path, both: &Options) {
     let index = Index::open(&before.join(".aildb")).unwrap();
     let bytes = std::fs::read(kept("square.mp4")).unwrap();
     assert_eq!(
-        original(&index, "square.mp4").unwrap(),
-        Original::Kept(&bytes)
+        original(&index, "square.mp4")
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &bytes[..]
     );
     drop(index);
 

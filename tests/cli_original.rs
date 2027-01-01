@@ -152,8 +152,12 @@ fn what_is_said_of_a_file_the_index_keeps_no_bytes_of() {
     );
     let index_of = || Index::open(&file).unwrap();
     assert_eq!(
-        original(&index_of(), "a.txt").unwrap(),
-        Original::Kept(b"a zebra has stripes\n")
+        original(&index_of(), "a.txt")
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &b"a zebra has stripes\n"[..]
     );
     assert_eq!(
         original(&index_of(), "c.txt").unwrap(),

@@ -535,9 +535,12 @@ is compacted, as the records that were taken out do
 ([usage.md](usage.md#original)), `aildb restore FILE -o DIRECTORY`
 those of every file ([usage.md](usage.md#restore)), and a program that
 calls the library asks `index::original` for them, with an index that is open
-and the path: it gives the bytes where the file of the index is
-mapped, copies none, and has summed them, by the CRC-32 of the root
-and by the SHA-256 and the length that the list of the files has.
+and the path: it gives a `store::Payload`, by which the bytes are
+read whole or a piece at a time from where the file of the index is
+mapped, and has summed them, by the CRC-32 of the root and by the
+SHA-256 and the length that the list of the files has. To seek in
+them, as a player does, is for `store::AttachmentReader`, which holds
+the index and sums nothing.
 Of a path whose bytes the index has not it says why
 (`index::NotKept`): no such file, a file without a record, an index
 made with `--store off`, or records that an aildb before 0.4.0

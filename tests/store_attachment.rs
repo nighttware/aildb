@@ -50,7 +50,13 @@ fn attached(path: &Path) -> Vec<(String, Vec<u8>)> {
         .map(|name| {
             (
                 name.clone(),
-                index.attachment(name).unwrap().unwrap().to_vec(),
+                index
+                    .attachment(name)
+                    .unwrap()
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec(),
             )
         })
         .collect()
@@ -334,7 +340,10 @@ fn what_check_refuses_of_attachments() {
         // again while a mapping of it is open
         let index = Index::open(&path).unwrap();
         assert!(index.attachment("b").is_err());
-        assert_eq!(index.attachment("a").unwrap(), Some(&b"the bytes of a"[..]));
+        assert_eq!(
+            index.attachment("a").unwrap().unwrap().bytes().unwrap(),
+            &b"the bytes of a"[..]
+        );
     }
 
     // a section that is no table of attachments is no index

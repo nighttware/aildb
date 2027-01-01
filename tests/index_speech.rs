@@ -201,8 +201,12 @@ fn what_is_said_in_a_recording_with_its_interval() {
     assert_eq!(nearest(&dir, "giraffe"), "notes.txt:1-1");
     let index = Index::open(&dir.join(".aildb")).unwrap();
     assert_eq!(
-        original(&index, "talks/first.wav").unwrap(),
-        Original::Kept(&talk())
+        original(&index, "talks/first.wav")
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &talk()[..]
     );
     let config = Config::decode(&index.root().sections["config"]).unwrap();
     assert!(config.speech() && !config.images());
