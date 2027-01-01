@@ -464,6 +464,9 @@ fn main() {
     print_rows(&index_is, &asks, &of_all);
     drop(index);
     drop(source);
+    // what it was cut from is not read again, and a run of ten million
+    // records has no room to spare
+    let _ = std::fs::remove_file(&plain);
 
     // the records of one language as an index of their own
     if n >= 8 {
