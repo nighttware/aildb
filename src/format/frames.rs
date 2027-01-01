@@ -136,11 +136,15 @@ impl<'a> Frames<'a> {
             .ok_or_else(|| refused("do not follow each other"))
     }
 
-    /// The bytes of the frame `n`, which is below `count`, in the
-    /// place of what `out` has. They are as many as the place of the
+    /// The bytes of the frame `n` in the place of what `out` has: an
+    /// error if `n` is not below `count`. They are as many as the place of the
     /// frame asks for: one that says it has more or fewer is refused,
     /// and no more is ever written.
     pub fn decode(&self, n: u64, out: &mut Vec<u8>) -> Result<()> {
+        if n >= self.count() {
+            out.clear();
+            return Err(refused("are not as many as were asked for"));
+        }
         let compressed = self.compressed(n)?;
         // no frame is longer than `MAX_FRAME`
         let want = (self.len - n * self.frame).min(self.frame) as usize;
@@ -159,13 +163,19 @@ impl<'a> Frames<'a> {
 /// them, in the place of what `out` has: an error, and nothing in
 /// `out`, if it is not one whole frame of as many.
 pub fn decode_frame(compressed: &[u8], want: usize, out: &mut Vec<u8>) -> Result<()> {
+    if want > MAX_FRAME as usize {
+        out.clear();
+        return Err(refused("have a length that no frame has"));
+    }
     // one frame and nothing after it
     if zstd::zstd_safe::find_frame_compressed_size(compressed) != Ok(compressed.len()) {
         out.clear();
         return Err(refused("have one that is not whole"));
     }
     out.resize(want, 0);
-    match zstd::bulk::decompress_to_buffer(compressed, out) {
+    // the slice and not the vector, whose whole capacity would be
+    // written to
+    match zstd::bulk::decompress_to_buffer(compressed, out.as_mut_slice()) {
         Ok(got) if got == want => Ok(()),
         _ => {
             out.clear();

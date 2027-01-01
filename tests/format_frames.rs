@@ -1,7 +1,9 @@
 //! The frames of an attachment as bytes: what a writer makes, and what
 //! a reader refuses (`docs/format.md`, "The frames of an attachment").
 
-use aildb::format::frames::{Encoder, Frames, MAX_FRAME, MIN_FRAME, encode_table, is_worth};
+use aildb::format::frames::{
+    Encoder, Frames, MAX_FRAME, MIN_FRAME, decode_frame, encode_table, is_worth,
+};
 
 /// Bytes that are compressed to fewer, and of which no place is like
 /// another.
@@ -160,4 +162,40 @@ fn a_frame_of_other_bytes_than_its_place_asks_for() {
         one(&encoder.encode(&[7; 1000]).unwrap(), 1000),
         Ok(vec![7; 1000])
     );
+}
+
+#[test]
+fn a_frame_that_is_not_there_is_refused() {
+    let bytes = text(F + 9);
+    let good = stored(&bytes, MIN_FRAME);
+    let frames = Frames::open(&good, bytes.len() as u64).unwrap();
+    let mut out = vec![1; 5];
+    for n in [frames.count(), frames.count() + 1, u64::MAX] {
+        let said = frames.decode(n, &mut out).unwrap_err().to_string();
+        assert!(said.contains("not as many as were asked"), "{said}");
+        assert!(out.is_empty());
+    }
+    frames.decode(1, &mut out).unwrap();
+    assert!(out == bytes[F..]);
+}
+
+/// A buffer that had a longer frame has room for more than is asked.
+#[test]
+fn a_buffer_that_is_used_again_takes_no_more_than_is_asked_for() {
+    let mut encoder = Encoder::new().unwrap();
+    let long = encoder.encode(&vec![7; F]).unwrap();
+    let mut out = Vec::new();
+    decode_frame(&long, F, &mut out).unwrap();
+    for want in [0, 9, F - 1] {
+        let said = decode_frame(&long, want, &mut out).unwrap_err();
+        assert!(said.to_string().contains("cannot be decoded"), "{said}");
+        assert!(out.is_empty());
+    }
+    decode_frame(&long, F, &mut out).unwrap();
+    assert!(out == vec![7; F]);
+    // more than any frame has is refused before it is asked of memory
+    for want in [MAX_FRAME as usize + 1, usize::MAX] {
+        let said = decode_frame(&long, want, &mut out).unwrap_err();
+        assert!(said.to_string().contains("no frame has"), "{said}");
+    }
 }
