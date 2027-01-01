@@ -358,6 +358,11 @@ What is done, under the step of `TODO.md` it was an item of.
   corpus `ail` the data are a tenth of the file and `xz -9` would
   take less than a twelfth of it away, so the data stay as they are
   (`docs/index.md`, 2026-12-07).
+- [x] `make parts INDEX=FILE` says every byte of a file once: the
+  originals, the zeros after them, the headers, the roots, what no
+  root names any more and the tail, which add up to the file, and the
+  originals by the ending of their names with how many bytes are of
+  distinct contents (`tests/example_parts.rs`, 2027-01-01).
 - [x] The numbers at which a run compacts, measured: `make bench
   SEGMENTS=` for 4, 16, 64 and 256 segments of 100,000 records, and
   `aildb compact` of each. An exact search costs little more from 4

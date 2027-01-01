@@ -3,18 +3,122 @@
 //!
 //! `INDEX` is the file of an index, or a directory that was indexed.
 //! For each kind of part the bytes that the segments of the root in
-//! use have of it are printed, and the bytes of the file. With `DATA`
-//! the data of every record that was not taken out are written to
-//! that file one after another, as `tools/parts.sh` compresses them.
+//! use have of it are printed, then every other byte of the file by
+//! what it is, so that the lines before `file` add up to it, and then
+//! the originals by the last name of their paths and how many bytes
+//! of them are of distinct contents. With `DATA` the data of every
+//! record that was not taken out are written to that file one after
+//! another, as `tools/parts.sh` compresses them.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
 use aildb::error::{Error, Result};
 use aildb::format::segment::PartKind;
+use aildb::format::{BLOCK_HEADER_LEN, BlockHeader, BlockKind, HEADER_LEN};
 use aildb::index::index_path;
 use aildb::store::Index;
+use sha2::{Digest, Sha256};
+
+/// The bytes of a file that are no part of a segment in use, by what
+/// they are.
+#[derive(Default)]
+struct Rest {
+    /// The header of the file and those of its blocks.
+    headers: u64,
+    /// The heads of the segments in use and the zeros of their parts.
+    heads: u64,
+    /// The root in use, and the roots before it.
+    root: u64,
+    roots: u64,
+    /// The attachments in use, and the zeros after them.
+    attached: u64,
+    zeros: u64,
+    /// What no root names any more.
+    segments: u64,
+    detached: u64,
+}
+
+/// The blocks of the file up to the end of the root in use, each
+/// counted once. `parts` is the bytes of the parts in use.
+fn rest(index: &Index, path: &Path, parts: u64) -> Result<Rest> {
+    use std::io::{Read, Seek, SeekFrom};
+    let failed = |e| Error::io(format!("cannot read {}", path.display()), e);
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let segments: BTreeSet<u64> = index.root().segments.iter().map(|s| s.offset).collect();
+    let attachments: BTreeMap<u64, u64> = index
+        .attachments()
+        .values()
+        .map(|a| (a.offset, a.len))
+        .collect();
+    let mut rest = Rest {
+        headers: HEADER_LEN as u64,
+        ..Rest::default()
+    };
+    let mut at = HEADER_LEN as u64;
+    while at < index.end() {
+        let mut header = [0u8; BLOCK_HEADER_LEN];
+        file.seek(SeekFrom::Start(at)).map_err(failed)?;
+        file.read_exact(&mut header).map_err(failed)?;
+        let block = BlockHeader::decode(&header)
+            .ok_or_else(|| Error::invalid("the file is another than the one that was opened"))?;
+        let body = block.body_len;
+        rest.headers += BLOCK_HEADER_LEN as u64;
+        match block.kind {
+            BlockKind::Root if at == index.root_at() => rest.root += body,
+            BlockKind::Root => rest.roots += body,
+            BlockKind::Segment if segments.contains(&at) => rest.heads += body,
+            BlockKind::Segment => match attachments.get(&at) {
+                Some(len) => {
+                    rest.attached += len;
+                    rest.zeros += body - len;
+                }
+                None if block.head_len == 0 => rest.detached += body,
+                None => rest.segments += body,
+            },
+        }
+        at += BLOCK_HEADER_LEN as u64 + body;
+    }
+    rest.heads -= parts;
+    Ok(rest)
+}
+
+/// What is after the last dot of the last name of `path`.
+fn ending(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() => end.to_lowercase(),
+        _ => "none".to_string(),
+    }
+}
+
+/// The originals by their ending, and the bytes of distinct contents.
+fn originals(index: &Index) -> Result<()> {
+    let mut kinds: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let (mut all, mut distinct) = (0u64, 0u64);
+    for (path, a) in index.attachments() {
+        let kind = kinds.entry(ending(path)).or_default();
+        kind.0 += 1;
+        kind.1 += a.len;
+        all += a.len;
+        let bytes = index.attachment(path)?.unwrap_or(&[]);
+        if seen.insert(<[u8; 32]>::from(Sha256::digest(bytes))) {
+            distinct += a.len;
+        }
+    }
+    println!(
+        "originals {}, bytes {all}, distinct {}, bytes {distinct}",
+        index.attachments().len(),
+        seen.len()
+    );
+    for (kind, (files, bytes)) in kinds {
+        println!("originals .{kind} {files}, bytes {bytes}");
+    }
+    Ok(())
+}
 
 fn run(index: &Path, data: Option<&Path>) -> Result<()> {
     let path = match index.is_dir() {
@@ -41,13 +145,34 @@ fn run(index: &Path, data: Option<&Path>) -> Result<()> {
         println!("{name} {bytes}");
     }
     let file = index.end() + index.tail();
-    println!("other {}", file - parts);
+    let rest = rest(&index, &path, parts)?;
+    let others = [
+        (rest.attached, "attachments"),
+        (rest.zeros, "zeros after attachments"),
+        (rest.headers, "headers"),
+        (rest.heads, "heads of segments"),
+        (rest.root, "root"),
+        (rest.roots, "roots before it"),
+        (rest.segments, "segments not in use"),
+        (rest.detached, "attachments not in use"),
+        (index.tail(), "tail"),
+    ];
+    for (bytes, name) in others {
+        println!("{name} {bytes}");
+    }
+    let sum = parts + others.iter().map(|(bytes, _)| bytes).sum::<u64>();
+    if sum != file {
+        return Err(Error::invalid(format!(
+            "the parts are {sum} bytes and the file {file}"
+        )));
+    }
     println!("file {file}");
     println!(
         "records {}, segments {}",
         index.root().live(),
         index.segments().len()
     );
+    originals(&index)?;
     let Some(out) = data else {
         return Ok(());
     };
