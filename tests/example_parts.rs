@@ -99,3 +99,36 @@ fn every_byte_of_the_file_is_counted_once() {
     assert!(out.contains("originals .none 1, bytes 7\n"), "{out}");
     assert!(out.contains("originals .txt 2, bytes 16\n"), "{out}");
 }
+
+/// A root that says more bytes of an attachment than its block has.
+#[test]
+fn an_attachment_that_is_longer_than_its_block_is_an_error() {
+    use aildb::format::{VERSION, attachment};
+    use aildb::store::Index;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("i");
+    let mut w = Writer::create(&path, Header::new(3, Measure::Dot).unwrap()).unwrap();
+    w.attach("a", 3, &mut &b"abc"[..]).unwrap();
+    w.publish().unwrap();
+    drop(w);
+    let (mut root, mut all) = {
+        let index = Index::open(&path).unwrap();
+        (index.root().clone(), index.attachments().clone())
+    };
+    for a in all.values_mut() {
+        a.len = 1000;
+        a.stored = 1000;
+    }
+    root.sequence += 1;
+    root.sections.insert(
+        attachment::SECTION.to_string(),
+        attachment::encode(VERSION, &all),
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(&root.block());
+    std::fs::write(&path, &bytes).unwrap();
+    let ran = Command::new(example("parts")).arg(&path).output().unwrap();
+    assert_eq!(ran.status.code(), Some(3), "{ran:?}");
+    let said = String::from_utf8(ran.stderr).unwrap();
+    assert!(said.contains("where the file has none"), "{said}");
+}

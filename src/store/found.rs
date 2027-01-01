@@ -100,8 +100,8 @@ impl Found {
             .unwrap_or(false)
     }
 
-    /// Whether it is `file`.
-    pub(super) fn is(&self, file: &File) -> bool {
+    /// Whether it is `file`, whatever that has now.
+    pub fn is(&self, file: &File) -> bool {
         let file = file.try_clone().and_then(same_file::Handle::from_file);
         file.is_ok_and(|file| file == self.file)
     }

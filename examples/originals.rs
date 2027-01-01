@@ -1,7 +1,7 @@
 //! What it costs and saves to compress the files that an index keeps:
 //! `cargo run --release --example originals -- DIRECTORY WORK`.
 //!
-//! Every file below `DIRECTORY` is attached to an index in the
+//! Every file below `DIRECTORY`, but for those of `WORK`, is attached to an index in the
 //! directory `WORK`, whose files are written over: of version 1, of
 //! version 2, and each of the two compacted. No model is asked, and
 //! beside the files each index has the same records with vectors that
@@ -11,7 +11,10 @@
 //! milliseconds: of the writing, of `check`, of every file read and
 //! summed, of one file opened, which is to sum it and to read it, of a
 //! read of 64 KiB at any place of the largest file, and of a search of
-//! the index that was just opened.
+//! the index that was just opened. All are of a file whose pages are in
+//! the memory of the system: `check` has read it. `RECORDS` and `TIMES`
+//! of the environment are other numbers of records and of times than
+//! 5000 and 400.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
@@ -30,8 +33,22 @@ use aildb::store::{AttachmentReader, Index, NewSegment, Writer, compact};
 use sha2::{Digest, Sha256};
 
 const DIMENSION: usize = 768;
-const RECORDS: usize = 5000;
-const TIMES: usize = 400;
+
+/// The number that the environment has of `name`.
+fn number(name: &str, usual: usize) -> usize {
+    let given = std::env::var(name).ok().and_then(|n| n.parse().ok());
+    given.filter(|n| *n > 0).unwrap_or(usual)
+}
+
+/// The records of each index, `RECORDS`.
+fn records_wanted() -> usize {
+    number("RECORDS", 5000)
+}
+
+/// How often each thing is timed, `TIMES`.
+fn times_wanted() -> usize {
+    number("TIMES", 400)
+}
 
 /// Numbers that are the same in each run.
 struct Numbers(u64);
@@ -56,12 +73,17 @@ impl Numbers {
     }
 }
 
-fn files(dir: &Path, all: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// The files below `dir` but for those below `work`, which are written
+/// over as they are measured. Both are as `canonicalize` gives them.
+fn files(dir: &Path, work: &Path, all: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if dir == work {
+        return Ok(());
+    }
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            files(&entry.path(), all)?;
+            files(&entry.path(), work, all)?;
         } else if kind.is_file() {
             all.push(entry.path());
         }
@@ -85,7 +107,7 @@ fn write(path: &Path, header: Header, all: &[PathBuf], base: &Path) -> Result<()
     let mut numbers = Numbers(1);
     let mut vectors = Vec::new();
     let mut records = Vec::new();
-    for i in 0..RECORDS {
+    for i in 0..records_wanted() {
         put_f32s(&mut vectors, &numbers.vector());
         records.push(Record::new(format!("r{i}")));
     }
@@ -141,12 +163,13 @@ fn measured(what: &str, path: &Path) -> Result<()> {
 
     let mut numbers = Numbers(2);
     let mut times = Vec::new();
-    for _ in 0..TIMES {
+    for _ in 0..times_wanted() {
         let name = names[numbers.below(names.len() as u64) as usize];
         let begun = Instant::now();
         sum(&index, name)?;
         if let Some(payload) = index.attachment(name)? {
-            std::hint::black_box(payload.bytes()?.iter().step_by(4096).count());
+            let bytes = payload.bytes()?;
+            std::hint::black_box(bytes.iter().map(|b| u64::from(*b)).sum::<u64>());
         }
         times.push(ms(begun));
     }
@@ -160,10 +183,10 @@ fn measured(what: &str, path: &Path) -> Result<()> {
         let Some(mut reader) = AttachmentReader::new(&index, name)? else {
             return Ok(());
         };
-        let mut part = vec![0; 1 << 16];
+        let mut part = vec![0; a.len.min(1 << 16) as usize];
         let mut times = Vec::new();
-        for _ in 0..TIMES {
-            let at = numbers.below(a.len.saturating_sub(part.len() as u64));
+        for _ in 0..times_wanted() {
+            let at = numbers.below(a.len - part.len() as u64 + 1);
             let begun = Instant::now();
             reader.seek(SeekFrom::Start(at)).map_err(failed)?;
             let mut got = 0;
@@ -176,7 +199,8 @@ fn measured(what: &str, path: &Path) -> Result<()> {
             times.push(ms(begun));
         }
         println!(
-            "{what}: a read of {} bytes, {form}, {}",
+            "{what}: a read of {} bytes of {}, {form}, {}",
+            part.len(),
             a.len,
             middle(times)
         );
@@ -184,7 +208,7 @@ fn measured(what: &str, path: &Path) -> Result<()> {
     drop(index);
 
     let mut times = Vec::new();
-    for _ in 0..TIMES {
+    for _ in 0..times_wanted() {
         let vector = numbers.vector();
         let begun = Instant::now();
         let index = Index::open(path)?;
@@ -245,13 +269,22 @@ fn tried(all: &[PathBuf], frame: u64, level: i32) -> Result<()> {
 
 fn run(dir: &Path, work: &Path) -> Result<()> {
     let failed = |e| Error::io(format!("cannot read {}", dir.display()), e);
+    std::fs::create_dir_all(work).map_err(failed)?;
+    let (dir, work) = (
+        &dir.canonicalize().map_err(failed)?,
+        &work.canonicalize().map_err(failed)?,
+    );
+    if dir.starts_with(work) {
+        return Err(Error::Usage(
+            "the directory is in the one that is written over".into(),
+        ));
+    }
     let mut all = Vec::new();
-    files(dir, &mut all).map_err(failed)?;
+    files(dir, work, &mut all).map_err(failed)?;
     all.sort();
     if all.is_empty() {
         return Err(Error::Usage("the directory has no file".into()));
     }
-    std::fs::create_dir_all(work).map_err(failed)?;
     let (mut bytes, mut distinct, mut seen) = (0u64, 0u64, BTreeSet::new());
     for file in &all {
         let b = std::fs::read(file).map_err(failed)?;

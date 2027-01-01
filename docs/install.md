@@ -72,7 +72,9 @@ has the other clients.
 
 ## Built from the sources
 
-With Rust, CMake, a C++ compiler and libclang:
+With Rust, CMake, a C++ compiler and libclang (a build with
+`--no-default-features`, without the engines and the decoders of video,
+needs Rust and a C compiler, for Zstandard):
 
 ```
 make            # target/release/aildb

@@ -19,7 +19,7 @@ use aildb::error::{Error, Result};
 use aildb::format::segment::PartKind;
 use aildb::format::{BLOCK_HEADER_LEN, BlockHeader, BlockKind, HEADER_LEN};
 use aildb::index::index_path;
-use aildb::store::Index;
+use aildb::store::{Found, Index};
 use sha2::{Digest, Sha256};
 
 /// The bytes of a file that are no part of a segment in use, by what
@@ -43,10 +43,18 @@ struct Rest {
 
 /// The blocks of the file up to the end of the root in use, each
 /// counted once. `parts` is the bytes of the parts in use.
-fn rest(index: &Index, path: &Path, parts: u64) -> Result<Rest> {
+fn rest((found, index): (&Found, &Index), path: &Path, parts: u64) -> Result<Rest> {
     use std::io::{Read, Seek, SeekFrom};
     let failed = |e| Error::io(format!("cannot read {}", path.display()), e);
     let mut file = std::fs::File::open(path).map_err(failed)?;
+    let another = || Error::invalid("the file is another than the one that was opened");
+    if !found.is(&file) {
+        return Err(another());
+    }
+    // with each in its block the bytes of none are more than those
+    for name in index.attachments().keys() {
+        index.attachment(name)?;
+    }
     let segments: BTreeSet<u64> = index.root().segments.iter().map(|s| s.offset).collect();
     let attachments: BTreeMap<u64, u64> = index
         .attachments()
@@ -62,8 +70,7 @@ fn rest(index: &Index, path: &Path, parts: u64) -> Result<Rest> {
         let mut header = [0u8; BLOCK_HEADER_LEN];
         file.seek(SeekFrom::Start(at)).map_err(failed)?;
         file.read_exact(&mut header).map_err(failed)?;
-        let block = BlockHeader::decode(&header)
-            .ok_or_else(|| Error::invalid("the file is another than the one that was opened"))?;
+        let block = BlockHeader::decode(&header).ok_or_else(another)?;
         let body = block.body_len;
         rest.headers += BLOCK_HEADER_LEN as u64;
         match block.kind {
@@ -73,7 +80,7 @@ fn rest(index: &Index, path: &Path, parts: u64) -> Result<Rest> {
             BlockKind::Segment => match attachments.get(&at) {
                 Some(len) => {
                     rest.attached += len;
-                    rest.zeros += body - len;
+                    rest.zeros += body.checked_sub(*len).ok_or_else(another)?;
                 }
                 None if block.head_len == 0 => rest.detached += body,
                 None => rest.segments += body,
@@ -81,7 +88,7 @@ fn rest(index: &Index, path: &Path, parts: u64) -> Result<Rest> {
         }
         at += BLOCK_HEADER_LEN as u64 + body;
     }
-    rest.heads -= parts;
+    rest.heads = rest.heads.checked_sub(parts).ok_or_else(another)?;
     Ok(rest)
 }
 
@@ -131,7 +138,7 @@ fn run(index: &Path, data: Option<&Path>) -> Result<()> {
         true => index_path(index),
         false => index.to_path_buf(),
     };
-    let index = Index::open(&path)?;
+    let (found, index) = Found::open(&path)?;
     let kinds = [
         (PartKind::Vectors, "vectors"),
         (PartKind::Records, "records"),
@@ -151,7 +158,7 @@ fn run(index: &Path, data: Option<&Path>) -> Result<()> {
         println!("{name} {bytes}");
     }
     let file = index.end() + index.tail();
-    let rest = rest(&index, &path, parts)?;
+    let rest = rest((&found, &index), &path, parts)?;
     let others = [
         (rest.attached, "attachments"),
         (rest.zeros, "zeros after attachments"),

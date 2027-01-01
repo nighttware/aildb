@@ -239,3 +239,18 @@ fn a_header_that_no_reader_takes_writes_over_nothing() {
     assert!(std::fs::read(&path).unwrap() == before);
     assert_eq!(common::temporary(dir.path()), Vec::<String>::new());
 }
+
+/// What was found is the file that was opened, and not another that
+/// was put in its place.
+#[test]
+fn what_was_found_is_not_the_file_that_replaced_it() {
+    use aildb::store::Found;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("i");
+    made(&path, &[("a", b"a")]);
+    let (found, index) = Found::open(&path).unwrap();
+    assert!(found.is(&std::fs::File::open(&path).unwrap()));
+    drop(index);
+    compress(&path).unwrap();
+    assert!(!found.is(&std::fs::File::open(&path).unwrap()));
+}
