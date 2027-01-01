@@ -1045,9 +1045,12 @@ refused by the command itself.
 - **A restored file gets its place as a second name of the one that
   was staged** (2027-01-01), since a rename takes the place of a file
   that was written after the directory was found empty, and a link
-  does not. While the staged one is there it also says whether a file
-  is still the one that was placed, before it is taken away after an
-  error. A file system without links gets a copy to a new file.
+  does not. A file system without links gets a copy to a new file.
+  Which file each is, its number and when it was made, is kept as it is
+  written: after an error only that file is taken away, and where the
+  system does not say it the file stays and the error says so. What is
+  placed is the list of what was staged, and not what the staging
+  directory has by then.
   Rejected: the renames without replacement of each system, which are
   three calls outside the standard library. Waits for review.
 - **The index of a repository is a file alone** (2027-01-01), and its

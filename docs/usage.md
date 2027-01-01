@@ -401,11 +401,16 @@ within it, `.aildb-restore.<process>.tmp`, and take their places when
 all of them are written. A file or a directory that someone makes
 there meanwhile, by a name that is to be placed, ends the command with
 4 and stays. A command that fails before the last file has its place
-removes what it wrote and nothing else; one that is killed may leave
-that directory and a part of the files.
+removes what it wrote and nothing else: a file that has the name of a
+restored one by then and is another stays, as does one that the system
+does not say to be the same, and the error has their number. What
+someone puts in the directory within it gets no place and stays there.
+A command that is killed may leave that directory and a part of the
+files.
 
 Once every file has its place nothing is undone. The command may still
-end with 4, where that directory cannot be removed or where the line
+end with 4, where that directory cannot be removed, as for a file of someone else
+in it, or where the line
 cannot be written, as to a pipe that is closed: the error then begins
 with `every file is in DIRECTORY`, and the command is not to be given
 again.

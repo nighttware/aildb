@@ -465,7 +465,7 @@ impl Git<'_> {
 
 /// Makes a directory that no other user may read; the directory of
 /// temporary files of Windows is of one user already.
-fn private_directory(at: &Path) -> std::io::Result<()> {
+pub(super) fn private_directory(at: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

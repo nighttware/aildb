@@ -66,6 +66,63 @@ fn what_someone_else_writes_meanwhile_stays() {
             assert_eq!(bytes, format!("{name} is a text").as_bytes());
         }
 
+        // once a file has its place someone puts another there, and
+        // takes the names of those that have none yet
+        let to = top.path().join(format!("replaced-{n}"));
+        let (there, aside) = (to.clone(), top.path().join("aside"));
+        then("restore-placed", move || {
+            for name in names {
+                let at = there.join(name);
+                match at.exists() {
+                    true => {
+                        std::fs::write(&aside, "independent").unwrap();
+                        std::fs::rename(&aside, &at).unwrap();
+                    }
+                    false => std::fs::write(&at, "taken").unwrap(),
+                }
+            }
+        });
+        let Err(Error::Io(said, _)) = restore(&index, &to) else {
+            panic!("a name that was taken was written over");
+        };
+        assert!(said.contains("1 of the files"), "{said}");
+        let mut bytes: Vec<String> = names
+            .iter()
+            .map(|name| std::fs::read_to_string(to.join(name)).unwrap())
+            .collect();
+        bytes.sort();
+        assert_eq!(bytes, ["independent", "taken", "taken", "taken", "taken"]);
+        assert_eq!(all(&to), whole);
+
+        // what someone else puts where the files are staged gets no
+        // place and is not removed, and a staged file that is another
+        // by now ends the command
+        let to = top.path().join(format!("extra-{n}"));
+        let at = to.join(format!(".aildb-restore.{}.tmp", std::process::id()));
+        let extra = at.join("extra.txt");
+        let put = extra.clone();
+        then("restore-written", move || {
+            std::fs::write(&put, "mine").unwrap()
+        });
+        let Err(Error::Io(said, _)) = restore(&index, &to) else {
+            panic!("nothing was said of what is left");
+        };
+        assert!(said.starts_with("every file is in"), "{said}");
+        assert_eq!(std::fs::read(&extra).unwrap(), b"mine");
+        std::fs::remove_dir_all(&at).unwrap();
+        assert_eq!(all(&to), whole);
+
+        let to = top.path().join(format!("other-{n}"));
+        let at = to.join(format!(".aildb-restore.{}.tmp", std::process::id()));
+        let (put, aside) = (at.join("b.txt"), top.path().join("aside"));
+        then("restore-written", move || {
+            std::fs::write(&aside, "independent").unwrap();
+            std::fs::rename(&aside, &put).unwrap();
+        });
+        assert!(restore(&index, &to).is_err());
+        assert_eq!(std::fs::read(at.join("b.txt")).unwrap(), b"independent");
+        assert_eq!(all(&to).len(), 2);
+
         // a file by the name of each file, a file by that of a
         // directory, and a directory by that of each
         for taken in ["a.txt", "b.txt", "z.txt", "sub", "a.txt/", "sub/"] {
