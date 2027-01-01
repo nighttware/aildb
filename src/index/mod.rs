@@ -1315,11 +1315,7 @@ pub struct Loaded<'a> {
 /// one of the same version built otherwise has, if a file waits to
 /// be read again, or if the index does not say all that is said here.
 fn as_it_is(index: &Index, options: &Options) -> Result<Option<Summary>> {
-    let (config, _) = of_files(index)?;
-    let rules = match index.root().sections.get(MANIFEST) {
-        Some(m) => Rules::decode(m)?,
-        None => Rules::default(),
-    };
+    let (config, manifest, rules) = listed_by(index)?;
     if configure(Some(&config), options)? != config
         || rules.number != RULES
         || rules.readers != readers()
@@ -1328,16 +1324,26 @@ fn as_it_is(index: &Index, options: &Options) -> Result<Option<Summary>> {
     {
         return Ok(None);
     }
-    standing(index).map(Some)
+    told(index, &config, &manifest, &rules).map(Some)
 }
 
 /// What a run that changes nothing says of an index.
 fn standing(index: &Index) -> Result<Summary> {
+    let (config, manifest, rules) = listed_by(index)?;
+    told(index, &config, &manifest, &rules)
+}
+
+/// The configuration, the list of the files and what it says of them.
+fn listed_by(index: &Index) -> Result<(Config, Manifest, Rules)> {
     let (config, manifest) = of_files(index)?;
     let rules = match index.root().sections.get(MANIFEST) {
         Some(m) => Rules::decode(m)?,
         None => Rules::default(),
     };
+    Ok((config, manifest, rules))
+}
+
+fn told(index: &Index, config: &Config, manifest: &Manifest, rules: &Rules) -> Result<Summary> {
     Ok(Summary {
         files: manifest.files.len() as u64,
         records: index.root().live(),
@@ -1349,11 +1355,11 @@ fn standing(index: &Index) -> Result<Summary> {
         git: true,
         bytes: index.end() + index.tail(),
         originals: index.attachments().len() as u64,
-        images_skipped: without_image(&manifest, &rules, &config),
-        speech_skipped: without_speech(&manifest, &rules, &config),
-        partial: partial_of(&rules),
-        skipped: skipped_of(&rules),
-        incomplete: incomplete_of(&rules),
+        images_skipped: without_image(manifest, rules, config),
+        speech_skipped: without_speech(manifest, rules, config),
+        partial: partial_of(rules),
+        skipped: skipped_of(rules),
+        incomplete: incomplete_of(rules),
         ..Summary::default()
     })
 }

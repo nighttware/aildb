@@ -1074,6 +1074,12 @@ refused by the command itself.
   alone, which is what takes the time. Rejected for now: to give git
   the originals of the index as what it has, since they are not every
   file of the commit. Waits for review.
+- **A run that changes nothing reads the list of files once**
+  (2027-01-01). It was decoded four times. With 40,000 files in a
+  repository on the disk, `fake:8` and the release profile on a 12th
+  Gen i7-12700H, five runs each by turns: 0.15 to 0.16 s before and
+  0.07 to 0.08 s after, with the same memory; git says the last commit
+  in less than 0.01 s of it.
 - **The bytes are those of the commit, and not of a work tree**
   (2027-01-01). Git is told by `.git/info/attributes`, which is before
   every `.gitattributes`, to change no file as it writes it: the same

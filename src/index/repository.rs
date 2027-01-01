@@ -14,7 +14,7 @@ use crate::store::Index;
 use crate::store::writer::held;
 
 use super::tree::git_alone;
-use super::{Options, Progress, Summary, as_it_is, run_at, state};
+use super::{Options, Progress, Summary, as_it_is, run_at};
 
 /// The section of the root that says what repository an index is of.
 pub const REPOSITORY: &str = "repository";
@@ -292,10 +292,7 @@ pub fn run_repository(
 fn ours(index: &Index, file: &Path, url: &str) -> Result<Origin> {
     let sections = &index.root().sections;
     match origin(sections)? {
-        Some(o) if o.url == url => {
-            state(sections, file)?;
-            Ok(o)
-        }
+        Some(o) if o.url == url => Ok(o),
         Some(o) => Err(Error::Usage(format!(
             "{} is the index of the repository {}: -o names another file",
             file.display(),
