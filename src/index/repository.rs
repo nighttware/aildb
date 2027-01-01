@@ -4,6 +4,7 @@
 //! its own, which keeps the repository and the commit it is of.
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -397,10 +398,16 @@ fn private_directory(at: &Path) -> std::io::Result<()> {
 /// How the name of a directory for a copy begins.
 const COPY: &str = "aildb-repository.";
 
+/// What the file `lock` of such a directory says: no other directory
+/// is one, whatever its name.
+const MARK: &str = "aildb keeps the copy of a repository here while it reads it\n";
+
 /// A directory for the copy of a repository, which no one else may
 /// read and which is removed when it is let go. The file `lock` in it
 /// is locked for as long: the system lets go of it when a process is
-/// killed, and the next run removes what such a one left.
+/// killed, and the next run removes what such a one left. The file has
+/// its mark once it is locked, so that a directory that is being made
+/// is never taken for one that was left.
 struct Copy {
     at: PathBuf,
     lock: Option<std::fs::File>,
@@ -416,16 +423,16 @@ impl Copy {
             let cannot = |e| Error::io(format!("cannot make {}", at.display()), e);
             match private_directory(&at) {
                 Ok(()) => {
-                    let lock = std::fs::File::create_new(at.join("lock")).map_err(cannot)?;
-                    let taken = lock.try_lock().is_ok();
-                    let copy = Copy {
-                        at,
-                        lock: Some(lock),
-                    };
-                    if taken {
-                        return Ok(copy);
-                    }
-                    // another run took it for one that was left
+                    // dropped, it takes the directory away
+                    let mut copy = Copy { at, lock: None };
+                    let cannot = |e| Error::io(format!("cannot make {}", copy.at.display()), e);
+                    let mut lock =
+                        std::fs::File::create_new(copy.at.join("lock")).map_err(cannot)?;
+                    lock.try_lock()
+                        .map_err(|e| cannot(e.into()))
+                        .and_then(|()| lock.write_all(MARK.as_bytes()).map_err(cannot))?;
+                    copy.lock = Some(lock);
+                    return Ok(copy);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(cannot(e)),
@@ -449,23 +456,47 @@ impl Drop for Copy {
     }
 }
 
+/// Whether a name is one that `Copy` gives: its two numbers and no
+/// more after how it begins.
+fn names_a_copy(name: &str) -> bool {
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(COPY)
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(process, n)| number(process) && number(n))
+}
+
 /// Removes the copies that runs which were killed left in `top`: those
-/// whose lock is there and is held by none. One of another user cannot
-/// be opened and stays, as does all that cannot be removed.
+/// of such a name whose lock has the mark and is held by none. One of
+/// another user cannot be opened and stays, as does all that cannot be
+/// removed, and one whose run was killed before the mark was written,
+/// which has no file of a repository.
 fn remove_left(top: &Path) {
     let Ok(listing) = std::fs::read_dir(top) else {
         return;
     };
     for item in listing.flatten() {
-        let ours = item.file_name().to_string_lossy().starts_with(COPY);
+        let ours = item.file_name().to_str().is_some_and(names_a_copy);
         // a link is none: what it leads to is not looked at
         if !ours || !item.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let Ok(lock) = std::fs::File::open(item.path().join("lock")) else {
+        // another thing of the name `lock`, as a pipe, is not opened
+        let at = item.path().join("lock");
+        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let Ok(mut lock) = std::fs::File::open(at) else {
             continue;
         };
-        if lock.try_lock().is_ok() {
+        // the mark is read first: it is there only if the run that made
+        // the directory has the lock or ended. Windows does not let a
+        // file that is locked be read, which says the same
+        let mut said = String::new();
+        let marked = (&mut lock)
+            .take(MARK.len() as u64 + 1)
+            .read_to_string(&mut said)
+            .is_ok_and(|_| said == MARK);
+        if marked && lock.try_lock().is_ok() {
             drop(lock);
             let _ = std::fs::remove_dir_all(item.path());
         }

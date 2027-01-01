@@ -279,13 +279,19 @@ fn a_copy_that_was_left_is_removed_by_the_next_run() {
     let at = top.path();
     repository(at);
     let tmp = at.join("tmp");
-    for name in [
-        "aildb-repository.1.0",
-        "aildb-repository.2.0",
-        "aildb-other",
+    let mark = "aildb keeps the copy of a repository here while it reads it\n";
+    for (name, lock) in [
+        ("aildb-repository.1.0", mark),
+        ("aildb-repository.2.0", mark),
+        // one that is being made, and directories of someone else
+        ("aildb-repository.3.0", ""),
+        ("aildb-repository.4.0", "a lock of something else"),
+        ("aildb-repository.notes", mark),
+        ("aildb-repository.5.0.old", mark),
+        ("aildb-other", mark),
     ] {
         std::fs::create_dir_all(tmp.join(name).join("files")).unwrap();
-        std::fs::write(tmp.join(name).join("lock"), "").unwrap();
+        std::fs::write(tmp.join(name).join("lock"), lock).unwrap();
         std::fs::write(tmp.join(name).join("files/secret.txt"), "a text").unwrap();
     }
     let held = std::fs::File::open(tmp.join("aildb-repository.2.0/lock")).unwrap();
@@ -307,7 +313,17 @@ fn a_copy_that_was_left_is_removed_by_the_next_run() {
         .map(|e| e.unwrap().file_name())
         .collect();
     left.sort();
-    assert_eq!(left, ["aildb-other", "aildb-repository.2.0"]);
+    assert_eq!(
+        left,
+        [
+            "aildb-other",
+            "aildb-repository.2.0",
+            "aildb-repository.3.0",
+            "aildb-repository.4.0",
+            "aildb-repository.5.0.old",
+            "aildb-repository.notes",
+        ]
+    );
 }
 
 /// The index of a repository that lies where that of a directory does

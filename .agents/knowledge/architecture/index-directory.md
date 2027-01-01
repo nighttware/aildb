@@ -1081,5 +1081,9 @@ refused by the command itself.
   next one** (2027-01-01), which knows it by a lock that the system let
   go of. A run on a large repository is long, and is ended by Ctrl+C
   more often than by its end; the copy may be of a private repository.
-  Rejected: to catch the signal, which needs a crate and does not help
+  The name and the lock alone are not enough: a directory of someone
+  else may have both, and one that is being made has no lock yet. The
+  file says what it is, and says it once it is locked. Rejected: a
+  directory above the copies for them alone, which is one more that
+  stays and is known no better. Rejected: to catch the signal, which needs a crate and does not help
   where the process is killed otherwise. Waits for review.

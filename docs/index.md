@@ -556,7 +556,9 @@ temporary files of the system (`TMPDIR`), which no other user may
 read. It is indexed as a directory is, and the copy is removed when
 the run ends, also with an error. A run that is killed, as by Ctrl+C,
 leaves it, as `aildb-repository.<process>.<number>`, and the next run
-of the same user on a repository that is fetched removes it. The bytes are those of the
+of the same user on a repository that is fetched removes it. It knows
+it by its name, by what the file `lock` in it says and by that no
+process has that file locked; no other directory is removed. The bytes are those of the
 commit, also where git would end the lines otherwise. What is in a
 submodule is not fetched, and a file of Git LFS is what git makes of
 it on this machine.
