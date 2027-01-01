@@ -208,6 +208,34 @@ fn without_secret(url: &str) -> String {
     }
 }
 
+/// What git said of the repository `from`, which is shown as `url`.
+/// Git names a part of an address too, and not only the whole of it:
+/// what opens it is taken out wherever it is.
+fn without_secrets(said: &str, from: &str, url: &str) -> String {
+    let said = said.replace(from, url);
+    let Some((scheme, rest)) = from.split_once("://") else {
+        return said;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let Some((user, _)) = host.rsplit_once('@') else {
+        return said;
+    };
+    let (name, password) = user.split_once(':').unwrap_or((user, ""));
+    let http = scheme.to_ascii_lowercase().starts_with("http");
+    let mut said = match http {
+        true => said.replace(&format!("{user}@"), ""),
+        false => said.replace(&format!("{user}@"), &format!("{name}@")),
+    };
+    if !password.is_empty() {
+        said = said.replace(password, "***");
+    }
+    // a token may be the name; a short one is a word of any sentence
+    if http && name.len() >= 16 {
+        said = said.replace(name, "***");
+    }
+    said
+}
+
 /// The last name of an address or of a path, without `.git`.
 fn name_of(url: &str) -> Result<String> {
     let url = url.trim_end_matches(['/', '\\']);
@@ -248,7 +276,7 @@ impl Git<'_> {
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
         }
-        let said = String::from_utf8_lossy(&out.stderr).replace(self.from, self.url);
+        let said = without_secrets(&String::from_utf8_lossy(&out.stderr), self.from, self.url);
         let said: Vec<&str> = said
             .lines()
             .map(str::trim)
@@ -392,7 +420,7 @@ fn remove_left(top: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_of, usual, without_secret};
+    use super::{name_of, usual, without_secret, without_secrets};
 
     #[test]
     fn a_whole_path_is_one_that_git_takes() {
@@ -419,6 +447,37 @@ mod tests {
             ("git@github.com:a/b.git", "git@github.com:a/b.git"),
         ] {
             assert_eq!(without_secret(given), kept);
+        }
+    }
+
+    #[test]
+    fn what_git_says_has_no_secret() {
+        const TOKEN: &str = "ghp_0123456789abcdef";
+        for (from, said, shown) in [
+            // the whole address, and the part that git for Windows names
+            (
+                "file://user:secret@/C:/none",
+                "fatal: '//user:secret@/C:/none' is none; file://user:secret@/C:/none",
+                "fatal: '//user@/C:/none' is none; file://user@/C:/none".to_string(),
+            ),
+            (
+                &format!("https://{TOKEN}@host/a"),
+                &format!("no password for 'https://{TOKEN}@host': {TOKEN}"),
+                "no password for 'https://host': ***".to_string(),
+            ),
+            (
+                "https://u:p4ss@host/a",
+                "u:p4ss@host refused p4ss",
+                "host refused ***".to_string(),
+            ),
+            (
+                "ssh://git@host/a",
+                "git@host: no",
+                "git@host: no".to_string(),
+            ),
+            ("../b", "'../b' is none", "'../b' is none".to_string()),
+        ] {
+            assert_eq!(without_secrets(said, from, &without_secret(from)), shown);
         }
     }
 
