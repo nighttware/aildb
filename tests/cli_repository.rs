@@ -516,3 +516,59 @@ fn what_is_passed_over_is_said_by_every_run() {
         assert_eq!(second[key], first[key], "{key}");
     }
 }
+
+/// What of a commit is a file is said by the commit, and not by how
+/// the git of this machine writes a link, and a file of it may have a
+/// name that a directory leaves out.
+#[test]
+fn a_link_is_one_whatever_git_makes_of_it() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    let dir = repository(at);
+    std::fs::write(dir.join(".aildb-new.1.0"), "a text of the commit").unwrap();
+    std::fs::write(dir.join(".aildb.tmp.notes"), "notes of the commit").unwrap();
+    git(&dir, &["add", ".aildb-new.1.0", ".aildb.tmp.notes"]);
+    // a link and a submodule, made in the list of git alone: no link
+    // is asked of the system
+    std::fs::write(at.join("target"), "read.md").unwrap();
+    let file = at.join("target");
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["hash-object", "-w"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let sum = String::from_utf8(out.stdout).unwrap();
+    let link = format!("120000,{},link.txt", sum.trim());
+    let module = format!("160000,{},module", "1".repeat(40));
+    for one in [link, module] {
+        git(&dir, &["update-index", "--add", "--cacheinfo", &one]);
+    }
+    git(&dir, &["commit", "-qm", "links"]);
+    let mut lines = Vec::new();
+    for links in ["true", "false"] {
+        let config = at.join(format!("config-{links}"));
+        std::fs::write(&config, format!("[core]\n\tsymlinks = {links}\n")).unwrap();
+        let file = format!("{links}.aildb");
+        std::fs::create_dir_all(at.join("tmp")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_aildb"))
+            .current_dir(at)
+            .args(["index", "-r", "books", "-m", "fake:8", "-o", &file])
+            .env("TMPDIR", at.join("tmp"))
+            .env("TMP", at.join("tmp"))
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{said}");
+        let mut one: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!((&one["files"], &one["passed_over"]), (&4.into(), &2.into()));
+        one["file"] = Value::Null;
+        lines.push(one);
+        line(&run(at, &["restore", &file, "-o", links]));
+        assert!(at.join(links).join(".aildb-new.1.0").exists());
+        assert!(!at.join(links).join("link.txt").exists());
+    }
+    assert_eq!(lines[0], lines[1]);
+}

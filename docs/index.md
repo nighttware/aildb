@@ -561,7 +561,10 @@ it by its name, by what the file `lock` in it says and by that no
 process has that file locked; no other directory is removed.
 
 The files are those that git tracks, also one that a `.gitignore`
-names, and their bytes are those of the commit. Git changes a file as
+names or that has a name which a directory leaves out, and not its
+links, which are known by what the commit says of them. A file that git
+does not write, as where it is told to leave a part of the commit out,
+ends the command with 4. Their bytes are those of the commit. Git changes a file as
 it writes it to a work tree, by what `.gitattributes` says and by the
 system: the ends of its lines, its encoding, `$Id$`, or all of it by a
 filter. None of that is done here, and no filter is run, so a file of

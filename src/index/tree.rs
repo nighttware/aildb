@@ -39,22 +39,57 @@ pub struct Listed {
 
 /// The files of the commit that the work tree at `dir` was made of, in
 /// that order too: those that git tracks, also where it is told to
-/// ignore them, and nothing else. That git cannot list them is an
-/// error, and not a reason to walk the directory, which would pass for
-/// the commit what git did not say is one.
+/// ignore them or where they have the name of a file of an index, and
+/// nothing else. A link is one by what the commit says, since git
+/// writes it as a file where it is told that the system has none. That
+/// git cannot list them is an error, and not a reason to walk the
+/// directory, which would pass for the commit what git did not say is
+/// one; and so is a file that it did not write.
 pub fn tracked(dir: &Path) -> Result<Listed> {
     let cannot = |e| Error::io(format!("git cannot list {}", dir.display()), e);
     let out = git_alone()
         .arg("-C")
         .arg(dir)
-        .args(["ls-files", "-z", "--cached"])
+        .args(["ls-files", "-z", "--stage"])
         .output()
         .map_err(cannot)?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(cannot(std::io::Error::other(said)));
     }
-    looked_at(dir, names_of(&out.stdout), true)
+    let mut listed = Listed {
+        entries: Vec::new(),
+        passed_over: 0,
+        git: true,
+    };
+    for one in out.stdout.split(|b| *b == 0).filter(|o| !o.is_empty()) {
+        // `<mode> <sum> <stage>`, a tab and the path
+        let tab = one.iter().position(|b| *b == b'\t');
+        let (about, path) = tab
+            .map(|at| (&one[..at], &one[at + 1..]))
+            .ok_or_else(|| cannot(std::io::Error::other("its list is not one")))?;
+        // the modes of a file, one that is a program or not; the others
+        // are a link and the commit of a submodule
+        let file = about.starts_with(b"100");
+        let Some(path) = std::str::from_utf8(path).ok().filter(|_| file) else {
+            listed.passed_over += 1;
+            continue;
+        };
+        let Some((bytes, modified)) = plain_file(dir, path)? else {
+            return Err(cannot(std::io::Error::other(format!(
+                "it did not write the file {path}"
+            ))));
+        };
+        listed.entries.push(Entry {
+            path: path.to_string(),
+            bytes,
+            modified,
+        });
+    }
+    listed
+        .entries
+        .sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    Ok(listed)
 }
 
 /// Git, of no repository but the one its arguments name: one that this
@@ -93,12 +128,6 @@ pub fn list(dir: &Path) -> Result<Listed> {
             (paths, false)
         }
     };
-    looked_at(dir, paths, git)
-}
-
-/// The paths with what the system says of each, without those that are
-/// no file of an index.
-fn looked_at(dir: &Path, paths: Vec<Option<String>>, git: bool) -> Result<Listed> {
     let mut passed_over = 0;
     let mut entries = Vec::with_capacity(paths.len());
     for path in paths {
@@ -237,17 +266,14 @@ fn git_paths(dir: &Path) -> Result<Option<Vec<Option<String>>>> {
             std::io::Error::other(line.to_string()),
         ));
     }
-    Ok(Some(names_of(&listed.stdout)))
-}
-
-/// The names of a list of git with `-z`, `None` for one that is not
-/// UTF-8.
-fn names_of(listed: &[u8]) -> Vec<Option<String>> {
-    listed
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8(p.to_vec()).ok())
-        .collect()
+    Ok(Some(
+        listed
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| String::from_utf8(p.to_vec()).ok())
+            .collect(),
+    ))
 }
 
 /// What git says of a directory whose names it could not read.
