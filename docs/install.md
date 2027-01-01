@@ -138,7 +138,9 @@ GGML_AVX=OFF GGML_AVX2=OFF GGML_BMI2=OFF GGML_F16C=OFF GGML_FMA=OFF \
 ```
 
 in a directory of its own, beside the usual one. `make old-cpu-check`
-runs an executable on a Nehalem that QEMU simulates.
+runs an executable on a Nehalem that QEMU simulates: the usual one has
+to say there what it lacks, and this one, with `ENGINE=starts`, has to
+start its engine.
 
 ## A program that calls the library
 

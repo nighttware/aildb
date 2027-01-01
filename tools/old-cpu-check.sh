@@ -6,10 +6,11 @@
 # not in the path, runs the executable on a Nehalem of 2008. What build
 # writes there and what search prints, for each measure, exactly and
 # with --recall, are compared with those of this processor; and
-# `aildb devices` starts the engine of the models, or says that it
-# cannot and ends with 7, and is not ended by the system. With
-# MODEL=FILE a text is embedded there too, by an executable whose
-# engine was compiled without AVX (docs/install.md).
+# `aildb devices` does what ENGINE says. `lacks`, which is the default,
+# is an executable as it is usually built: it says what the processor
+# has not and ends with 7. `starts` is one whose engine was compiled
+# without AVX (docs/install.md): it ends with 0. With MODEL=FILE, which
+# needs one of those, a text is embedded there too.
 set -eu
 
 top=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +23,12 @@ if [ $# -eq 0 ]; then
 		sed 's/.*"target_directory":"\([^"]*\)".*/\1/')}/release/aildb"
 fi
 aildb=$1
+engine=${ENGINE:-lacks}
+[ -z "${MODEL:-}" ] || engine=starts
+case $engine in
+lacks | starts) ;;
+*) echo "old-cpu-check: ENGINE is lacks or starts, not $engine" >&2; exit 2 ;;
+esac
 old() { "$qemu" -cpu Nehalem "$aildb" "$@"; }
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
@@ -48,10 +55,19 @@ for measure in cosine dot l2; do
 done
 status=0
 old devices >"$dir/devices" 2>&1 || status=$?
-case $status in
-0) echo "the engine of the models starts" ;;
-7) sed 's/^aildb: //' "$dir/devices" ;;
-*) echo "old-cpu-check: aildb devices ended with $status" >&2; exit 1 ;;
+case $engine-$status in
+starts-0) echo "the engine of the models starts" ;;
+lacks-7)
+	# what is missing is named, on one line
+	grep -q '^aildb: .*AVX2' "$dir/devices"
+	[ "$(wc -l <"$dir/devices")" -eq 1 ]
+	sed 's/^aildb: //' "$dir/devices"
+	;;
+*)
+	echo "old-cpu-check: of an engine that $engine, aildb devices ended with $status" >&2
+	cat "$dir/devices" >&2
+	exit 1
+	;;
 esac
 if [ -n "${MODEL:-}" ]; then
 	mkdir "$dir/docs"

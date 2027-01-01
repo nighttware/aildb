@@ -80,7 +80,7 @@
 # make image-check [MODEL=FILE] [GPU=1]
 #                  containers of that image without a network, with
 #                  GPU=1 given the graphics cards of the host
-# make old-cpu-check [EXECUTABLE=FILE] [MODEL=FILE]
+# make old-cpu-check [EXECUTABLE=FILE] [MODEL=FILE] [ENGINE=starts]
 #                  the executable on a processor without AVX, which
 #                  qemu-x86_64 simulates
 # make pdfs DIR=DIRECTORY
@@ -157,6 +157,6 @@ image-check:
 	MODEL=$(MODEL) tools/image-check.sh
 
 old-cpu-check:
-	MODEL=$(MODEL) tools/old-cpu-check.sh $(EXECUTABLE)
+	MODEL=$(MODEL) ENGINE=$(ENGINE) tools/old-cpu-check.sh $(EXECUTABLE)
 
 .PHONY: all test test-model bench bench-recall eval eval-pt eval-files eval-media answer eval-large eval-text parts pdfs dist dist-check image image-check old-cpu-check
