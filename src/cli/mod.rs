@@ -108,17 +108,20 @@ enum Command {
         /// The query as numbers with commas between them
         #[arg(short = 'x', long, value_name = "NUMBERS", allow_hyphen_values = true)]
         values: Option<String>,
-        /// The query in words, for a directory that was indexed: the
-        /// index is refreshed and its model embeds the words
+        /// The query in words, which the model of the index embeds. A
+        /// directory that was indexed is refreshed first; the file of
+        /// an index, and the index of a repository, are searched as
+        /// they are
         #[arg(long, value_name = "WORDS", conflicts_with_all = ["query", "values", "image"])]
         text: Option<String>,
-        /// The query as a picture of PNG or of JPEG, for a directory
-        /// that was indexed with a model of images: the index is
-        /// refreshed and its model embeds the picture
+        /// The query as a picture of PNG or of JPEG, which the model of
+        /// the index embeds, one of images. A directory that was
+        /// indexed is refreshed first; the file of an index, and the
+        /// index of a repository, are searched as they are
         #[arg(long, value_name = "FILE", conflicts_with_all = ["query", "values", "text"])]
         image: Option<PathBuf>,
-        /// With --text or --image, search the index as it is, without
-        /// a refresh
+        /// With --text or --image, search the index of a directory as
+        /// it is, without a refresh
         #[arg(long)]
         stale: bool,
         /// With --text or --image, the layers of the model that go to

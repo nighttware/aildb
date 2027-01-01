@@ -460,6 +460,35 @@ fn a_directory_around_the_index_of_a_repository() {
     assert!(at.join("out/src/one.rs").exists() && !at.join("out/local.txt").exists());
 }
 
+/// The help of a search says what is refreshed, and the file of the
+/// index of a directory is not, though a file of it changed.
+#[test]
+fn a_file_is_searched_as_it_is() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    let help = run(at, &["search", "--help"]);
+    let said: Vec<&str> = help.out.split_whitespace().collect();
+    let said = said.join(" ");
+    let what = "A directory that was indexed is refreshed first; the file of an index, \
+                and the index of a repository, are searched as they are";
+    assert_eq!(said.matches(what).count(), 2, "{said}");
+
+    std::fs::create_dir(at.join("d")).unwrap();
+    std::fs::write(at.join("d/a.txt"), "a first text").unwrap();
+    line(&run(at, &["index", "d", "-m", "fake-images:512"]));
+    std::fs::write(at.join("d/b.txt"), "a second text").unwrap();
+    let before = std::fs::read(at.join("d/.aildb")).unwrap();
+    let picture = common::png_file(8, 8, |x, y| [x as u8, y as u8, 0]);
+    std::fs::write(at.join("q.png"), picture).unwrap();
+    for query in [["--text", "second"], ["--image", "q.png"]] {
+        let r = run(at, &[&["search", "d/.aildb"], &query[..]].concat());
+        assert_eq!((r.code, r.out.lines().count()), (Some(0), 1), "{}", r.err);
+        assert_eq!(std::fs::read(at.join("d/.aildb")).unwrap(), before);
+    }
+    let r = run(at, &["search", "d", "--text", "second"]);
+    assert_eq!((r.code, r.out.lines().count()), (Some(0), 2), "{}", r.err);
+}
+
 /// A run that fetches nothing counts what has no record as the run that
 /// read it did: a file without text, and a link, which no list has.
 #[test]
