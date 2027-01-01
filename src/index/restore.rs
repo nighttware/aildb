@@ -134,10 +134,38 @@ fn plain(path: &str) -> std::result::Result<(), &'static str> {
         if !one || parts.next().is_some() || (cfg!(windows) && name.contains(':')) {
             return Err("it is no path of a file below a directory");
         }
-        // no list of files has one, and git runs what it says
-        if name.eq_ignore_ascii_case(".git") {
+        // Windows leaves out the dots and the spaces at the end of a
+        // name, so that `.git.` would be `.git`
+        if cfg!(windows) && name.ends_with(['.', ' ']) {
+            return Err("its name is another one on this system");
+        }
+        // no list of files has one, and git runs what it says; the
+        // second is the short name that Windows gives to the first
+        if name.eq_ignore_ascii_case(".git")
+            || (cfg!(windows) && name.eq_ignore_ascii_case("git~1"))
+        {
             return Err("it is in a directory .git");
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::plain;
+
+    #[test]
+    fn a_name_that_is_another_one_on_windows_is_refused() {
+        for path in [
+            ".git./config",
+            ".git /config",
+            "GIT~1/config",
+            ".git::$INDEX_ALLOCATION/config",
+            r"a\..\..\b",
+            "C:b",
+        ] {
+            assert!(plain(path).is_err(), "{path}");
+        }
+        assert!(plain("a.b/c d.txt").is_ok());
+    }
 }

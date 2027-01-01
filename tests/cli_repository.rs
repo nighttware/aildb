@@ -53,6 +53,15 @@ fn line(r: &Ran) -> Value {
     serde_json::from_str(&r.out).unwrap()
 }
 
+/// A path as an address `file://` has it, on Windows too.
+fn of_url(path: &Path) -> String {
+    let path = path.to_str().unwrap().replace('\\', "/");
+    match path.starts_with('/') {
+        true => path,
+        false => format!("/{path}"),
+    }
+}
+
 fn repository(at: &Path) -> std::path::PathBuf {
     let dir = at.join("books");
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -71,7 +80,7 @@ fn a_repository_is_indexed_searched_refreshed_and_restored() {
     let dir = repository(top.path());
     let at = top.path().join("work");
     std::fs::create_dir(&at).unwrap();
-    let url = format!("file://{}", dir.display());
+    let url = format!("file://{}", of_url(&dir));
 
     let first = line(&run(&at, &["index", "-r", &url, "-m", "fake:8"]));
     assert_eq!(first["file"], "books.aildb");
@@ -163,11 +172,14 @@ fn a_path_an_output_and_the_index_of_something_else() {
         ],
     ));
     let whole = std::fs::canonicalize(&dir).unwrap();
-    assert_eq!(by_path["repository"], whole.to_str().unwrap());
+    let whole = whole.to_str().unwrap();
+    // as Windows gives it, and as git takes it
+    let whole = whole.strip_prefix(r"\\?\").unwrap_or(whole);
+    assert_eq!(by_path["repository"], whole);
     assert_eq!(by_path["file"], "mine.aildb");
 
     // the index of another repository, and of a directory, stay
-    let url = format!("file://{}", dir.display());
+    let url = format!("file://{}", of_url(&dir));
     let other = top.path().join("other");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("a.txt"), "a text").unwrap();
@@ -191,7 +203,7 @@ fn what_is_no_repository_makes_no_index() {
     let bare = at.join("empty");
     std::fs::create_dir(&bare).unwrap();
     git(&bare, &["init", "-q"]);
-    let missing = format!("file://user:secret@{}/none", at.display());
+    let missing = format!("file://user:secret@{}/none", of_url(at));
     for (from, code) in [("empty", 3), (missing.as_str(), 4), ("--upload-pack=x", 4)] {
         let from = format!("--repository={from}");
         let r = run(at, &["index", &from, "-m", "fake:8"]);

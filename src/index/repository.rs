@@ -90,8 +90,8 @@ pub fn run_repository(
     let whole = match &local {
         Some(path) => path
             .to_str()
-            .ok_or_else(|| Error::Usage(format!("{} is not UTF-8", path.display())))?
-            .to_string(),
+            .map(usual)
+            .ok_or_else(|| Error::Usage(format!("{} is not UTF-8", path.display())))?,
         None => from.to_string(),
     };
     let url = match &local {
@@ -174,6 +174,18 @@ fn ours(file: &Path, url: &str) -> Result<Origin> {
     }
 }
 
+/// A whole path as git takes it: Windows gives one with `\\?\` before
+/// it, which git does not read. No path of another system begins so.
+fn usual(path: &str) -> String {
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_string(),
+        },
+        None => path.to_string(),
+    }
+}
+
 /// An address without what opens it: the name and the password of an
 /// address of HTTP, where a token may be either, and the password of
 /// any other.
@@ -199,7 +211,10 @@ fn without_secret(url: &str) -> String {
 /// The last name of an address or of a path, without `.git`.
 fn name_of(url: &str) -> Result<String> {
     let url = url.trim_end_matches(['/', '\\']);
-    let url = url.strip_suffix("/.git").unwrap_or(url);
+    let url = url
+        .strip_suffix("/.git")
+        .or_else(|| url.strip_suffix(r"\.git"))
+        .unwrap_or(url);
     let last = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
     let name = last.strip_suffix(".git").unwrap_or(last);
     match name {
@@ -285,6 +300,18 @@ impl Git<'_> {
     }
 }
 
+/// Makes a directory that no other user may read; the directory of
+/// temporary files of Windows is of one user already.
+fn private_directory(at: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(at)
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir(at)
+}
+
 /// How the name of a directory for a copy begins.
 const COPY: &str = "aildb-repository.";
 
@@ -305,10 +332,7 @@ impl Copy {
         loop {
             let at = top.join(format!("{COPY}{}.{n}", std::process::id()));
             let cannot = |e| Error::io(format!("cannot make {}", at.display()), e);
-            let mut maker = std::fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
-            match maker.create(&at) {
+            match private_directory(&at) {
                 Ok(()) => {
                     let lock = std::fs::File::create_new(at.join("lock")).map_err(cannot)?;
                     let taken = lock.try_lock().is_ok();
@@ -368,7 +392,18 @@ fn remove_left(top: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_of, without_secret};
+    use super::{name_of, usual, without_secret};
+
+    #[test]
+    fn a_whole_path_is_one_that_git_takes() {
+        for (given, taken) in [
+            (r"\\?\C:\a\b", r"C:\a\b"),
+            (r"\\?\UNC\host\share\b", r"\\host\share\b"),
+            ("/srv/b", "/srv/b"),
+        ] {
+            assert_eq!(usual(given), taken);
+        }
+    }
 
     #[test]
     fn an_address_has_no_secret() {
@@ -394,6 +429,8 @@ mod tests {
             ("https://github.com/a/b.git/", "b"),
             ("git@github.com:b.git", "b"),
             ("/srv/b/.git", "b"),
+            (r"C:\a\b", "b"),
+            (r"C:\a\b\.git", "b"),
             ("../b", "b"),
         ] {
             assert_eq!(name_of(given).unwrap(), name);
