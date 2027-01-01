@@ -173,7 +173,9 @@ fn about(dir: &std::path::Path, measure: Measure, segments: &[(usize, bool)]) ->
     w.remove(0, 100, 300).unwrap();
     w.publish().unwrap();
     drop(w);
-    Index::open(&path).unwrap()
+    let index = Index::open(&path).unwrap();
+    index.verify().unwrap();
+    index
 }
 
 #[test]

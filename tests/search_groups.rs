@@ -14,7 +14,9 @@ use aildb::format::{Header, Measure};
 use aildb::search::filter::Filter;
 use aildb::search::groups::{arrange, count_within, default_count, permute, reorder};
 use aildb::search::score::{dot, normalize, squared_distance};
-use aildb::search::{Counts, Hit, Query, first_step, least_share, quiet_of, search_counted};
+use aildb::search::{
+    Counts, Hit, Query, Rounds, first_step, least_share, quiet_of, search_counted, search_traced,
+};
 use aildb::store::{Index, NewSegment, Writer, compact};
 use common::{aildb, on, write};
 
@@ -91,6 +93,12 @@ fn named(index: &Index, hits: &[Hit]) -> Vec<(String, u32)> {
             (name, h.score.to_bits())
         })
         .collect()
+}
+
+/// Records of names that no two share, so that one found in place of
+/// another of the same score is seen.
+fn numbered(count: usize) -> Vec<Record> {
+    (0..count).map(|i| Record::new(i.to_string())).collect()
 }
 
 fn run(
@@ -298,14 +306,14 @@ fn far(measure: Measure, q: &[f32], v: &[u8]) -> f64 {
 
 /// How many records a search by `recall` for `q` is to read, as
 /// `docs/format.md` says it, with the share times `width`; `fars` is how
-/// far each record of each segment is.
+/// far each record of each segment is. And the groups of each round.
 fn read_by_the_rule(
     index: &Index,
     (q, fars): (&[f32], &[Vec<f64>]),
     limit: usize,
     recall: f32,
     (width, first_step, quiet): (f64, usize, usize),
-) -> u64 {
+) -> (u64, Rounds) {
     let measure = index.header().measure;
     let by_distance = measure == Measure::L2;
     let far = |v: &[u8]| far(measure, q, v);
@@ -356,7 +364,9 @@ fn read_by_the_rule(
     let (mut found, mut read) = (Vec::new(), 0);
     let (mut step, mut same) = (first_step, 0);
     let mut last = None;
+    let mut rounds: Rounds = Vec::new();
     while !now.is_empty() {
+        rounds.push(now.iter().map(|g| g.0).collect());
         for ((n, _), expected, scale, (first, count)) in now {
             read += count;
             let own = &fars[n][first as usize..(first + count) as usize];
@@ -381,7 +391,8 @@ fn read_by_the_rule(
         others.extend(now.split_off(step.min(now.len())));
         step = step.saturating_mul(2);
     }
-    read
+    rounds[0].sort_unstable();
+    (read, rounds)
 }
 
 #[test]
@@ -414,7 +425,7 @@ fn wider_and_in_steps(measure: Measure) {
         .iter()
         .map(|i| rows.row(i as usize))
         .collect();
-    let named = vec![Record::new("r"); MANY];
+    let named = numbered(MANY);
     // one segment, and the same twice
     let of = |segments: usize| {
         let path = dir.path().join(segments.to_string());
@@ -477,15 +488,28 @@ fn wider_and_in_steps(measure: Measure) {
                 [(&one, 50, 64), (&two, 50, 90), (&one, 1, 64), (&two, 1, 90)]
             {
                 let rule = |of| read_by_the_rule(index, (&q, &fars), limit, recall, of);
-                let (_, r) = run(index, &q, limit, None, Some(recall));
-                let said = rule((width, first, end));
+                let query = Query {
+                    vector: &q,
+                    limit,
+                    filters: &[],
+                    integers: true,
+                    threads: 0,
+                    probes: None,
+                    recall: Some(recall),
+                };
+                let (_, r, mut read) = search_traced(index, &query).unwrap();
+                // the groups it begins with are read at once, and those
+                // of each step in the order of what they promise
+                read[0].sort_unstable();
+                let (said, rounds) = rule((width, first, end));
                 let segments = index.segments().len();
                 assert_eq!(r.passed, said, "{segments} segments, {recall}, {round}");
-                wider += usize::from(said > rule((1.0, first, end)));
-                stepped += usize::from(said < rule((width, ALL, end)));
+                assert_eq!(read, rounds, "{segments} segments, {recall}, {round}");
+                wider += usize::from(said > rule((1.0, first, end)).0);
+                stepped += usize::from(said < rule((width, ALL, end)).0);
                 let other = if recall < 0.99 { ALL } else { 1 };
                 ended[usize::from(recall >= 0.99)] +=
-                    usize::from(said != rule((width, first, other)));
+                    usize::from(said != rule((width, first, other)).0);
             }
         }
         assert_eq!(
@@ -526,7 +550,7 @@ fn recall_with_dot_where_the_lengths_differ() {
         .iter()
         .map(|i| rows.row(i as usize))
         .collect();
-    let named = vec![Record::new("r"); MANY];
+    let named = numbered(MANY);
     let path = dir.path().join("dot");
     let mut writer =
         Writer::create(&path, Header::new(WIDE as u32, Measure::Dot).unwrap()).unwrap();
@@ -573,9 +597,10 @@ fn recall_of_queries_unlike_the_records_and_between_centres() {
         .collect();
     let mut bytes = Vec::new();
     for i in 0..MANY {
-        for c in &centres[i % 200] {
-            bytes.extend((c + 0.35 * numbers.unit()).to_le_bytes());
-        }
+        let near = |c: &f32| c + 0.35 * numbers.unit();
+        let mut v: Vec<f32> = centres[i % 200].iter().map(near).collect();
+        normalize(&mut v).unwrap();
+        bytes.extend(v.iter().flat_map(|x| x.to_le_bytes()));
     }
     let rows = Rows::whole(WIDE * 4, &bytes);
     let arranged = arrange(&rows, WIDE, 141, Measure::Cosine, None).unwrap();
@@ -584,7 +609,7 @@ fn recall_of_queries_unlike_the_records_and_between_centres() {
         .iter()
         .map(|i| rows.row(i as usize))
         .collect();
-    let named = vec![Record::new("r"); MANY];
+    let named = numbered(MANY);
     let path = dir.path().join("between");
     let header = Header::new(WIDE as u32, Measure::Cosine).unwrap();
     let mut writer = Writer::create(&path, header).unwrap();
@@ -600,6 +625,7 @@ fn recall_of_queries_unlike_the_records_and_between_centres() {
     writer.publish().unwrap();
     drop(writer);
     let index = Index::open(&path).unwrap();
+    index.verify().unwrap();
     let share = least_share(MANY as u64, WIDE);
     assert!((share - 0.196_688).abs() < 1e-5, "{share}");
     assert_eq!(least_share(0, WIDE), 0.0);
