@@ -277,7 +277,7 @@ fn read(
                     Measure::L2 => score::squared_distance(q, v),
                     Measure::Cosine | Measure::Dot => -score::dot(q, v),
                 });
-                let share = (g.scale > 0.0).then(|| (g.expected - far) / g.scale);
+                let share = (g.scale > 0.0).then_some((g.expected - far) / g.scale);
                 (far, share, (g.segment, record))
             })
             .collect();
