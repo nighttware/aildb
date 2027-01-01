@@ -48,15 +48,17 @@ impl Origin {
 }
 
 /// How many names of its commit the sections of an index say are no
-/// file; 0 for the index of a directory.
-pub(super) fn no_files(sections: &BTreeMap<String, Vec<u8>>) -> Result<u64> {
+/// file; nothing where they do not say it, as those of the index of a
+/// directory, and of one that was made before 0.5.0 was released.
+pub(super) fn no_files(sections: &BTreeMap<String, Vec<u8>>) -> Result<Option<u64>> {
     let Some(bytes) = sections.get(REPOSITORY) else {
-        return Ok(0);
+        return Ok(None);
     };
-    serde_json::from_slice::<Json>(bytes)
-        .ok()
-        .and_then(|v| v.get("no_files")?.as_u64())
-        .ok_or_else(not_valid)
+    let section: Json = serde_json::from_slice(bytes).map_err(|_| not_valid())?;
+    match section.get("no_files") {
+        None => Ok(None),
+        Some(n) => n.as_u64().map(Some).ok_or_else(not_valid),
+    }
 }
 
 fn not_valid() -> Error {
@@ -90,11 +92,39 @@ pub fn of_repository(file: &Path) -> Result<bool> {
     }
 }
 
-/// What an index was when a run on a repository began.
+/// What an index was when a run on a repository began. An append gives
+/// it another sequence, and whatever makes it anew, which begins the
+/// sequence again, puts another file in its place: the file is held
+/// open, so that no other is given its number.
 #[derive(PartialEq, Eq)]
-struct Seen {
+pub(super) struct Seen {
     origin: Origin,
     sequence: u64,
+    file: same_file::Handle,
+}
+
+impl Seen {
+    /// The index `file` and what it is, which must be of the repository
+    /// `url`. Where another file gets the name between the two, they
+    /// are not of each other, and no later look finds the same.
+    fn open(file: &Path, url: &str) -> Result<(Seen, Index)> {
+        let held = same_file::Handle::from_path(file)
+            .map_err(|e| Error::io(format!("cannot open {}", file.display()), e))?;
+        let index = Index::open(file)?;
+        let seen = Seen {
+            origin: ours(&index, file, url)?,
+            sequence: index.root().sequence,
+            file: held,
+        };
+        Ok((seen, index))
+    }
+}
+
+fn written_meanwhile(file: &Path) -> Error {
+    Error::Busy(format!(
+        "another process wrote {} while the repository was asked for: the command again refreshes it",
+        file.display()
+    ))
 }
 
 /// What a run on a repository gives the writer of the index: what the
@@ -109,15 +139,12 @@ impl Fetched<'_> {
     /// if the index that is there now is not the one that was seen,
     /// since another run may have made it of something else or of a
     /// later commit while this one fetched.
-    pub fn may_write(&self, index: &Index, file: &Path) -> Result<()> {
-        let now = ours(index, file, &self.origin.url)?;
-        if self.seen.as_ref() == Some(&now) {
-            return Ok(());
+    pub fn may_write(&self, file: &Path) -> Result<()> {
+        let (now, _) = Seen::open(file, &self.origin.url)?;
+        match self.seen.as_ref() == Some(&now) {
+            true => Ok(()),
+            false => Err(written_meanwhile(file)),
         }
-        Err(Error::Busy(format!(
-            "another process wrote {} while the repository was fetched: the command again refreshes it",
-            file.display()
-        )))
     }
 }
 
@@ -175,7 +202,7 @@ pub fn run_repository(
         None => PathBuf::from(format!("{}.aildb", name_of(&whole)?)),
     };
     let had = match std::fs::symlink_metadata(&file) {
-        Ok(_) => Some(ours(&Index::open(&file)?, &file, &url)?),
+        Ok(_) => Some(Seen::open(&file, &url)?.0),
         Err(_) => None,
     };
     if had.is_none() && options.model.is_none() {
@@ -188,19 +215,25 @@ pub fn run_repository(
         url: &url,
     };
     let commit = git.last()?;
+    crate::hook::stop("repository-asked");
     let origin = Origin {
         url: url.clone(),
         commit,
         aildb: env!("CARGO_PKG_VERSION").to_string(),
     };
-    if had.as_ref().is_some_and(|h| h.origin == origin)
-        && let Some(summary) = as_it_is(&file, options)?
-    {
-        return Ok(Indexed {
-            summary,
-            file,
-            origin,
-        });
+    if had.as_ref().is_some_and(|h| h.origin == origin) {
+        // what is said is of the index that has this commit
+        let (now, index) = Seen::open(&file, &url)?;
+        if had.as_ref() != Some(&now) {
+            return Err(written_meanwhile(&file));
+        }
+        if let Some(summary) = as_it_is(&index, options)? {
+            return Ok(Indexed {
+                summary,
+                file,
+                origin,
+            });
+        }
     }
     let copy = Copy::new()?;
     // the commit that came is the one the index is of: another may
@@ -237,16 +270,13 @@ pub fn run_repository(
     })
 }
 
-/// What the index `file` is now, which must be of the repository `url`.
-fn ours(index: &Index, file: &Path, url: &str) -> Result<Seen> {
+/// What the index `file` is of, which must be the repository `url`.
+fn ours(index: &Index, file: &Path, url: &str) -> Result<Origin> {
     let sections = &index.root().sections;
     match origin(sections)? {
         Some(o) if o.url == url => {
             state(sections, file)?;
-            Ok(Seen {
-                origin: o,
-                sequence: index.root().sequence,
-            })
+            Ok(o)
         }
         Some(o) => Err(Error::Usage(format!(
             "{} is the index of the repository {}: -o names another file",

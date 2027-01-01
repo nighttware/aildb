@@ -1308,14 +1308,13 @@ pub struct Loaded<'a> {
     pub engine: &'a mut dyn Embedder,
 }
 
-/// What a run says of the index `path` if it is as its files are, or
+/// What a run says of `index` if it is as its files are, or
 /// nothing if `options` ask for another configuration than it has, if
 /// this executable has other readers than the one that wrote it, as
-/// one of the same version built otherwise has, or if a file waits to
-/// be read again.
-fn as_it_is(path: &Path, options: &Options) -> Result<Option<Summary>> {
-    let index = Index::open(path)?;
-    let (config, _) = of_files(&index)?;
+/// one of the same version built otherwise has, if a file waits to
+/// be read again, or if the index does not say all that is said here.
+fn as_it_is(index: &Index, options: &Options) -> Result<Option<Summary>> {
+    let (config, _) = of_files(index)?;
     let rules = match index.root().sections.get(MANIFEST) {
         Some(m) => Rules::decode(m)?,
         None => Rules::default(),
@@ -1324,14 +1323,15 @@ fn as_it_is(path: &Path, options: &Options) -> Result<Option<Summary>> {
         || rules.number != RULES
         || rules.readers != readers()
         || !rules.stale.is_empty()
+        || no_files(&index.root().sections)?.is_none()
     {
         return Ok(None);
     }
-    standing(&index, path).map(Some)
+    standing(index).map(Some)
 }
 
 /// What a run that changes nothing says of an index.
-fn standing(index: &Index, path: &Path) -> Result<Summary> {
+fn standing(index: &Index) -> Result<Summary> {
     let (config, manifest) = of_files(index)?;
     let rules = match index.root().sections.get(MANIFEST) {
         Some(m) => Rules::decode(m)?,
@@ -1344,9 +1344,9 @@ fn standing(index: &Index, path: &Path) -> Result<Summary> {
         // as a run counts them: the files without a record, and the
         // names of the commit that are no file
         passed_over: manifest.files.values().filter(|f| f.chunks == 0).count() as u64
-            + no_files(&index.root().sections)?,
+            + no_files(&index.root().sections)?.unwrap_or(0),
         git: true,
-        bytes: length(path),
+        bytes: index.end() + index.tail(),
         originals: index.attachments().len() as u64,
         images_skipped: without_image(&manifest, &rules, &config),
         speech_skipped: without_speech(&manifest, &rules, &config),
@@ -1413,7 +1413,7 @@ fn run_at(
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
             match (fetched, origin(sections)?) {
-                (Some(fetched), _) => fetched.may_write(&index, path)?,
+                (Some(fetched), _) => fetched.may_write(path)?,
                 // its files are nowhere else, and are not those of
                 // the directory it lies in
                 (None, Some(o)) => {
@@ -2688,7 +2688,7 @@ impl Texts {
         let path = file_at(dir);
         if of_repository(&path)? {
             self.reload(dir, engine)?;
-            return standing(&Index::open(&path)?, &path);
+            return standing(&Index::open(&path)?);
         }
         // a refresh asks for no other configuration than the index
         // has, whatever the options of the engine say of a picture

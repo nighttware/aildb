@@ -102,4 +102,48 @@ fn what_another_run_wrote_while_this_one_fetched_stays() {
         assert_eq!(index(&a, &to).unwrap().summary.embedded, 0);
         commit(&a, &format!("after-{name}"));
     }
+
+    // the same commit, made anew with another model: the sequence of
+    // the index begins again, and is what it was
+    let to = at.join("z.aildb");
+    let with = |model: &str, lines: Option<usize>| {
+        let options = Options {
+            model: Some(model.into()),
+            lines,
+            ..Default::default()
+        };
+        run_repository(a.to_str().unwrap(), Some(&to), &options, &mut |_| {})
+    };
+    let first = with("fake:8", None).unwrap();
+    let sequence = || Index::open(&to).unwrap().root().sequence;
+    let was = sequence();
+    let (from, file) = (a.clone(), to.clone());
+    aildb::hook::then("repository-fetched", move || {
+        let options = Options {
+            model: Some("fake:16".into()),
+            ..Default::default()
+        };
+        let other = run_repository(from.to_str().unwrap(), Some(&file), &options, &mut |_| {});
+        assert!(other.unwrap().summary.rebuilt);
+    });
+    assert!(matches!(with("fake:8", Some(1)), Err(Error::Busy(_))));
+    assert_eq!(sequence(), was);
+    assert_eq!(Index::open(&to).unwrap().header().dimension, 16);
+
+    // the last commit is the one of the index as it is asked for, and
+    // another run has a later one before this one says so
+    with("fake:16", None).unwrap();
+    let (from, file) = (a.clone(), to.clone());
+    aildb::hook::then("repository-asked", move || {
+        commit(&from, "five.txt");
+        let options = Options::default();
+        run_repository(from.to_str().unwrap(), Some(&file), &options, &mut |_| {}).unwrap();
+    });
+    assert!(matches!(with("fake:16", None), Err(Error::Busy(_))));
+    let now = with("fake:16", None).unwrap();
+    assert_ne!(now.origin.commit, first.origin.commit);
+    assert_eq!(
+        (now.summary.files, now.summary.embedded),
+        (first.summary.files + 1, 0)
+    );
 }

@@ -604,9 +604,10 @@ files, `passed_over` too. Otherwise the commit is fetched whole, and the
 files that the index has with the same bytes are not embedded again,
 as in a directory. A file that is there and is the index of another
 repository, or of none, ends the command with 2 and stays as it was.
-That is asked again when the files were fetched, under the lock: where
-another process wrote the same index meanwhile the command ends with
-5, and the command again goes on from what that one wrote.
+That is asked again when the files were fetched, under the lock, and
+where nothing is fetched before the line is printed: where another
+process wrote the same index meanwhile, also at the same commit or by
+a compaction, the command ends with 5, and the command again goes on from what that one wrote.
 
 An index of a repository may be given any name, also that of the index
 of a directory, `DIRECTORY/.aildb`. It is still of the repository:

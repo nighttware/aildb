@@ -517,6 +517,42 @@ fn what_is_passed_over_is_said_by_every_run() {
     }
 }
 
+/// An index that does not say how many names are no file is made to,
+/// at the same commit, with nothing embedded again; one that says it
+/// with no number is not valid.
+#[test]
+fn a_section_without_a_number_is_written_again() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    repository(at);
+    let args = ["index", "-r", "books", "-m", "fake:8"];
+    let first = line(&run(at, &args));
+    let file = at.join("books.aildb");
+    let section = || {
+        let index = aildb::store::Index::open(&file).unwrap();
+        serde_json::from_slice::<Value>(&index.root().sections["repository"]).unwrap()
+    };
+    let whole = section();
+    let put = |value: &Value| {
+        let mut w = aildb::store::Writer::append(&file).unwrap();
+        w.sections()
+            .insert("repository".into(), value.to_string().into_bytes());
+        w.publish().unwrap();
+    };
+    let mut without = whole.clone();
+    without.as_object_mut().unwrap().remove("no_files");
+    put(&without);
+    let again = line(&run(at, &args));
+    assert_eq!(
+        (&again["embedded"], &again["passed_over"]),
+        (&0.into(), &first["passed_over"])
+    );
+    assert_eq!(section(), whole);
+    without["no_files"] = "two".into();
+    put(&without);
+    assert_eq!(run(at, &args).code, Some(3));
+}
+
 /// What of a commit is a file is said by the commit, and not by how
 /// the git of this machine writes a link, and a file of it may have a
 /// name that a directory leaves out.
