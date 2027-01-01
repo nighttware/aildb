@@ -878,6 +878,17 @@ What is done, under the step of `TODO.md` it was an item of.
   repository and the commit, and a run on the same commit fetches
   nothing. `aildb search FILE --text` and `--image` take the file of
   an index (`docs/index.md`, `tests/cli_repository.rs`).
+- [x] No file is written or removed that the run did not make
+  (2027-01-01): the files beside an index have names that are free,
+  the index of a repository is of no other run, a copy that is removed
+  has a mark, and a restored file takes no place that is taken
+  (`docs/durability.md`, `docs/index.md`, `docs/usage.md`,
+  `tests/cli_compact.rs`, `tests/index_repository_race.rs`,
+  `tests/index_restore_race.rs`).
+- [x] The files of a repository are those of its last commit, byte for
+  byte, and are read again by readers that are new (2027-01-01;
+  `docs/index.md`, `tests/cli_repository.rs`,
+  `tests/index_repository_readers.rs`).
 - [x] What a search by `recall` misses (2026-12-31): `make
   bench-recall`, and the share by which it reads on widened by what
   is asked for in an index of one segment (`docs/format.md`,
