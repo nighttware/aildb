@@ -1,6 +1,11 @@
 //! What `examples/originals.rs` measures: the files of a directory and
 //! none that it wrote there itself.
 
+// the numbers it takes are asked here, and the rest of it is run
+#[allow(dead_code)]
+#[path = "../examples/originals.rs"]
+mod originals;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -66,5 +71,33 @@ fn what_it_writes_is_not_measured() {
     for inner in [work.clone(), work.join("in")] {
         std::fs::create_dir_all(&inner).unwrap();
         assert_eq!(measure(&inner, &work).status.code(), Some(2));
+    }
+}
+
+/// Places in a file of any length, also above 2 GiB.
+#[test]
+fn a_place_is_anywhere_in_a_long_file() {
+    for n in [
+        1u64,
+        1000,
+        1 << 31,
+        (1 << 31) + 1,
+        5 << 32,
+        1 << 50,
+        u64::MAX,
+    ] {
+        let mut numbers = originals::Numbers::new(2);
+        let mut tenths = [0u32; 10];
+        for _ in 0..1000 {
+            let at = numbers.below(n);
+            assert!(at < n);
+            tenths[(u128::from(at) * 10 / u128::from(n)) as usize] += 1;
+        }
+        if n >= 10 {
+            assert!(
+                tenths.iter().all(|t| (50..200).contains(t)),
+                "{n}: {tenths:?}"
+            );
+        }
     }
 }

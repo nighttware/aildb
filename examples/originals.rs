@@ -8,7 +8,8 @@
 //! are generated, by which a search is timed. Printed are the bytes of
 //! the files and of each form of them, what other lengths of a frame
 //! and other levels of Zstandard would give, and times in
-//! milliseconds: of the writing, of `check`, of every file read and
+//! milliseconds: of the writing, of opening it, of the look at its files
+//! that a run over a directory begins with, of `check`, of every file read and
 //! summed, of one file opened, which is to sum it and to read it, of a
 //! read of 64 KiB at any place of the largest file, and of a search of
 //! the index that was just opened. All are of a file whose pages are in
@@ -51,9 +52,14 @@ fn times_wanted() -> usize {
 }
 
 /// Numbers that are the same in each run.
-struct Numbers(u64);
+pub struct Numbers(u64);
 
 impl Numbers {
+    pub fn new(seed: u64) -> Numbers {
+        Numbers(seed)
+    }
+
+    /// One of 31 bits.
     fn next(&mut self) -> u64 {
         self.0 = self
             .0
@@ -62,8 +68,12 @@ impl Numbers {
         self.0 >> 33
     }
 
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
+    /// One below `n`, which may be the length of any file.
+    pub fn below(&mut self, n: u64) -> u64 {
+        match n {
+            0..=0x8000_0000 => self.next() % n.max(1),
+            _ => (self.next() << 62 | self.next() << 31 | self.next()) % n,
+        }
     }
 
     fn vector(&mut self) -> Vec<f32> {
@@ -147,7 +157,18 @@ fn sum(index: &Index, name: &str) -> Result<u64> {
 /// The lines of one index.
 fn measured(what: &str, path: &Path) -> Result<()> {
     let failed = |e| Error::io("cannot read an original", e);
+    let begun = Instant::now();
     let index = Index::open(path)?;
+    let opened = ms(begun);
+    let begun = Instant::now();
+    let damaged = index.damaged().len();
+    println!(
+        "{what}: opened in {opened:.3}, the blocks and tables of its files looked at in {:.3}",
+        ms(begun)
+    );
+    if damaged > 0 {
+        return Err(Error::invalid("the index has a file that is damaged"));
+    }
     let begun = Instant::now();
     let report = index.verify()?;
     let checked = ms(begun);
