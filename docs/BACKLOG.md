@@ -871,3 +871,10 @@ What is done, under the step of `TODO.md` it was an item of.
   the files it has no bytes of said with why. A path that leaves the
   directory is refused before anything is written (`docs/usage.md`,
   `tests/cli_restore.rs`).
+- [x] The index of a repository of git that is not on the disk
+  (2027-01-01): `aildb index -r REPOSITORY` and
+  `index::repository::run_repository` fetch its last commit, index it
+  to a file of its own and remove the copy; the file says the
+  repository and the commit, and a run on the same commit fetches
+  nothing. `aildb search FILE --text` and `--image` take the file of
+  an index (`docs/index.md`, `tests/cli_repository.rs`).

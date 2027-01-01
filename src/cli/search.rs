@@ -68,10 +68,19 @@ fn vector(args: &Args) -> Result<Vec<f32>> {
     }
 }
 
+/// A query in words or a picture is of an index that `aildb index`
+/// made: a directory, or the file of one.
+fn exists(place: &Path) -> Result<()> {
+    std::fs::metadata(place)
+        .map(|_| ())
+        .map_err(|e| Error::io(format!("cannot read {}", place.display()), e))
+}
+
 /// Refresh an indexed directory before embedding a query, unless
-/// `--stale` was given or another writer holds the lock.
+/// `--stale` was given or another writer holds the lock. The file of
+/// an index has no directory here to be refreshed from.
 fn refresh_directory(args: &Args) -> Result<()> {
-    if !args.stale {
+    if !args.stale && args.file.is_dir() {
         let options = aildb::index::Options {
             engine: args.engine.clone(),
             ..Default::default()
@@ -96,12 +105,7 @@ fn refresh_directory(args: &Args) -> Result<()> {
 /// the directory, which is refreshed first.
 fn words(args: &Args, text: &str) -> Result<(Vec<f32>, Index)> {
     let dir = args.file;
-    if !dir.is_dir() {
-        return Err(Error::Usage(format!(
-            "a search by text is of a directory that aildb index indexed, and {} is none",
-            dir.display()
-        )));
-    }
+    exists(dir)?;
     refresh_directory(args)?;
     aildb::index::Texts::open(dir, &args.engine)?.query_with_index(dir, text)
 }
@@ -111,12 +115,7 @@ fn words(args: &Args, text: &str) -> Result<(Vec<f32>, Index)> {
 /// before the index is refreshed or the model is loaded.
 fn picture(args: &Args, path: &Path) -> Result<(Vec<f32>, Index)> {
     let dir = args.file;
-    if !dir.is_dir() {
-        return Err(Error::Usage(format!(
-            "a search by image is of a directory that aildb index indexed, and {} is none",
-            dir.display()
-        )));
-    }
+    exists(dir)?;
     let bytes = aildb::index::read_picture(path)?;
     refresh_directory(args)?;
     aildb::index::Texts::open(dir, &args.engine)?

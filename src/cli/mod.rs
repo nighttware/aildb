@@ -160,10 +160,20 @@ enum Command {
         #[arg(long, value_name = "SCORE", allow_hyphen_values = true)]
         min_score: Option<f32>,
     },
-    /// Make or refresh the index of a directory, the file .aildb in it
+    /// Make or refresh the index of a directory, the file .aildb in it,
+    /// or of a repository of git that is not on the disk
     Index {
         /// The directory
-        directory: PathBuf,
+        #[arg(required_unless_present = "repository", conflicts_with = "repository")]
+        directory: Option<PathBuf>,
+        /// A repository of git, an address or a path: its last commit
+        /// is indexed, and no copy of it is kept
+        #[arg(short, long, value_name = "REPOSITORY")]
+        repository: Option<String>,
+        /// With -r, the file of the index; the name of the repository
+        /// and .aildb without it
+        #[arg(short, long, value_name = "FILE", requires = "repository")]
+        output: Option<PathBuf>,
         /// The model, a file of GGUF; needed the first time
         #[arg(short, long, value_name = "FILE")]
         model: Option<String>,
@@ -401,6 +411,8 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
         ),
         Command::Index {
             directory,
+            repository,
+            output,
             model,
             projector,
             speech_model,
@@ -415,9 +427,8 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             threads,
             gpu_layers,
             device,
-        } => index::run(
-            &directory,
-            &aildb::index::Options {
+        } => {
+            let options = aildb::index::Options {
                 model,
                 projector,
                 speech_model,
@@ -437,9 +448,20 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                 },
                 stop: None,
                 scene_window_ms: None,
-            },
-            out,
-        ),
+            };
+            match (directory, repository) {
+                (_, Some(from)) => index::repository(&from, output.as_deref(), &options, out),
+                // clap lets this pass, since a directory and -r exclude
+                // each other
+                (Some(_), None) if output.is_some() => Err(Error::Usage(
+                    "-o is of -r: the index of a directory is the file .aildb in it".into(),
+                )),
+                (Some(directory), None) => index::run(&directory, &options, out),
+                (None, None) => Err(Error::Usage(
+                    "an index is of a directory or of a repository, -r REPOSITORY".into(),
+                )),
+            }
+        }
         Command::Mcp {
             directory,
             snapshot,

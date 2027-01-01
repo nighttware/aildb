@@ -7,7 +7,8 @@ and prints, and how it ends.
 aildb build FILE -r RECORDS [-v VECTORS] [-d N] [-m MEASURE] [--int8] [-g [N]]
 aildb search FILE (-q QUERY | -x NUMBERS) [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--no-int8] [--data]
 aildb index DIRECTORY [-m MODEL] [OPTIONS]
-aildb search DIRECTORY (--text WORDS | --image FILE) [--stale] [OPTIONS]
+aildb index -r REPOSITORY [-m MODEL] [-o FILE] [OPTIONS]
+aildb search (DIRECTORY | FILE) (--text WORDS | --image FILE) [--stale] [OPTIONS]
 aildb mcp (-d DIRECTORY | -s FILE [-m MODEL]) [OPTIONS]
 aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [--projector FILE] [--image-tokens N] [--image FILE]... [TEXT]...
 aildb devices
@@ -216,7 +217,9 @@ pass.
 the file `.aildb` in it, with the embedding engine in the executable;
 with `--projector FILE`, of a model that embeds images, its pictures
 too, and with `--speech-model FILE`, a model of whisper.cpp, what is
-said in its recordings and videos. Its options, its line and what a run does again are in
+said in its recordings and videos. `aildb index -r REPOSITORY` makes
+that of a repository of git that is not on the disk, as a file of its
+own ([index.md](index.md#a-repository)). Its options, its line and what a run does again are in
 [index.md](index.md).
 
 ## mcp

@@ -1,7 +1,7 @@
 ---
 title: The index of a directory
-last-verified: 2026-12-29
-sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs
+last-verified: 2027-01-01
+sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs
 status: current
 ---
 
@@ -1042,3 +1042,35 @@ refused by the command itself.
   would be written where it says. One in a directory `.git` is refused
   too, since no list of files has one and git runs what is in it.
   Waits for review.
+- **The index of a repository is a file alone** (2027-01-01), and its
+  files are in it as originals: no copy of the repository stays. So
+  the index can be passed on, and nothing on the disk has to be kept
+  as the index was made of it. Rejected: to clone to a directory and
+  index that, which is `git clone` and `aildb index` as they are.
+- **What changed is fetched whole** (2027-01-01). Without a copy git
+  has nothing to fetch a difference to. The commit is asked for first
+  (`git ls-remote`), so a run on a repository that did not change
+  costs one answer, and one that did embeds the files that changed
+  alone, which is what takes the time. Rejected for now: to give git
+  the originals of the index as what it has, since they are not every
+  file of the commit. Waits for review.
+- **The section `repository` has the version of aildb**
+  (2027-01-01), by which a run on the same commit knows without
+  reading a file that no reader of a format is another. Its commit is
+  empty in every root but the last of a run: a run that is ended has
+  published a part of the files, and the next one would take it for
+  the whole. Waits for review.
+- **An address is kept without its secret** (2027-01-01), since the
+  index is passed on: of an address of HTTP all that is before the
+  `@`, as a token is given as the name too. What git says of an error
+  has the address replaced. Waits for review.
+- **A search in words of a file is of the index as it is**
+  (2027-01-01). Before, it was refused unless a directory was named,
+  which a repository has not. There is nothing to refresh it from, and
+  `--stale` changes nothing of it. Waits for review.
+- **A copy of a repository that a killed run left is removed by the
+  next one** (2027-01-01), which knows it by a lock that the system let
+  go of. A run on a large repository is long, and is ended by Ctrl+C
+  more often than by its end; the copy may be of a private repository.
+  Rejected: to catch the signal, which needs a crate and does not help
+  where the process is killed otherwise. Waits for review.

@@ -1,0 +1,299 @@
+//! `aildb index -r REPOSITORY`: the index of a repository that is not
+//! on the disk. The repositories are made by the test, and no network
+//! is asked.
+#![cfg(feature = "fake-embedder")]
+
+mod common;
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+
+use common::Ran;
+use serde_json::Value;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `aildb` in the directory `at`, with its temporary files in `at/tmp`.
+fn run(at: &Path, args: &[&str]) -> Ran {
+    std::fs::create_dir_all(at.join("tmp")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_aildb"))
+        .current_dir(at)
+        .args(args.iter().map(OsStr::new))
+        .env_remove("AILDB_DEVICE")
+        .env("TMPDIR", at.join("tmp"))
+        .env("TMP", at.join("tmp"))
+        .output()
+        .unwrap();
+    // no copy of a repository stays, whatever came of the run
+    assert_eq!(std::fs::read_dir(at.join("tmp")).unwrap().count(), 0);
+    Ran {
+        code: out.status.code(),
+        out: String::from_utf8(out.stdout).unwrap(),
+        err: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+fn line(r: &Ran) -> Value {
+    assert_eq!((r.code, r.err.as_str()), (Some(0), ""));
+    serde_json::from_str(&r.out).unwrap()
+}
+
+fn repository(at: &Path) -> std::path::PathBuf {
+    let dir = at.join("books");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    git(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("src/one.rs"), "fn one() {}\n").unwrap();
+    std::fs::write(dir.join("read.md"), "# zebra\n\nstripes\r\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "one"]);
+    std::fs::write(dir.join("not-committed.txt"), "a draft").unwrap();
+    dir
+}
+
+#[test]
+fn a_repository_is_indexed_searched_refreshed_and_restored() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = repository(top.path());
+    let at = top.path().join("work");
+    std::fs::create_dir(&at).unwrap();
+    let url = format!("file://{}", dir.display());
+
+    let first = line(&run(&at, &["index", "-r", &url, "-m", "fake:8"]));
+    assert_eq!(first["file"], "books.aildb");
+    assert_eq!(first["repository"], url.as_str());
+    assert_eq!(first["commit"].as_str().unwrap().len(), 40);
+    assert_eq!(
+        (&first["files"], &first["originals"]),
+        (&2.into(), &2.into())
+    );
+
+    // words find a record in the file of the index
+    let found = run(
+        &at,
+        &[
+            "search",
+            "books.aildb",
+            "--text",
+            "stripes",
+            "-k",
+            "1",
+            "--data",
+        ],
+    );
+    assert_eq!(found.code, Some(0), "{}", found.err);
+
+    // the same commit: nothing is fetched and nothing is written
+    let before = std::fs::read(at.join("books.aildb")).unwrap();
+    let again = line(&run(&at, &["index", "-r", &url, "-m", "fake:8"]));
+    assert_eq!(
+        (&again["embedded"], &again["unchanged"]),
+        (&0.into(), &2.into())
+    );
+    assert_eq!(again["commit"], first["commit"]);
+    for key in ["files", "records", "originals", "bytes"] {
+        assert_eq!(again[key], first[key], "{key}");
+    }
+    assert_eq!(std::fs::read(at.join("books.aildb")).unwrap(), before);
+
+    // the same commit, cut otherwise
+    let cut = line(&run(&at, &["index", "-r", &url, "--lines", "1"]));
+    assert_eq!(cut["rebuilt"], true);
+
+    // another commit: what changed is embedded and the rest is not
+    std::fs::write(dir.join("src/two.rs"), "fn two() {}\n").unwrap();
+    git(&dir, &["rm", "-q", "src/one.rs"]);
+    git(&dir, &["add", "src/two.rs"]);
+    git(&dir, &["commit", "-qm", "two"]);
+    let next = line(&run(&at, &["index", "-r", &url]));
+    assert_ne!(next["commit"], first["commit"]);
+    let did = ["added", "changed", "removed", "unchanged", "embedded"];
+    assert_eq!(did.map(|k| next[k].as_u64().unwrap()), [1, 0, 1, 1, 1]);
+
+    // a commit that changes no file is kept too
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "none"]);
+    let empty = line(&run(&at, &["index", "-r", &url]));
+    assert_ne!(empty["commit"], next["commit"]);
+    let last = line(&run(&at, &["index", "-r", &url]));
+    assert_eq!(last["commit"], empty["commit"]);
+
+    let out = line(&run(&at, &["restore", "books.aildb", "-o", "out"]));
+    assert_eq!(out["files"], 2);
+    assert_eq!(
+        std::fs::read(at.join("out/read.md")).unwrap(),
+        b"# zebra\n\nstripes\r\n"
+    );
+    assert_eq!(
+        std::fs::read(at.join("out/src/two.rs")).unwrap(),
+        b"fn two() {}\n"
+    );
+    assert!(!at.join("out/not-committed.txt").exists());
+}
+
+#[test]
+fn a_path_an_output_and_the_index_of_something_else() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = repository(top.path());
+    let at = top.path().join("work");
+    std::fs::create_dir(&at).unwrap();
+    let by_path = line(&run(
+        &at,
+        &[
+            "index",
+            "-r",
+            "../books",
+            "-m",
+            "fake:8",
+            "-o",
+            "mine.aildb",
+        ],
+    ));
+    let whole = std::fs::canonicalize(&dir).unwrap();
+    assert_eq!(by_path["repository"], whole.to_str().unwrap());
+    assert_eq!(by_path["file"], "mine.aildb");
+
+    // the index of another repository, and of a directory, stay
+    let url = format!("file://{}", dir.display());
+    let other = top.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("a.txt"), "a text").unwrap();
+    line(&run(&at, &["index", "../other", "-m", "fake:8"]));
+    for (file, says) in [
+        ("mine.aildb", "of the repository"),
+        ("../other/.aildb", "no index of a repository"),
+    ] {
+        let before = std::fs::read(at.join(file)).unwrap();
+        let r = run(&at, &["index", "-r", &url, "-m", "fake:8", "-o", file]);
+        assert_eq!(r.code, Some(2), "{}", r.err);
+        assert!(r.err.contains(says), "{}", r.err);
+        assert_eq!(std::fs::read(at.join(file)).unwrap(), before);
+    }
+}
+
+#[test]
+fn what_is_no_repository_makes_no_index() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    let bare = at.join("empty");
+    std::fs::create_dir(&bare).unwrap();
+    git(&bare, &["init", "-q"]);
+    let missing = format!("file://user:secret@{}/none", at.display());
+    for (from, code) in [("empty", 3), (missing.as_str(), 4), ("--upload-pack=x", 4)] {
+        let from = format!("--repository={from}");
+        let r = run(at, &["index", &from, "-m", "fake:8"]);
+        assert_eq!(r.code, Some(code), "{from}: {}", r.err);
+        assert!(!r.err.contains("secret"), "{}", r.err);
+        assert_eq!(r.out, "");
+    }
+    // a new index needs a model, and is of one thing
+    for args in [
+        &["index"][..],
+        &["index", ".", "-r", "empty"],
+        &["index", ".", "-o", "x"],
+        &["index", ".", "-m", "fake:8", "-o", "x"],
+        &["index", "-r", "empty"],
+    ] {
+        assert_eq!(run(at, args).code, Some(2), "{args:?}");
+    }
+    let mut names: Vec<_> = std::fs::read_dir(at)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["empty", "tmp"]);
+}
+
+/// A run that ends before it has every file says no commit, so that
+/// the next one does not take the index for whole.
+#[test]
+fn a_run_that_is_ended_is_not_of_the_commit() {
+    use aildb::index::repository::{origin, run_repository};
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let top = tempfile::tempdir().unwrap();
+    let dir = repository(top.path());
+    // more chunks than are published at once
+    for f in 0..3 {
+        let text: String = (0..800).map(|i| format!("{f} line {i}\n")).collect();
+        std::fs::write(dir.join(format!("long-{f}.txt")), text).unwrap();
+    }
+    git(&dir, &["add", "long-0.txt", "long-1.txt", "long-2.txt"]);
+    git(&dir, &["commit", "-qm", "long"]);
+    let (from, to) = (dir.to_str().unwrap(), top.path().join("x.aildb"));
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let options = aildb::index::Options {
+        model: Some("fake:8".into()),
+        lines: Some(1),
+        stop: Some(stop.clone()),
+        ..Default::default()
+    };
+    let kept = || {
+        let index = aildb::store::Index::open(&to).unwrap();
+        origin(&index.root().sections).unwrap().unwrap().commit
+    };
+    let part = run_repository(from, Some(&to), &options, &mut |p| {
+        stop.store(p.files_done > 0, Relaxed)
+    });
+    let part = part.unwrap();
+    assert!(part.summary.stopped && part.summary.files < 5);
+    assert_eq!((part.origin.commit.as_str(), kept().as_str()), ("", ""));
+
+    stop.store(false, Relaxed);
+    let whole = run_repository(from, Some(&to), &options, &mut |_| {}).unwrap();
+    assert_eq!(whole.summary.files, 5);
+    assert!(whole.summary.embedded < 2402);
+    assert_eq!(whole.origin.commit.len(), 40);
+    assert_eq!(kept(), whole.origin.commit);
+}
+
+/// The copy that a killed run left is removed by the next, and that of
+/// a run that is going on is not.
+#[test]
+fn a_copy_that_was_left_is_removed_by_the_next_run() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    repository(at);
+    let tmp = at.join("tmp");
+    for name in [
+        "aildb-repository.1.0",
+        "aildb-repository.2.0",
+        "aildb-other",
+    ] {
+        std::fs::create_dir_all(tmp.join(name).join("files")).unwrap();
+        std::fs::write(tmp.join(name).join("lock"), "").unwrap();
+        std::fs::write(tmp.join(name).join("files/secret.txt"), "a text").unwrap();
+    }
+    let held = std::fs::File::open(tmp.join("aildb-repository.2.0/lock")).unwrap();
+    held.try_lock().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_aildb"))
+        .current_dir(at)
+        .args(["index", "-r", "books", "-m", "fake:8", "-o", "x.aildb"])
+        .env("TMPDIR", &tmp)
+        .env("TMP", &tmp)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut left: Vec<_> = std::fs::read_dir(&tmp)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["aildb-other", "aildb-repository.2.0"]);
+}

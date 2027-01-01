@@ -1,0 +1,404 @@
+//! The index of a repository of git that is not on the disk
+//! (`docs/index.md`, "A repository"): a copy of its last commit is
+//! made for the run and removed after it, and the index is a file of
+//! its own, which keeps the repository and the commit it is of.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value as Json, json};
+
+use crate::error::{Error, Result};
+use crate::store::Index;
+
+use super::{Options, Progress, Summary, as_it_is, run_at, state};
+
+/// The section of the root that says what repository an index is of.
+pub const REPOSITORY: &str = "repository";
+
+/// The repository an index is of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// Where it is, with no password and no token.
+    pub url: String,
+    /// The commit the index is of, in hexadecimal; empty while a run
+    /// has not come to its end.
+    pub commit: String,
+    /// The version of aildb that wrote it: another one may read a
+    /// file otherwise, and looks at every file again.
+    pub aildb: String,
+}
+
+impl Origin {
+    pub(super) fn encode(&self) -> Vec<u8> {
+        json!({"url": self.url, "commit": self.commit, "aildb": self.aildb})
+            .to_string()
+            .into_bytes()
+    }
+}
+
+/// The repository that the sections of an index say it is of; nothing
+/// for the index of a directory.
+pub fn origin(sections: &BTreeMap<String, Vec<u8>>) -> Result<Option<Origin>> {
+    let Some(bytes) = sections.get(REPOSITORY) else {
+        return Ok(None);
+    };
+    let read = || {
+        let v: Json = serde_json::from_slice(bytes).ok()?;
+        let text = |key: &str| v.get(key)?.as_str().map(str::to_string);
+        Some(Origin {
+            url: text("url")?,
+            commit: text("commit")?,
+            aildb: text("aildb")?,
+        })
+    };
+    read()
+        .map(Some)
+        .ok_or_else(|| Error::invalid("the section of the repository of the index is not valid"))
+}
+
+/// What a run on a repository did.
+pub struct Indexed {
+    pub summary: Summary,
+    pub file: PathBuf,
+    pub origin: Origin,
+}
+
+/// The index of the repository at `from`, an address that git takes
+/// or a path, made or refreshed as `run` does it for a directory. It
+/// is the file `to`, or one of the name of the repository with
+/// `.aildb` after it in the directory the program is in.
+///
+/// An index that is of the last commit already is left as it is, and
+/// nothing is fetched. Otherwise the last commit is fetched whole, and
+/// of its files those that the index has not with the same bytes are
+/// embedded. A file that is there and is not an index of this
+/// repository is never written.
+pub fn run_repository(
+    from: &str,
+    to: Option<&Path>,
+    options: &Options,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Indexed> {
+    if from.is_empty() {
+        return Err(Error::Usage("the repository has no name".into()));
+    }
+    // a path is kept whole, so that the same repository has the same
+    // name from every directory
+    let local = std::fs::canonicalize(from).ok().filter(|p| p.is_dir());
+    let whole = match &local {
+        Some(path) => path
+            .to_str()
+            .ok_or_else(|| Error::Usage(format!("{} is not UTF-8", path.display())))?
+            .to_string(),
+        None => from.to_string(),
+    };
+    let url = match &local {
+        Some(_) => whole.clone(),
+        None => without_secret(from),
+    };
+    let file = match to {
+        Some(to) => to.to_path_buf(),
+        None => PathBuf::from(format!("{}.aildb", name_of(&whole)?)),
+    };
+    let had = match std::fs::symlink_metadata(&file) {
+        Ok(_) => Some(ours(&file, &url)?),
+        Err(_) => None,
+    };
+    if had.is_none() && options.model.is_none() {
+        return Err(Error::Usage(
+            "a repository that has no index needs a model: -m FILE".into(),
+        ));
+    }
+    let git = Git {
+        from: &whole,
+        url: &url,
+    };
+    let commit = git.last()?;
+    let origin = Origin {
+        url: url.clone(),
+        commit,
+        aildb: env!("CARGO_PKG_VERSION").to_string(),
+    };
+    if had.as_ref() == Some(&origin)
+        && let Some(summary) = as_it_is(&file, options)?
+    {
+        return Ok(Indexed {
+            summary,
+            file,
+            origin,
+        });
+    }
+    let copy = Copy::new()?;
+    // the commit that came is the one the index is of: another may
+    // have been pushed since the first was asked for
+    let origin = Origin {
+        commit: git.fetch(&copy.files())?,
+        ..origin
+    };
+    let summary = run_at(&copy.files(), &file, Some(&origin), options, None, progress)?;
+    // a run that was told to end has a part of the commit alone
+    let origin = match summary.stopped {
+        true => Origin {
+            commit: String::new(),
+            ..origin
+        },
+        false => origin,
+    };
+    Ok(Indexed {
+        summary,
+        file,
+        origin,
+    })
+}
+
+/// The repository that the index `file` is of, which must be `url`.
+fn ours(file: &Path, url: &str) -> Result<Origin> {
+    let index = Index::open(file)?;
+    let sections = &index.root().sections;
+    match origin(sections)? {
+        Some(o) if o.url == url => {
+            state(sections, file)?;
+            Ok(o)
+        }
+        Some(o) => Err(Error::Usage(format!(
+            "{} is the index of the repository {}: -o names another file",
+            file.display(),
+            o.url
+        ))),
+        None => Err(Error::Usage(format!(
+            "{} is no index of a repository: -o names another file",
+            file.display()
+        ))),
+    }
+}
+
+/// An address without what opens it: the name and the password of an
+/// address of HTTP, where a token may be either, and the password of
+/// any other.
+fn without_secret(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (host, path) = match rest.find(['/', '?', '#']) {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    let Some((user, place)) = host.rsplit_once('@') else {
+        return url.to_string();
+    };
+    let http = scheme.to_ascii_lowercase().starts_with("http");
+    match user.split_once(':') {
+        _ if http => format!("{scheme}://{place}{path}"),
+        Some((name, _)) => format!("{scheme}://{name}@{place}{path}"),
+        None => url.to_string(),
+    }
+}
+
+/// The last name of an address or of a path, without `.git`.
+fn name_of(url: &str) -> Result<String> {
+    let url = url.trim_end_matches(['/', '\\']);
+    let url = url.strip_suffix("/.git").unwrap_or(url);
+    let last = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    match name {
+        "" | "." | ".." => Err(Error::Usage(format!(
+            "{} says no name for the index: -o names its file",
+            without_secret(url)
+        ))),
+        name => Ok(name.to_string()),
+    }
+}
+
+/// The commands of git that a run needs, of one repository.
+struct Git<'a> {
+    from: &'a str,
+    url: &'a str,
+}
+
+impl Git<'_> {
+    /// What git prints for `args`. It may ask for a password on the
+    /// terminal; what it says of an error has no secret of the address.
+    fn run(&self, args: &[&std::ffi::OsStr]) -> Result<String> {
+        let out = Command::new("git")
+            .args(args)
+            // of the repository this one may be started in, as by a hook
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Error::io("cannot start git, which reads a repository", e))?;
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        let said = String::from_utf8_lossy(&out.stderr).replace(self.from, self.url);
+        let said: Vec<&str> = said
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        Err(Error::io(
+            format!("git cannot read {}", self.url),
+            std::io::Error::other(said.join("; ")),
+        ))
+    }
+
+    /// The last commit of the branch that the repository names.
+    fn last(&self) -> Result<String> {
+        let said = self.run(&[
+            "ls-remote".as_ref(),
+            "--".as_ref(),
+            self.from.as_ref(),
+            "HEAD".as_ref(),
+        ])?;
+        match said.split_whitespace().next() {
+            Some(commit) => Ok(commit.to_string()),
+            None => Err(Error::invalid(format!("{} has no commit", self.url))),
+        }
+    }
+
+    /// The files of the last commit in the directory `to`, as the
+    /// repository has them, and the commit.
+    fn fetch(&self, to: &Path) -> Result<String> {
+        self.run(&[
+            // a system that ends its lines otherwise has the bytes of
+            // the repository too
+            "-c".as_ref(),
+            "core.autocrlf=false".as_ref(),
+            "clone".as_ref(),
+            "--quiet".as_ref(),
+            "--depth=1".as_ref(),
+            "--no-tags".as_ref(),
+            "--".as_ref(),
+            self.from.as_ref(),
+            to.as_os_str(),
+        ])?;
+        let said = self.run(&[
+            "-C".as_ref(),
+            to.as_os_str(),
+            "rev-parse".as_ref(),
+            "HEAD".as_ref(),
+        ])?;
+        Ok(said.trim().to_string())
+    }
+}
+
+/// How the name of a directory for a copy begins.
+const COPY: &str = "aildb-repository.";
+
+/// A directory for the copy of a repository, which no one else may
+/// read and which is removed when it is let go. The file `lock` in it
+/// is locked for as long: the system lets go of it when a process is
+/// killed, and the next run removes what such a one left.
+struct Copy {
+    at: PathBuf,
+    lock: Option<std::fs::File>,
+}
+
+impl Copy {
+    fn new() -> Result<Copy> {
+        let top = std::env::temp_dir();
+        remove_left(&top);
+        let mut n = 0u32;
+        loop {
+            let at = top.join(format!("{COPY}{}.{n}", std::process::id()));
+            let cannot = |e| Error::io(format!("cannot make {}", at.display()), e);
+            let mut maker = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
+            match maker.create(&at) {
+                Ok(()) => {
+                    let lock = std::fs::File::create_new(at.join("lock")).map_err(cannot)?;
+                    let taken = lock.try_lock().is_ok();
+                    let copy = Copy {
+                        at,
+                        lock: Some(lock),
+                    };
+                    if taken {
+                        return Ok(copy);
+                    }
+                    // another run took it for one that was left
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(cannot(e)),
+            }
+            n += 1;
+        }
+    }
+
+    /// Where the files of the repository are.
+    fn files(&self) -> PathBuf {
+        self.at.join("files")
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        // a system may not remove a file that is open; nothing more
+        // can be done for one that is not removed
+        self.lock = None;
+        let _ = std::fs::remove_dir_all(&self.at);
+    }
+}
+
+/// Removes the copies that runs which were killed left in `top`: those
+/// whose lock is there and is held by none. One of another user cannot
+/// be opened and stays, as does all that cannot be removed.
+fn remove_left(top: &Path) {
+    let Ok(listing) = std::fs::read_dir(top) else {
+        return;
+    };
+    for item in listing.flatten() {
+        let ours = item.file_name().to_string_lossy().starts_with(COPY);
+        // a link is none: what it leads to is not looked at
+        if !ours || !item.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Ok(lock) = std::fs::File::open(item.path().join("lock")) else {
+            continue;
+        };
+        if lock.try_lock().is_ok() {
+            drop(lock);
+            let _ = std::fs::remove_dir_all(item.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{name_of, without_secret};
+
+    #[test]
+    fn an_address_has_no_secret() {
+        for (given, kept) in [
+            ("https://github.com/a/b", "https://github.com/a/b"),
+            (
+                "https://token@github.com/a/b.git",
+                "https://github.com/a/b.git",
+            ),
+            ("https://u:p@ss@host:8443/a@b", "https://host:8443/a@b"),
+            ("ssh://git@host/a", "ssh://git@host/a"),
+            ("ssh://git:secret@host:22/a", "ssh://git@host:22/a"),
+            ("git@github.com:a/b.git", "git@github.com:a/b.git"),
+        ] {
+            assert_eq!(without_secret(given), kept);
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_repository() {
+        for (given, name) in [
+            ("https://github.com/a/b", "b"),
+            ("https://github.com/a/b.git/", "b"),
+            ("git@github.com:b.git", "b"),
+            ("/srv/b/.git", "b"),
+            ("../b", "b"),
+        ] {
+            assert_eq!(name_of(given).unwrap(), name);
+        }
+        assert!(name_of("/").is_err());
+        assert!(name_of("..").is_err());
+    }
+}

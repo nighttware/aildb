@@ -143,10 +143,15 @@ mod fake_tests {
 
         let valid = write(top.path(), "q.png", &picture(png_head(64, 64), "pump"));
 
-        // target is not a directory -> usage error (status 2)
-        let not_dir = search_image(&dir.join(".aildb"), &valid, &[]);
-        assert_eq!(not_dir.code, Some(2));
-        assert_eq!(not_dir.out, "");
+        // the file of an index is searched as its directory is
+        let file = search_image(&dir.join(".aildb"), &valid, &[]);
+        assert_eq!(file.code, Some(0), "{}", file.err);
+        assert_eq!(file.out, search_image(&dir, &valid, &[]).out);
+
+        // a file that is no index -> not valid (status 3)
+        let none = search_image(&dir.join("a.png"), &valid, &[]);
+        assert_eq!(none.code, Some(3));
+        assert_eq!(none.out, "");
 
         // conflicting query options -> usage error (status 2)
         let both = aildb(&[
