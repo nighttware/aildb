@@ -394,22 +394,23 @@ with 0. The index has the bytes of a file and its path alone: a file
 is written with the mode and the time of a new one, so a script is
 not executable, and a link and an empty directory are not there.
 
-`DIRECTORY` is made if it is not there, in a directory that is, and
-is empty if it is: no file is written over, and one that has anything
-in it ends the command with 2. The files are written to a directory
+`DIRECTORY` is made if it is not there, in a directory that is, and is
+empty if it is: no file is written over, and one that has anything in
+it ends the command with 2. The files are written to a directory
 within it, `.aildb-restore.<process>.tmp`, and take their places when
 all of them are written. A file or a directory that someone makes
 there meanwhile, by a name that is to be placed, ends the command with
 4 and stays. So does a directory that gets the name of one that was
 placed: no file is written to it. Each file is read again once it has
-its place, and one that has other bytes than the index, or that the
-mask of the user does not let be read, ends the command with 4. A command that fails before the last file has its place
-removes what it wrote and nothing else: a file that has the name of a
-restored one by then and is another stays, as does one that the system
-does not say to be the same, and the error has their number. What
-someone puts in the directory within it gets no place and stays there.
-A command that is killed may leave that directory and a part of the
-files.
+its place, and one that is another by then, also with the same bytes,
+that has other bytes than the index, or that the mask of the user does
+not let be read, ends the command with 4. A command that fails before
+the last file has its place removes what it wrote and nothing else: a
+file that has the name of a restored one by then and is another stays,
+as does one that the system does not say to be the same, and the error
+has their number. What someone puts in the directory within it gets no
+place and stays there. A command that is killed may leave that
+directory and a part of the files.
 
 Once every file has its place nothing is undone. The command may still
 end with 4, where that directory cannot be removed, as for a file of someone else

@@ -333,35 +333,43 @@ fn place_all(
             true => Err(std::io::ErrorKind::Unsupported.into()),
             false => std::fs::hard_link(&from, &at),
         };
-        match named {
-            Ok(()) => placed.push(Placed::File(at.clone(), file.which.clone(), Some(from))),
+        let unread = |e| Error::io(format!("cannot read {} again", at.display()), e);
+        let this = match named {
+            Ok(()) => {
+                let which = file.which.clone();
+                placed.push(Placed::File(at.clone(), which, Some(from.clone())));
+                same_file::Handle::from_path(&from)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(cannot(&at, e)),
             // a file system without such names, as FAT
             Err(_) => {
                 let mut copy = std::fs::File::create_new(&at).map_err(|e| cannot(&at, e))?;
                 placed.push(Placed::File(at.clone(), Identity::of(&copy), None));
                 copy.write_all(file.bytes).map_err(|e| cannot(&at, e))?;
+                same_file::Handle::from_file(copy)
             }
         }
+        .map_err(unread)?;
         crate::hook::stop("restore-placed");
         // the directory may have become another as the file was placed,
-        // and the bytes others since they were staged
+        // the file another, and the bytes others since they were staged
         same(parent(&file.path), &which)?;
-        if !has(&at, file.bytes)
-            .map_err(|e| Error::io(format!("cannot read {} again", at.display()), e))?
-        {
-            return Err(cannot(
-                &at,
-                std::io::Error::other("it has other bytes than were written"),
-            ));
-        }
+        let mut now = std::fs::File::open(&at).map_err(unread)?;
+        let named = now.try_clone().and_then(same_file::Handle::from_file);
+        let why = if named.map_err(unread)? != this {
+            "another file has that name now"
+        } else if !has(&mut now, file.bytes).map_err(unread)? {
+            "it has other bytes than were written"
+        } else {
+            continue;
+        };
+        return Err(cannot(&at, std::io::Error::other(why)));
     }
     Ok(())
 }
 
-/// Whether the file at `at` has these bytes and no more.
-fn has(at: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-    let mut file = std::fs::File::open(at)?;
+/// Whether the file has these bytes and no more.
+fn has(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<bool> {
     if file.metadata()?.len() != bytes.len() as u64 {
         return Ok(false);
     }

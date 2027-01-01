@@ -118,6 +118,24 @@ fn what_someone_else_writes_meanwhile_stays() {
             assert_eq!(all(&to), left);
         }
 
+        // a file moved away as it has its place, and another with the
+        // same bytes made by its name, which stays
+        let to = top.path().join(format!("alike-{n}"));
+        let there = to.clone();
+        then("restore-placed", move || {
+            let at = names.iter().map(|name| there.join(name));
+            let at = at.into_iter().find(|at| at.exists()).unwrap();
+            let bytes = std::fs::read(&at).unwrap();
+            std::fs::rename(&at, there.join("saved")).unwrap();
+            std::fs::write(&at, bytes).unwrap();
+        });
+        let Err(Error::Io(said, why)) = restore(&index, &to) else {
+            panic!("the file of someone else was said to be restored");
+        };
+        assert!(why.to_string().contains("another file"), "{why}");
+        assert!(said.contains("1 of the names"), "{said}");
+        assert_eq!(all(&to).len(), 2);
+
         // bytes that someone changes in the staged file, as many as
         // there were, and in a place that has none of the staged ones
         let to = top.path().join(format!("changed-{n}"));
