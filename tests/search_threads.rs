@@ -153,7 +153,7 @@ fn about(dir: &std::path::Path, measure: Measure, segments: &[(usize, bool)]) ->
             put_f32s(&mut bytes, &v);
         }
         let rows = Rows::whole(WIDE * 4, &bytes);
-        let arranged = arrange(&rows, WIDE, 60, measure, None).unwrap();
+        let arranged = arrange(&rows, WIDE, 60.max(count / 80), measure, None).unwrap();
         let order: Vec<usize> = match grouped {
             true => arranged.order.iter().map(|i| i as usize).collect(),
             false => (0..count).collect(),
@@ -194,6 +194,8 @@ fn the_same_rounds_on_any_number_of_threads() {
         for layout in layouts {
             let index = about(dir.path(), measure, layout);
             let mut numbers = Numbers(99);
+            // the end of a search differs on the two sides of 0.99
+            let shares = [0.95, 0.985, 0.99];
             let mut most = 0;
             for round in 0..45 {
                 let q: Vec<f32> = (0..WIDE)
@@ -201,7 +203,7 @@ fn the_same_rounds_on_any_number_of_threads() {
                     .collect();
                 let filters = &filters[(round / 5) % 3];
                 let limit = [1, 5, 10, 50, 100][round % 5];
-                for recall in [0.99] {
+                for recall in shares {
                     let run = |threads: usize| {
                         let query = Query {
                             vector: &q,
@@ -233,6 +235,60 @@ fn the_same_rounds_on_any_number_of_threads() {
                 "{}, {layout:?}: at most {most} rounds",
                 measure.name()
             );
+        }
+    }
+}
+
+/// A step in which no record passes the filters says nothing of the
+/// nearest, and ends no search: below 0.99 the first step that finds
+/// nothing nearer would.
+#[test]
+fn a_step_with_no_record_that_passes_ends_no_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut numbers = Numbers(7);
+    let mut one = || (numbers.next() % 2001) as f32 / 1000.0 - 1.0;
+    let q: Vec<f32> = (0..WIDE).map(|_| one()).collect();
+    for measure in [Measure::Cosine, Measure::Dot, Measure::L2] {
+        // more groups than the first step takes
+        let index = about(dir.path(), measure, &[(10_000, true)]);
+        let groups = index.groups(&index.segments()[0]).unwrap().unwrap();
+        // the two records of one vector alone pass
+        let run = |pair: usize, recall: f32, threads: usize| {
+            let filters = [format!("n>={pair}"), format!("n<{}", pair + 2)];
+            let query = Query {
+                vector: &q,
+                limit: 2,
+                filters: &filters.map(|f| Filter::parse(&f).unwrap()),
+                integers: true,
+                threads,
+                probes: None,
+                recall: Some(recall),
+            };
+            search_traced(&index, &query).unwrap()
+        };
+        // and both are in the groups the search begins with, so that no
+        // step after them has a record that passes; a search that such
+        // a step ended would have one step for every pair
+        let begun = |pair: &usize| {
+            let (hits, _, rounds) = run(*pair, 0.95, 0);
+            let within = |r: u64| {
+                rounds[0].iter().any(|(_, g)| {
+                    let (first, count) = groups.range(*g);
+                    (first..first + count).contains(&r)
+                })
+            };
+            rounds.len() > 2 && hits.len() == 2 && hits.iter().all(|h| within(h.record))
+        };
+        let pair = (400..2000).step_by(2).find(begun);
+        let pair = pair.unwrap_or_else(|| panic!("{}: a step ended it", measure.name()));
+        for recall in [0.95, 0.985, 0.99] {
+            let one = run(pair, recall, 1);
+            let steps: Vec<usize> = one.2.iter().map(Vec::len).collect();
+            let said = format!("{}, {recall}: {steps:?}", measure.name());
+            assert!(steps.len() > 2, "{said}");
+            for threads in [0, 3] {
+                assert_eq!(run(pair, recall, threads), one, "{threads} threads, {said}");
+            }
         }
     }
 }
