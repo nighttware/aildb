@@ -8,7 +8,7 @@ mod common;
 
 use std::path::Path;
 
-use aildb::format::COMPRESSED;
+use aildb::format::VERSION;
 use aildb::index::{Options, run};
 use aildb::store::{Index, Writer};
 use common::{docx_file, docx_p, pdf_file, png_head, xlsx_file};
@@ -355,7 +355,14 @@ fn an_index_that_names_originals_it_has_not_gets_them_again() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), b"a zebra has stripes\n").unwrap();
     std::fs::write(dir.join("b.txt"), b"a hammer drives a nail\n").unwrap();
-    run(&dir, &fake(), &mut |_| {}).unwrap();
+    // of version 1, the only one that such an aildb writes
+    for store in [false, true] {
+        let options = Options {
+            store: Some(store),
+            ..fake()
+        };
+        run(&dir, &options, &mut |_| {}).unwrap();
+    }
     // the index as a compaction by an aildb before 0.4.0 leaves it:
     // the section that names the originals as it was, and their
     // blocks elsewhere or nowhere. A root is written with the codec
@@ -371,12 +378,19 @@ fn an_index_that_names_originals_it_has_not_gets_them_again() {
     root.sequence += 1;
     root.sections.insert(
         attachment::SECTION.to_string(),
-        attachment::encode(COMPRESSED, &all),
+        attachment::encode(VERSION, &all),
     );
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(&root.block());
     std::fs::write(&path, bytes).unwrap();
-    assert!(Index::open(&path).unwrap().verify().is_err());
+    let index = Index::open(&path).unwrap();
+    assert_eq!(index.header().version, VERSION);
+    assert!(index.verify().is_err());
+    assert!(matches!(
+        aildb::index::original(&index, "b.txt").unwrap(),
+        aildb::index::Original::NotKept(aildb::index::NotKept::NotYet)
+    ));
+    drop(index);
 
     // a run reads the files, embeds none, and keeps their bytes
     let done = again(&dir);

@@ -534,6 +534,13 @@ version it has, whatever a run does with it: also one that a run makes
 anew for another model, or compacts. One that is begun with `--store
 off` is of version 1, and stays so when it is told to keep its files.
 
+Bytes that the index names and that cannot be read are an error of
+`original` and of `restore`, with status 3, and no file is written. A
+file whose bytes were never kept is none: that is said, and the next
+run keeps them. A run over the directory keeps again the bytes of a
+file whose block or whose table of frames it cannot read; it does not
+decode every frame, which is what `aildb check` does.
+
 In an index of version 2 they are compressed
 without loss, in frames of 256 KiB of the file, each by itself with
 Zstandard at its level 3: a reader that seeks decodes the frame it is

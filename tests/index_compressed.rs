@@ -101,6 +101,25 @@ fn a_directory_whose_originals_are_compressed() {
         assert_eq!(hits.len(), 10);
         assert_eq!(decoded(), before, "a search decoded an original");
 
+        // nor does the server, whose refresh finds the directory as
+        // the index has it
+        for stale in [false, true] {
+            let target = aildb::mcp::Target::Directory {
+                dir: dir.clone(),
+                stale,
+            };
+            let mut server = aildb::mcp::Server::new(target, Default::default()).unwrap();
+            let said = server
+                .answer(&serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "search", "arguments": {"query": "zebra"}}
+                }))
+                .unwrap()
+                .to_string();
+            assert!(said.contains("long.txt"), "{said}");
+            assert_eq!(decoded(), before, "the server decoded an original");
+        }
+
         // an original that is opened is decoded, to be summed and to
         // be given, and no other
         let bytes = original(&index, "tail.txt").unwrap().bytes().unwrap();

@@ -28,7 +28,7 @@ use crate::error::{Error, Result};
 use crate::format::bytes::put_f32s;
 use crate::format::record::{Record, Value, ValueRef};
 use crate::format::rows::Rows;
-use crate::format::{Header, MAX_SEGMENTS, Measure};
+use crate::format::{Header, MAX_SEGMENTS, Measure, VERSION};
 use crate::search::groups::{arrange, count_within, permute, reorder};
 use crate::search::score::normalize;
 use crate::store::writer::Expected;
@@ -423,10 +423,22 @@ fn original_of<'a>(
         (true, 0) => NotKept::NoRecord,
         (true, _) => NotKept::NotYet,
     };
+    let Some(named) = index.attachments().get(path) else {
+        return found(Original::NotKept(absent));
+    };
     // an attachment that the root names where the file has none is
-    // what a compaction by an aildb before 0.4.0 leaves
-    let (Some(named), Ok(Some(payload))) = (index.attachments().get(path), index.attachment(path))
-    else {
+    // what a compaction by an aildb before 0.4.0 leaves, which writes
+    // version 1 alone. Anything else that cannot be read is damage
+    let first = index.header().version == VERSION;
+    if first && !index.has(named) {
+        return found(Original::NotKept(absent));
+    }
+    let payload = index.attachment(path).map_err(|e| {
+        Error::invalid(format!(
+            "the bytes that the index keeps of {path} cannot be read: {e}"
+        ))
+    })?;
+    let Some(payload) = payload else {
         return found(Original::NotKept(absent));
     };
     // the two sums of the bytes, a part at a time
@@ -455,9 +467,17 @@ fn original_of<'a>(
         )));
     }
     // bytes of the file as it was before its records were made
-    // again, which a run of an aildb before 0.4.0 leaves
+    // again, which a run of an aildb before 0.4.0 leaves. Its rules
+    // are older, and stay so in an index that is then compressed
     if payload.len() != filed.bytes || sum != filed.sha256 {
-        return found(Original::NotKept(NotKept::NotYet));
+        let rules = index.root().sections.get(MANIFEST);
+        let older = rules.map_or(Ok(true), |m| Rules::decode(m).map(|r| r.number < 3))?;
+        if first || older {
+            return found(Original::NotKept(NotKept::NotYet));
+        }
+        return Err(Error::invalid(format!(
+            "the bytes that the index keeps of {path} are not those its records were made of"
+        )));
     }
     found(Original::Kept(payload))
 }
@@ -1437,11 +1457,20 @@ fn run_at(
     // the version of the format it has, which a file that is put in
     // its place has too
     let mut version = None;
+    // the originals it names whose bytes cannot be asked for: each is
+    // kept again from its file
+    let mut damaged: BTreeSet<String> = BTreeSet::new();
     let old = match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {
             let (found, index) = Found::open(path)?;
             expected = Expected::This(found);
             version = Some(index.header().version);
+            damaged = index
+                .attachments()
+                .keys()
+                .filter(|name| index.attachment(name).is_err())
+                .cloned()
+                .collect();
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
@@ -1689,7 +1718,9 @@ fn run_at(
     touched |= !orphans.is_empty();
     let lacks = |path: &str, known: &Filed| {
         // bytes of another length are not those of its records
-        config.store && known.chunks > 0 && (older || originals.get(path) != Some(&known.bytes))
+        config.store
+            && known.chunks > 0
+            && (older || damaged.contains(path) || originals.get(path) != Some(&known.bytes))
     };
     let mut missing: Vec<(String, Filed)> = Vec::new();
     let mut todo: Vec<Todo> = Vec::new();

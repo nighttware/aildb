@@ -162,3 +162,84 @@ fn the_index_of_a_repository_has_its_files_compressed() {
     assert_eq!(index.verify().unwrap().version, 2);
     assert_eq!(index.attachments()["a.txt"].form, Form::Frames);
 }
+
+/// The table of the frames of a file is damaged: that is said, and is
+/// not taken for a file whose bytes were never kept.
+#[test]
+fn a_damaged_table_is_an_error_and_is_mended_by_a_run() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = directory(top.path());
+    std::fs::write(dir.join("b.txt"), text("okapi")).unwrap();
+    go(&dir, "fake:8", None);
+    let file = dir.join(".aildb");
+    let good = std::fs::read(&file).unwrap();
+    let a = Index::open(&file).unwrap().attachments()["b.txt"];
+    assert_eq!(a.form, Form::Frames);
+    // the length of a frame
+    let mut bad = good;
+    bad[a.offset as usize + 32..a.offset as usize + 36].fill(0);
+    let copy = top.path().join("bad.aildb");
+    std::fs::write(&copy, &bad).unwrap();
+    let to = top.path().join("back");
+    let r = common::aildb(&[
+        "restore".as_ref(),
+        copy.as_os_str(),
+        "-o".as_ref(),
+        to.as_os_str(),
+    ]);
+    assert_eq!((r.code, r.out.as_str()), (Some(3), ""), "{}", r.err);
+    assert!(r.err.contains("keeps of b.txt"), "{}", r.err);
+    assert!(!to.exists());
+    let left: Vec<_> = std::fs::read_dir(top.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    let r = common::aildb(&[
+        "original".as_ref(),
+        copy.as_os_str(),
+        "b.txt".as_ref(),
+        "-o".as_ref(),
+        to.as_os_str(),
+    ]);
+    assert_eq!(r.code, Some(3), "{}", r.err);
+
+    // a run has the file, and keeps it again with no record embedded
+    std::fs::write(&file, bad).unwrap();
+    let done = go(&dir, "fake:8", None);
+    assert_eq!((done.unchanged, done.embedded, done.originals), (2, 0, 2));
+    let index = Index::open(&file).unwrap();
+    index.verify().unwrap();
+    let kept = original(&index, "b.txt").unwrap().bytes().unwrap();
+    assert!(*kept.unwrap() == *text("okapi").as_bytes());
+}
+
+/// Bytes that are whole and are not those of the records: what an
+/// aildb before 0.4.0 leaves, also where its index was compressed
+/// then, and damage where no such aildb wrote the list.
+#[test]
+fn whole_bytes_of_another_file_are_an_error_but_after_an_old_run() {
+    use aildb::index::state::MANIFEST;
+    use aildb::store::Writer;
+    let top = tempfile::tempdir().unwrap();
+    let dir = directory(top.path());
+    go(&dir, "fake:8", None);
+    let file = dir.join(".aildb");
+    let mut w = Writer::append(&file).unwrap();
+    w.attach("a.txt", 5, &mut &b"other"[..]).unwrap();
+    w.publish().unwrap();
+    drop(w);
+    let of =
+        || original(&Index::open(&file).unwrap(), "a.txt").map(|o| o.bytes().unwrap().is_some());
+    let said = of().unwrap_err().to_string();
+    assert!(said.contains("are not those its records"), "{said}");
+
+    let mut w = Writer::append(&file).unwrap();
+    let mut v: serde_json::Value = serde_json::from_slice(&w.sections()[MANIFEST]).unwrap();
+    v["rules"] = serde_json::json!(2);
+    w.sections()
+        .insert(MANIFEST.to_string(), v.to_string().into_bytes());
+    w.publish().unwrap();
+    drop(w);
+    assert!(!of().unwrap());
+}

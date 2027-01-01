@@ -318,8 +318,8 @@ impl Index {
     }
 
     /// Whether the file has the block of the attachment where the root
-    /// says.
-    pub(super) fn has(&self, a: &Attachment) -> bool {
+    /// says. That what is in it can be read is not looked at.
+    pub fn has(&self, a: &Attachment) -> bool {
         self.attached(a).is_some()
     }
 
