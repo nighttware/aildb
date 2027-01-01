@@ -38,6 +38,49 @@ pub struct Listed {
     pub git: bool,
 }
 
+/// The files of the commit that the work tree at `dir` was made of, in
+/// that order too: those that git tracks, also where it is told to
+/// ignore them, and nothing else. That git cannot list them is an
+/// error, and not a reason to walk the directory, which would pass for
+/// the commit what git did not say is one.
+pub fn tracked(dir: &Path) -> Result<Listed> {
+    let cannot = |e| Error::io(format!("git cannot list {}", dir.display()), e);
+    let out = git_alone()
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "-z", "--cached"])
+        .output()
+        .map_err(cannot)?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(cannot(std::io::Error::other(said)));
+    }
+    looked_at(dir, names_of(&out.stdout), true)
+}
+
+/// Git, of no repository but the one its arguments name: one that this
+/// process was started in, as by a hook, is told in its environment.
+/// What that says of the configuration stays, as a credential.
+pub fn git_alone() -> Command {
+    let mut git = Command::new("git");
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE",
+        "GIT_GRAFT_FILE",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    ] {
+        git.env_remove(name);
+    }
+    git.stdin(Stdio::null());
+    git
+}
+
 /// The files of the directory, in the order of the bytes of their
 /// paths: those that git lists if the directory is in a work tree of
 /// git, tracked or not and not ignored, and otherwise every file below
@@ -51,6 +94,12 @@ pub fn list(dir: &Path) -> Result<Listed> {
             (paths, false)
         }
     };
+    looked_at(dir, paths, git)
+}
+
+/// The paths with what the system says of each, without those that are
+/// no file of an index.
+fn looked_at(dir: &Path, paths: Vec<Option<String>>, git: bool) -> Result<Listed> {
     let mut passed_over = 0;
     let mut entries = Vec::with_capacity(paths.len());
     for path in paths {
@@ -189,14 +238,17 @@ fn git_paths(dir: &Path) -> Result<Option<Vec<Option<String>>>> {
             std::io::Error::other(line.to_string()),
         ));
     }
-    Ok(Some(
-        listed
-            .stdout
-            .split(|b| *b == 0)
-            .filter(|p| !p.is_empty())
-            .map(|p| String::from_utf8(p.to_vec()).ok())
-            .collect(),
-    ))
+    Ok(Some(names_of(&listed.stdout)))
+}
+
+/// The names of a list of git with `-z`, `None` for one that is not
+/// UTF-8.
+fn names_of(listed: &[u8]) -> Vec<Option<String>> {
+    listed
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8(p.to_vec()).ok())
+        .collect()
 }
 
 /// What git says of a directory whose names it could not read.

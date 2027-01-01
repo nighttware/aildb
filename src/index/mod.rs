@@ -1585,7 +1585,10 @@ fn run_at(
     let upgraded = touched;
     touched |= old.is_some() && had_origin != said(true);
 
-    let listed = tree::list(dir)?;
+    let listed = match fetched {
+        Some(_) => tree::tracked(dir)?,
+        None => tree::list(dir)?,
+    };
     summary.git = listed.git;
     summary.passed_over = listed.passed_over;
     // a file that the index has and the listing has not went away

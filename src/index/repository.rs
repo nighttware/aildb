@@ -6,13 +6,13 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use serde_json::{Value as Json, json};
 
 use crate::error::{Error, Result};
 use crate::store::Index;
 
+use super::tree::git_alone;
 use super::{Options, Progress, Summary, as_it_is, run_at, state};
 
 /// The section of the root that says what repository an index is of.
@@ -128,6 +128,15 @@ pub fn run_repository(
     // a path is kept whole, so that the same repository has the same
     // name from every directory
     let local = std::fs::canonicalize(from).ok().filter(|p| p.is_dir());
+    // nothing of git is there, but a token may be, which would be in
+    // the index, in its name and in what is said of an error
+    if local.is_none() && from.contains("://") && from.contains(['?', '#']) {
+        return Err(Error::Usage(
+            "the address of a repository has no ? and no #: what follows one may be a password, \
+             and git has other ways to be given it; one that is of a name is written %3F or %23"
+                .into(),
+        ));
+    }
     let whole = match &local {
         Some(path) => path
             .to_str()
@@ -309,6 +318,9 @@ fn name_of(url: &str) -> Result<String> {
     }
 }
 
+/// The attributes of a file that git writes with the bytes it has.
+const AS_IT_IS: &str = "* -text !eol !ident !filter !working-tree-encoding\n";
+
 /// The commands of git that a run needs, of one repository.
 struct Git<'a> {
     from: &'a str,
@@ -319,13 +331,8 @@ impl Git<'_> {
     /// What git prints for `args`. It may ask for a password on the
     /// terminal; what it says of an error has no secret of the address.
     fn run(&self, args: &[&std::ffi::OsStr]) -> Result<String> {
-        let out = Command::new("git")
+        let out = git_alone()
             .args(args)
-            // of the repository this one may be started in, as by a hook
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .stdin(Stdio::null())
             .output()
             .map_err(|e| Error::io("cannot start git, which reads a repository", e))?;
         if out.status.success() {
@@ -351,27 +358,48 @@ impl Git<'_> {
             self.from.as_ref(),
             "HEAD".as_ref(),
         ])?;
-        match said.split_whitespace().next() {
-            Some(commit) => Ok(commit.to_string()),
+        // the name is looked for in every one that ends with it, as
+        // that of a branch `topic/HEAD`
+        let head = said
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find(|(_, name)| *name == "HEAD");
+        match head {
+            Some((commit, _)) => Ok(commit.to_string()),
             None => Err(Error::invalid(format!("{} has no commit", self.url))),
         }
     }
 
-    /// The files of the last commit in the directory `to`, as the
-    /// repository has them, and the commit.
+    /// The files of the last commit in the directory `to`, with the
+    /// bytes the commit has, and the commit.
     fn fetch(&self, to: &Path) -> Result<String> {
         self.run(&[
-            // a system that ends its lines otherwise has the bytes of
-            // the repository too
-            "-c".as_ref(),
-            "core.autocrlf=false".as_ref(),
             "clone".as_ref(),
             "--quiet".as_ref(),
             "--depth=1".as_ref(),
+            // one on the disk is fetched as any other: git would take
+            // its whole history, whatever the depth
+            "--no-local".as_ref(),
             "--no-tags".as_ref(),
+            "--no-checkout".as_ref(),
             "--".as_ref(),
             self.from.as_ref(),
             to.as_os_str(),
+        ])?;
+        // git changes a file as it writes it, by what the files
+        // `.gitattributes` of the commit and the system say: its ends
+        // of line, its encoding, or all of it by a program. What this
+        // file says is before all of them
+        let info = to.join(".git").join("info");
+        std::fs::create_dir_all(&info)
+            .and_then(|()| std::fs::write(info.join("attributes"), AS_IT_IS))
+            .map_err(|e| Error::io(format!("cannot write below {}", info.display()), e))?;
+        self.run(&[
+            "-C".as_ref(),
+            to.as_os_str(),
+            "reset".as_ref(),
+            "--quiet".as_ref(),
+            "--hard".as_ref(),
         ])?;
         let said = self.run(&[
             "-C".as_ref(),
@@ -505,7 +533,56 @@ fn remove_left(top: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_of, usual, without_secret, without_secrets};
+    use super::{Git, git_alone, name_of, usual, without_secret, without_secrets};
+
+    /// A repository on the disk is fetched without its history, and
+    /// the file that only the history has is not in the copy.
+    #[test]
+    fn a_path_is_fetched_without_its_history() {
+        let top = tempfile::tempdir().unwrap();
+        let (dir, to) = (top.path().join("a"), top.path().join("copy"));
+        std::fs::create_dir(&dir).unwrap();
+        let git = |at: &std::path::Path, args: &[&str]| {
+            let out = git_alone()
+                .arg("-C")
+                .arg(at)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{said}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&dir, &["init", "-q"]);
+        for name in ["one", "two"] {
+            std::fs::write(dir.join(name), name).unwrap();
+            git(&dir, &["add", "."]);
+            git(&dir, &["commit", "-qm", name]);
+            if name == "one" {
+                git(&dir, &["rm", "-q", name]);
+            }
+        }
+        let from = usual(dir.canonicalize().unwrap().to_str().unwrap());
+        let commit = Git {
+            from: &from,
+            url: &from,
+        }
+        .fetch(&to)
+        .unwrap();
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]).trim(), commit);
+        assert_eq!(git(&to, &["rev-list", "--count", "HEAD"]).trim(), "1");
+        // the commit, its list and its one file
+        let count = git(&to, &["count-objects", "-v"]);
+        let objects: u32 = count
+            .lines()
+            .filter_map(|l| l.split_once(": "))
+            .filter(|(key, _)| ["count", "in-pack"].contains(key))
+            .map(|(_, n)| n.parse::<u32>().unwrap())
+            .sum();
+        assert_eq!(objects, 3, "{count}");
+    }
 
     #[test]
     fn a_whole_path_is_one_that_git_takes() {

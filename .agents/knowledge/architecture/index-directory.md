@@ -1071,6 +1071,22 @@ refused by the command itself.
   alone, which is what takes the time. Rejected for now: to give git
   the originals of the index as what it has, since they are not every
   file of the commit. Waits for review.
+- **The bytes are those of the commit, and not of a work tree**
+  (2027-01-01). Git is told by `.git/info/attributes`, which is before
+  every `.gitattributes`, to change no file as it writes it: the same
+  commit gives the same index on every system, and `aildb restore`
+  gives what `git show` does. So no filter is run, and a file of Git
+  LFS is its pointer. Rejected: what a checkout gives, which has the
+  contents of such files where `git-lfs` is installed, and is another
+  thing on each machine. Waits for review.
+- **A repository on the disk is fetched as any other**
+  (`--no-local`, 2027-01-01). Git ignores the depth for a path and
+  takes the whole history. With eight files of 50 MB that a later
+  commit removed and git 2.53.0, `git clone --depth=1 PATH` has 27
+  objects and 382 MB, as links where the temporary files are on the
+  same file system and as copies in 0.13 s where they are not; with
+  `--no-local`, as with `file://`, it has 3 objects and 29 kB, in
+  0.01 s.
 - **The section `repository` has the version of aildb**
   (2027-01-01), by which a run on the same commit knows without
   reading a file that no reader of a format is another. Its commit is
@@ -1080,7 +1096,9 @@ refused by the command itself.
 - **An address is kept without its secret** (2027-01-01), since the
   index is passed on: of an address of HTTP all that is before the
   `@`, as a token is given as the name too. What git says of an error
-  has the address replaced. Waits for review.
+  has the address replaced. An address with `?` or `#` is refused
+  before git is started: nothing of git is there, and what is may be a
+  token, which no rule tells from a name. Waits for review.
 - **A search in words of a file is of the index as it is**
   (2027-01-01). Before, it was refused unless a directory was named,
   which a repository has not. There is nothing to refresh it from, and

@@ -204,7 +204,16 @@ fn what_is_no_repository_makes_no_index() {
     std::fs::create_dir(&bare).unwrap();
     git(&bare, &["init", "-q"]);
     let missing = format!("file://user:secret@{}/none", of_url(at));
-    for (from, code) in [("empty", 3), (missing.as_str(), 4), ("--upload-pack=x", 4)] {
+    // a token that is given as git takes none is said nowhere
+    let token = format!("file://{}/empty?token=secret", of_url(at));
+    let fragment = "https://host.invalid/a#secret";
+    for (from, code) in [
+        ("empty", 3),
+        (missing.as_str(), 4),
+        ("--upload-pack=x", 4),
+        (token.as_str(), 2),
+        (fragment, 2),
+    ] {
         let from = format!("--repository={from}");
         let r = run(at, &["index", &from, "-m", "fake:8"]);
         assert_eq!(r.code, Some(code), "{from}: {}", r.err);
@@ -227,6 +236,96 @@ fn what_is_no_repository_makes_no_index() {
         .collect();
     names.sort();
     assert_eq!(names, ["empty", "tmp"]);
+}
+
+/// The files are those of the commit, with its bytes: what the files
+/// `.gitattributes` say of the work tree changes none, and a file that
+/// is ignored and tracked is one.
+#[test]
+fn the_bytes_are_those_of_the_commit() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    let dir = at.join("raw");
+    std::fs::create_dir(&dir).unwrap();
+    git(&dir, &["init", "-q"]);
+    let utf16: Vec<u8> = "wide words\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(dir.join("wide.utf"), utf16).unwrap();
+    let files: [(&str, &[u8]); 5] = [
+        (".gitignore", b"kept.txt\n"),
+        ("kept.txt", b"ignored and tracked\n"),
+        ("crlf.txt", b"one\ntwo\n"),
+        ("id.c", b"/* $Id$ */\n"),
+        ("upper.up", b"small words\n"),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let attributes = "*.txt text eol=crlf\n*.c ident\n*.up filter=up\n\
+                      *.utf text working-tree-encoding=UTF-16LE\n";
+    std::fs::write(dir.join(".gitattributes"), attributes).unwrap();
+    git(&dir, &["add", "-f", "."]);
+    git(&dir, &["commit", "-qm", "raw"]);
+
+    // the repository and the list of files of another one, as a hook
+    // has them in its environment, and a filter of this machine
+    let other = repository(at);
+    let config = at.join("config");
+    std::fs::write(
+        &config,
+        "[filter \"up\"]\n\tsmudge = tr a-z A-Z\n\trequired = true\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(at.join("tmp")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_aildb"))
+        .current_dir(at)
+        .args(["index", "-r", "raw", "-m", "fake:8"])
+        .env("TMPDIR", at.join("tmp"))
+        .env("TMP", at.join("tmp"))
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_INDEX_FILE", other.join(".git/index"))
+        .env("GIT_WORK_TREE", &other)
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    line(&run(at, &["restore", "raw.aildb", "-o", "out"]));
+    for (name, bytes) in files {
+        assert_eq!(
+            std::fs::read(at.join("out").join(name)).unwrap(),
+            bytes,
+            "{name}"
+        );
+    }
+    // git keeps a text of such an encoding in UTF-8
+    assert_eq!(
+        std::fs::read(at.join("out/wide.utf")).unwrap(),
+        b"wide words\n"
+    );
+}
+
+/// A repository whose own branch has no commit has none, also where
+/// another branch is named `topic/HEAD`, with an index and without.
+#[test]
+fn a_branch_that_ends_with_head_is_not_it() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    let dir = repository(at);
+    let args = ["index", "-r", "books", "-m", "fake:8", "-o"];
+    line(&run(at, &[&args[..], &["warm.aildb"]].concat()));
+    git(&dir, &["branch", "topic/HEAD"]);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    for file in ["warm.aildb", "cold.aildb"] {
+        let r = run(at, &[&args[..], &[file]].concat());
+        assert_eq!(r.code, Some(3), "{file}: {}", r.err);
+        assert!(r.err.contains("has no commit"), "{}", r.err);
+    }
 }
 
 /// A run that ends before it has every file says no commit, so that

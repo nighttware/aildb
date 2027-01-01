@@ -558,10 +558,19 @@ the run ends, also with an error. A run that is killed, as by Ctrl+C,
 leaves it, as `aildb-repository.<process>.<number>`, and the next run
 of the same user on a repository that is fetched removes it. It knows
 it by its name, by what the file `lock` in it says and by that no
-process has that file locked; no other directory is removed. The bytes are those of the
-commit, also where git would end the lines otherwise. What is in a
-submodule is not fetched, and a file of Git LFS is what git makes of
-it on this machine.
+process has that file locked; no other directory is removed.
+
+The files are those that git tracks, also one that a `.gitignore`
+names, and their bytes are those of the commit. Git changes a file as
+it writes it to a work tree, by what `.gitattributes` says and by the
+system: the ends of its lines, its encoding, `$Id$`, or all of it by a
+filter. None of that is done here, and no filter is run, so a file of
+Git LFS is the few lines that the commit has in its place. What is in
+a submodule is not fetched.
+
+An address with `?` or `#` in it ends the command with 2. Git takes no
+token there, and one would be in the index and in its name; where the
+sign is of a name it is written `%3F` or `%23`.
 
 The index is the file `NAME.aildb` in the directory the command is
 started in, `NAME` being the last name of the address without `.git`,
