@@ -85,7 +85,7 @@ fn what_someone_else_writes_meanwhile_stays() {
         let Err(Error::Io(said, _)) = restore(&index, &to) else {
             panic!("a name that was taken was written over");
         };
-        assert!(said.contains("1 of the files"), "{said}");
+        assert!(said.contains("3 of the names"), "{said}");
         let mut bytes: Vec<String> = names
             .iter()
             .map(|name| std::fs::read_to_string(to.join(name)).unwrap())
@@ -93,6 +93,46 @@ fn what_someone_else_writes_meanwhile_stays() {
         bytes.sort();
         assert_eq!(bytes, ["independent", "taken", "taken", "taken", "taken"]);
         assert_eq!(all(&to), whole);
+
+        // someone moves a directory away once the first file has its
+        // place and makes another of its name: it gets no file and is
+        // not removed, also where the command fails for another file
+        for collides in [false, true] {
+            let to = top.path().join(format!("moved-{n}-{collides}"));
+            let there = to.clone();
+            then("restore-placed", move || {
+                std::fs::rename(there.join("sub"), there.join("moved")).unwrap();
+                std::fs::create_dir(there.join("sub")).unwrap();
+                if collides {
+                    std::fs::write(there.join("b.txt"), "independent").unwrap();
+                }
+            });
+            let Err(Error::Io(said, _)) = restore(&index, &to) else {
+                panic!("a directory that is another was written to");
+            };
+            assert!(said.contains("stay"), "{said}");
+            let mut left = vec!["moved", "moved/deep", "sub"];
+            if collides {
+                left.insert(0, "b.txt");
+            }
+            assert_eq!(all(&to), left);
+        }
+
+        // bytes that someone changes in the staged file, as many as
+        // there were, and in a place that has none of the staged ones
+        let to = top.path().join(format!("changed-{n}"));
+        let there = to.clone();
+        then("restore-placed", move || {
+            let at = names.iter().map(|name| there.join(name));
+            let at = at.into_iter().find(|at| at.exists()).unwrap();
+            let bytes = std::fs::read(&at).unwrap();
+            std::fs::write(&at, bytes.to_ascii_uppercase()).unwrap();
+        });
+        let Err(Error::Io(_, why)) = restore(&index, &to) else {
+            panic!("other bytes than those of the index were restored");
+        };
+        assert!(why.to_string().contains("other bytes"), "{why}");
+        assert!(!to.exists());
 
         // what someone else puts where the files are staged gets no
         // place and is not removed, and a staged file that is another
@@ -144,6 +184,23 @@ fn what_someone_else_writes_meanwhile_stays() {
             if !directory {
                 assert_eq!(std::fs::read(to.join(name)).unwrap(), b"independent");
             }
+        }
+    }
+    fail(None);
+
+    // the bytes changed while they are staged are those of a second
+    // name, and not of a copy, which is made of those of the index
+    for (point, fine) in [(None, false), (Some("restore-name"), true)] {
+        fail(point);
+        let to = top.path().join(format!("edited-{fine}"));
+        let at = to.join(format!(".aildb-restore.{}.tmp/a.txt", std::process::id()));
+        then("restore-written", move || {
+            std::fs::write(&at, "A.TXT IS A TEXT").unwrap()
+        });
+        assert_eq!(restore(&index, &to).is_ok(), fine);
+        assert_eq!(to.exists(), fine);
+        if fine {
+            assert_eq!(std::fs::read(to.join("a.txt")).unwrap(), b"a.txt is a text");
         }
     }
     fail(None);

@@ -382,7 +382,10 @@ fn files_of(index: &Index) -> Result<Vec<String>> {
 
 /// What `original` gives of each file of the index, in the order of
 /// their paths.
-fn each_original(index: &Index, each: &mut dyn FnMut(&str, Original) -> Result<()>) -> Result<()> {
+fn each_original<'a>(
+    index: &'a Index,
+    each: &mut dyn FnMut(&str, Original<'a>) -> Result<()>,
+) -> Result<()> {
     let (config, manifest) = of_files(index)?;
     for path in manifest.files.keys() {
         if let Some(original) = original_of(index, (&config, &manifest), path, None)? {

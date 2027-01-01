@@ -195,3 +195,37 @@ fn an_output_that_is_full_says_that_the_files_are_there() {
     assert!(said.contains("every file is in"), "{said}");
     assert_eq!(names(&to), ["a.txt"]);
 }
+
+/// Files that the user may not read once they are made, for the mask of
+/// their modes, are not said to be others, and none is left.
+#[cfg(unix)]
+#[test]
+fn files_that_cannot_be_read_again_are_not_left() {
+    let top = tempfile::tempdir().unwrap();
+    let dir = top.path().join("d");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), b"a text").unwrap();
+    std::fs::write(dir.join("b.txt"), b"another text").unwrap();
+    index(&dir, &["-m", "fake:8"]);
+    let to = top.path().join("out");
+    std::fs::create_dir(&to).unwrap();
+    let r = std::process::Command::new("sh")
+        .args([
+            "-c",
+            "umask 0400 && exec \"$1\" restore \"$2\" -o \"$3\"",
+            "sh",
+        ])
+        .arg(env!("CARGO_BIN_EXE_aildb"))
+        .args([&dir, &to])
+        .output()
+        .unwrap();
+    let said = String::from_utf8(r.stderr).unwrap();
+    // a user whom no mode stops, as in a container, has both files
+    if r.status.success() {
+        assert_eq!(names(&to), ["a.txt", "b.txt"]);
+        return;
+    }
+    assert_eq!(r.status.code(), Some(4));
+    assert!(said.contains("cannot read"), "{said}");
+    assert!(names(&to).is_empty(), "{said}");
+}

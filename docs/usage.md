@@ -400,7 +400,10 @@ in it ends the command with 2. The files are written to a directory
 within it, `.aildb-restore.<process>.tmp`, and take their places when
 all of them are written. A file or a directory that someone makes
 there meanwhile, by a name that is to be placed, ends the command with
-4 and stays. A command that fails before the last file has its place
+4 and stays. So does a directory that gets the name of one that was
+placed: no file is written to it. Each file is read again once it has
+its place, and one that has other bytes than the index, or that the
+mask of the user does not let be read, ends the command with 4. A command that fails before the last file has its place
 removes what it wrote and nothing else: a file that has the name of a
 restored one by then and is another stays, as does one that the system
 does not say to be the same, and the error has their number. What

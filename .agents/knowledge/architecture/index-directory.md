@@ -1050,7 +1050,17 @@ refused by the command itself.
   written: after an error only that file is taken away, and where the
   system does not say it the file stays and the error says so. What is
   placed is the list of what was staged, and not what the staging
-  directory has by then.
+  directory has by then. A directory is known in the same way before
+  a file is placed in it and after. Each placed file is compared with
+  the bytes of the index, since it is the staged one by another name
+  and who has that open may write it. What that costs, with the
+  release profile on a 12th Gen i7-12700H, three runs each by turns:
+  0.22 to 0.23 s before and 0.26 to 0.27 s after for 8 files in an
+  index of 550 MB, and 0.29 to 0.30 s and 0.29 to 0.33 s for 10,000
+  small files in one directory. The directories on the way to a file
+  are made once and not tried for each file: for 10,000 files below 12
+  directories, 26 calls of `mkdir` and not 120,014, and 0.35 to 0.42 s
+  and not 0.43 to 0.47 s. Waits for review.
   Rejected: the renames without replacement of each system, which are
   three calls outside the standard library. Waits for review.
 - **The index of a repository is a file alone** (2027-01-01), and its

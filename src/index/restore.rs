@@ -1,7 +1,8 @@
 //! Every file that the index of a directory keeps, written to a
 //! directory again (`docs/index.md`, "The original of a file").
 
-use std::io::Write;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result};
@@ -43,47 +44,54 @@ pub fn restore(index: &Index, to: &Path) -> Result<Restored> {
         }
     }
     let made = empty(to)?;
+    let top = Identity::at(to);
     crate::hook::stop("restore-checked");
     let within = to.join(format!(".aildb-restore.{}.tmp", std::process::id()));
     let mut staged = Staged::default();
     // one that is there already is not of this run, and stays
     let begun = private_directory(&within).map_err(|e| cannot(&within, e));
     let done = begun.and_then(|()| {
+        staged.top = Identity::at(&within);
         let done = write(index, to, &within, &mut staged).and_then(|done| {
             crate::hook::stop("restore-written");
-            place(&within, &staged, to).map(|()| done)
+            place(&within, &staged, to, &top).map(|()| done)
         });
-        if done.is_err() {
-            // nothing more can be done for what is not removed
-            let _ = staged.remove(&within);
+        match (done, staged.remove(&within)) {
+            // every file is where it is to be, and nothing of it is
+            // undone from here on
+            (Ok(_), Err(e)) => Err(Error::io(
+                format!(
+                    "every file is in {}, and {} cannot be removed",
+                    to.display(),
+                    within.display()
+                ),
+                e,
+            )),
+            (Err(why), Err(_)) => Err(also(
+                why,
+                &format!("{} cannot be removed", within.display()),
+            )),
+            (done, Ok(())) => done,
         }
-        done
     });
-    if done.is_err() && made {
+    // a directory that has anything in it stays
+    if done.is_err() && made && top.is_some() && Identity::at(to) == top {
         let _ = std::fs::remove_dir(to);
     }
-    let done = done?;
-    // every file is where it is to be, and nothing of it is undone
-    // from here on
-    match crate::hook::fails("restore-clean") {
-        true => Err(std::io::Error::other("a test says so")),
-        false => staged.remove(&within),
-    }
-    .map_err(|e| {
-        Error::io(
-            format!(
-                "every file is in {}, and {} cannot be removed",
-                to.display(),
-                within.display()
-            ),
-            e,
-        )
-    })?;
-    Ok(done)
+    done
 }
 
 fn cannot(at: &Path, e: std::io::Error) -> Error {
     Error::io(format!("cannot write {}", at.display()), e)
+}
+
+/// `why`, and what else is to be known of it.
+fn also(why: Error, more: &str) -> Error {
+    match why {
+        Error::Io(what, e) => Error::Io(format!("{what}, and {more}"), e),
+        Error::Invalid(what) => Error::Invalid(format!("{what}; {more}")),
+        why => why,
+    }
 }
 
 /// `path`, as an index has it, below `dir`.
@@ -91,50 +99,103 @@ fn below(dir: &Path, path: &str) -> PathBuf {
     path.split('/').fold(dir.to_path_buf(), |d, n| d.join(n))
 }
 
+/// The directory that `path` is in, as the index has it: an empty text
+/// for the one that files are restored to.
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+/// A directory on the way to a file.
+struct Directory {
+    path: String,
+    /// Whether it was made for this path, and is not one by another
+    /// name that is the same one to the system, as `A` and `a` may be.
+    made: bool,
+    which: Option<Identity>,
+}
+
+/// A file with the bytes that the index has of it, where it is mapped.
+struct File<'a> {
+    path: String,
+    bytes: &'a [u8],
+    which: Option<Identity>,
+}
+
 /// What was written to the staging directory. What else is there is of
 /// someone else: it gets no place, and is not removed.
 #[derive(Default)]
-struct Staged {
+struct Staged<'a> {
+    top: Option<Identity>,
     /// Each after the one it is in.
-    directories: Vec<String>,
-    /// Each with which file it is, where the system says it.
-    files: Vec<(String, Option<Identity>)>,
+    directories: Vec<Directory>,
+    /// The paths of those.
+    known: HashSet<String>,
+    files: Vec<File<'a>>,
 }
 
-impl Staged {
+impl Staged<'_> {
     /// Makes the directories on the way to `path` that are not there.
     fn directories_to(&mut self, path: &str, within: &Path) -> std::io::Result<()> {
+        if self.known.contains(parent(path)) {
+            return Ok(());
+        }
         for (at, _) in path.match_indices('/') {
-            let directory = &path[..at];
-            match std::fs::create_dir(below(within, directory)) {
-                Ok(()) => self.directories.push(directory.to_string()),
-                // it is there already, maybe by a name that is the
-                // same one to the system
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
+            let path = &path[..at];
+            if self.known.contains(path) {
+                continue;
             }
+            let at = below(within, path);
+            let made = match std::fs::create_dir(&at) {
+                Ok(()) => true,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+                Err(e) => return Err(e),
+            };
+            self.known.insert(path.to_string());
+            self.directories.push(Directory {
+                path: path.to_string(),
+                made,
+                which: Identity::at(&at),
+            });
         }
         Ok(())
     }
 
     /// Removes what was staged and the directory. It is an error if the
-    /// directory has anything else.
+    /// directory has anything else, or is another by now.
     fn remove(&self, within: &Path) -> std::io::Result<()> {
-        for (path, file) in &self.files {
-            let at = below(within, path);
-            if file.is_none() || Identity::at(&at) == *file {
+        if crate::hook::fails("restore-clean") {
+            return Err(std::io::Error::other("a test says so"));
+        }
+        // where the system does not say which is which, the directory
+        // is still of this run alone
+        let same =
+            |at: &Path, which: &Option<Identity>| which.is_none() || Identity::at(at) == *which;
+        if !same(within, &self.top) {
+            return Err(std::io::Error::other("it is another directory by now"));
+        }
+        for file in &self.files {
+            let at = below(within, &file.path);
+            if same(&at, &file.which) {
                 let _ = std::fs::remove_file(at);
             }
         }
-        for path in self.directories.iter().rev() {
-            let _ = std::fs::remove_dir(below(within, path));
+        for directory in self.directories.iter().rev().filter(|d| d.made) {
+            let at = below(within, &directory.path);
+            if same(&at, &directory.which) {
+                let _ = std::fs::remove_dir(at);
+            }
         }
         std::fs::remove_dir(within)
     }
 }
 
 /// Every file that the index keeps, written below `within`.
-fn write(index: &Index, to: &Path, within: &Path, staged: &mut Staged) -> Result<Restored> {
+fn write<'a>(
+    index: &'a Index,
+    to: &Path,
+    within: &Path,
+    staged: &mut Staged<'a>,
+) -> Result<Restored> {
     let mut done = Restored::default();
     each_original(index, &mut |path, original| {
         let bytes = match original {
@@ -150,7 +211,11 @@ fn write(index: &Index, to: &Path, within: &Path, staged: &mut Staged) -> Result
         // `A` and `a` may be, the second is an error and not written
         // over the first
         let mut file = std::fs::File::create_new(below(within, path)).map_err(failed)?;
-        staged.files.push((path.to_string(), Identity::of(&file)));
+        staged.files.push(File {
+            path: path.to_string(),
+            bytes,
+            which: Identity::of(&file),
+        });
         file.write_all(bytes).map_err(failed)?;
         done.files += 1;
         done.bytes += bytes.len() as u64;
@@ -161,65 +226,106 @@ fn write(index: &Index, to: &Path, within: &Path, staged: &mut Staged) -> Result
 
 /// What was placed, in its order.
 enum Placed {
-    Directory(PathBuf),
+    Directory(PathBuf, Option<Identity>),
     /// A file and which one it is, and for a second name the staged
     /// file that it is one of.
     File(PathBuf, Option<Identity>, Option<PathBuf>),
 }
 
-/// What was staged placed below `to`. `to` was empty when it was looked
-/// at, and may not be any more: nothing takes the place of what is
-/// there. After an error what was placed is taken away again, and
-/// nothing else.
-fn place(within: &Path, staged: &Staged, to: &Path) -> Result<()> {
+/// What was staged placed below `to`, which was the directory `top` and
+/// empty when it was looked at, and may not be any more: nothing takes
+/// the place of what is there. After an error what was placed is taken
+/// away again, and nothing else.
+fn place(within: &Path, staged: &Staged, to: &Path, top: &Option<Identity>) -> Result<()> {
     let mut placed = Vec::new();
-    let done = place_all(within, staged, to, &mut placed);
+    let done = place_all(within, staged, to, top, &mut placed);
     let Err(why) = done else {
         return Ok(());
     };
     let mut left = 0;
     for one in placed.into_iter().rev() {
-        match one {
-            // one that someone wrote a file to is not empty, and stays
-            Placed::Directory(at) => {
-                let _ = std::fs::remove_dir(at);
+        // another may have the name by now
+        let at = match one {
+            Placed::Directory(at, which) => {
+                if which.is_some() && Identity::at(&at) == which {
+                    // one that someone wrote a file to is not empty
+                    let _ = std::fs::remove_dir(&at);
+                }
+                at
             }
-            Placed::File(at, file, staged) => {
-                // another file may have its name by now
-                let ours = match (&file, staged) {
-                    (Some(_), _) => Identity::at(&at) == file,
+            Placed::File(at, which, staged) => {
+                let ours = match (&which, staged) {
+                    (Some(_), _) => Identity::at(&at) == which,
                     (None, Some(staged)) => same_file::is_same_file(&at, staged).unwrap_or(false),
                     (None, None) => false,
                 };
-                let gone = ours && std::fs::remove_file(&at).is_ok();
-                left += u64::from(!gone && std::fs::symlink_metadata(&at).is_ok());
+                if ours {
+                    let _ = std::fs::remove_file(&at);
+                }
+                at
             }
-        }
+        };
+        left += u64::from(std::fs::symlink_metadata(&at).is_ok());
     }
-    Err(match (why, left) {
-        (why, 0) => why,
-        (Error::Io(what, e), left) => Error::Io(
-            format!(
-                "{what}, and {left} of the files that were placed in {} stay: they are others by now, or are not known to be the same",
+    Err(match left {
+        0 => why,
+        left => also(
+            why,
+            &format!(
+                "{left} of the names that were placed in {} stay: someone else wrote there, or what has the name is not known to be what was placed",
                 to.display()
             ),
-            e,
         ),
-        (why, _) => why,
     })
 }
 
-fn place_all(within: &Path, staged: &Staged, to: &Path, placed: &mut Vec<Placed>) -> Result<()> {
-    for path in &staged.directories {
+fn place_all(
+    within: &Path,
+    staged: &Staged,
+    to: &Path,
+    top: &Option<Identity>,
+    placed: &mut Vec<Placed>,
+) -> Result<()> {
+    // which directory each path of one is, by which a file is known to
+    // be placed there and not in another that got its name
+    let mut which: HashMap<&str, Option<Identity>> = HashMap::from([("", top.clone())]);
+    let same = |path: &str, which: &HashMap<&str, Option<Identity>>| {
         let at = below(to, path);
-        std::fs::create_dir(&at).map_err(|e| cannot(&at, e))?;
-        placed.push(Placed::Directory(at));
+        let known = which.get(path).and_then(Option::as_ref);
+        match known.is_none() || Identity::at(&at).as_ref() == known {
+            true => Ok(()),
+            false => Err(cannot(
+                &at,
+                std::io::Error::other("another directory has that name now"),
+            )),
+        }
+    };
+    for directory in &staged.directories {
+        let at = below(to, &directory.path);
+        same(parent(&directory.path), &which)?;
+        if directory.made {
+            std::fs::create_dir(&at).map_err(|e| cannot(&at, e))?;
+        }
+        let this = Identity::at(&at);
+        if directory.made {
+            placed.push(Placed::Directory(at, this.clone()));
+        } else if this.is_some() && !which.values().any(|w| *w == this) {
+            return Err(cannot(
+                &at,
+                std::io::Error::other("another directory has that name now"),
+            ));
+        }
+        which.insert(&directory.path, this);
+        same(parent(&directory.path), &which)?;
     }
-    for (path, file) in &staged.files {
-        let (from, at) = (below(within, path), below(to, path));
-        let another = || cannot(&at, std::io::Error::other("its staged file is another"));
-        if file.is_some() && Identity::at(&from) != *file {
-            return Err(another());
+    for file in &staged.files {
+        let (from, at) = (below(within, &file.path), below(to, &file.path));
+        same(parent(&file.path), &which)?;
+        if file.which.is_some() && Identity::at(&from) != file.which {
+            return Err(cannot(
+                &at,
+                std::io::Error::other("another file has the name of the staged one now"),
+            ));
         }
         // a second name for the file, which is an error if the name is
         // taken: a rename would put the file in the place of that one
@@ -228,19 +334,49 @@ fn place_all(within: &Path, staged: &Staged, to: &Path, placed: &mut Vec<Placed>
             false => std::fs::hard_link(&from, &at),
         };
         match named {
-            Ok(()) => placed.push(Placed::File(at, file.clone(), Some(from))),
+            Ok(()) => placed.push(Placed::File(at.clone(), file.which.clone(), Some(from))),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(cannot(&at, e)),
             // a file system without such names, as FAT
             Err(_) => {
-                let mut source = std::fs::File::open(&from).map_err(|e| cannot(&at, e))?;
                 let mut copy = std::fs::File::create_new(&at).map_err(|e| cannot(&at, e))?;
                 placed.push(Placed::File(at.clone(), Identity::of(&copy), None));
-                std::io::copy(&mut source, &mut copy).map_err(|e| cannot(&at, e))?;
+                copy.write_all(file.bytes).map_err(|e| cannot(&at, e))?;
             }
         }
         crate::hook::stop("restore-placed");
+        // the directory may have become another as the file was placed,
+        // and the bytes others since they were staged
+        same(parent(&file.path), &which)?;
+        if !has(&at, file.bytes)
+            .map_err(|e| Error::io(format!("cannot read {} again", at.display()), e))?
+        {
+            return Err(cannot(
+                &at,
+                std::io::Error::other("it has other bytes than were written"),
+            ));
+        }
     }
     Ok(())
+}
+
+/// Whether the file at `at` has these bytes and no more.
+fn has(at: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(at)?;
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Ok(false);
+    }
+    let mut part = vec![0; bytes.len().min(1 << 20)];
+    for piece in bytes.chunks(1 << 20) {
+        let part = &mut part[..piece.len()];
+        match file.read_exact(part) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+            read => read?,
+        }
+        if part != piece {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Makes the directory `to` if it is not there, and says whether it
