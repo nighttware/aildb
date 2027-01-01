@@ -141,11 +141,33 @@ fn a_search_while_a_writer_holds_the_lock() {
     drop(held);
 }
 
+/// The file of an index is searched in words as its directory is, also
+/// when it was moved from it; it is read as it is.
+#[test]
+fn the_file_of_an_index_is_searched_as_it_is() {
+    let (top, dir) = directory();
+    let query = ["--text", "zebra", "-k", "2"];
+    let by_directory = hits(&run(&dir, "search", &query));
+    let moved = top.path().join("moved.aildb");
+    std::fs::copy(dir.join(".aildb"), &moved).unwrap();
+    let before = std::fs::read(&moved).unwrap();
+    assert_eq!(hits(&run(&moved, "search", &query)), by_directory);
+    put(&dir, "sea.txt", b"submarine\n");
+    assert_eq!(
+        hits(&run(&dir.join(".aildb"), "search", &query)),
+        by_directory
+    );
+    assert_eq!(std::fs::read(&moved).unwrap(), before);
+}
+
 #[test]
 fn what_is_refused() {
     let (top, dir) = directory();
+    // a file that is no index, and one that is not there
     let r = run(&dir.join("animals.txt"), "search", &["--text", "x"]);
-    assert_eq!(r.code, Some(2));
+    assert_eq!(r.code, Some(3));
+    let r = run(&dir.join("none"), "search", &["--text", "x"]);
+    assert_eq!(r.code, Some(4));
     let bare = top.path().join("bare");
     std::fs::create_dir(&bare).unwrap();
     let r = run(&bare, "search", &["--text", "x"]);

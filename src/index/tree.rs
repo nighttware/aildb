@@ -5,11 +5,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
+use crate::store::writer::names_new;
 
-/// The file of the index of a directory, and the two that a writer
-/// makes beside it.
+/// The file of the index of a directory.
 pub const INDEX: &str = ".aildb";
-const BESIDE: [&str; 3] = [".aildb", ".aildb.lock", ".aildb.tmp"];
+
+/// Whether the file is that of the index or one that a writer makes
+/// beside it.
+fn beside(path: &str) -> bool {
+    [INDEX, ".aildb.lock", ".aildb.tmp"].contains(&path) || names_new(path)
+}
 
 /// A file of the directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +37,84 @@ pub struct Listed {
     pub git: bool,
 }
 
+/// The files of the commit that the work tree at `dir` was made of, in
+/// that order too: those that git tracks, also where it is told to
+/// ignore them or where they have the name of a file of an index, and
+/// nothing else. A link is one by what the commit says, since git
+/// writes it as a file where it is told that the system has none. That
+/// git cannot list them is an error, and not a reason to walk the
+/// directory, which would pass for the commit what git did not say is
+/// one; and so is a file that it did not write.
+pub fn tracked(dir: &Path) -> Result<Listed> {
+    let cannot = |e| Error::io(format!("git cannot list {}", dir.display()), e);
+    let out = git_alone()
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "-z", "--stage"])
+        .output()
+        .map_err(cannot)?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(cannot(std::io::Error::other(said)));
+    }
+    let mut listed = Listed {
+        entries: Vec::new(),
+        passed_over: 0,
+        git: true,
+    };
+    for one in out.stdout.split(|b| *b == 0).filter(|o| !o.is_empty()) {
+        // `<mode> <sum> <stage>`, a tab and the path
+        let tab = one.iter().position(|b| *b == b'\t');
+        let (about, path) = tab
+            .map(|at| (&one[..at], &one[at + 1..]))
+            .ok_or_else(|| cannot(std::io::Error::other("its list is not one")))?;
+        // the modes of a file, one that is a program or not; the others
+        // are a link and the commit of a submodule
+        let file = about.starts_with(b"100");
+        let Some(path) = std::str::from_utf8(path).ok().filter(|_| file) else {
+            listed.passed_over += 1;
+            continue;
+        };
+        let Some((bytes, modified)) = plain_file(dir, path)? else {
+            return Err(cannot(std::io::Error::other(format!(
+                "it did not write the file {path}"
+            ))));
+        };
+        listed.entries.push(Entry {
+            path: path.to_string(),
+            bytes,
+            modified,
+        });
+    }
+    listed
+        .entries
+        .sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    Ok(listed)
+}
+
+/// Git, of no repository but the one its arguments name: one that this
+/// process was started in, as by a hook, is told in its environment.
+/// What that says of the configuration stays, as a credential.
+pub fn git_alone() -> Command {
+    let mut git = Command::new("git");
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE",
+        "GIT_GRAFT_FILE",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    ] {
+        git.env_remove(name);
+    }
+    git.stdin(Stdio::null());
+    git
+}
+
 /// The files of the directory, in the order of the bytes of their
 /// paths: those that git lists if the directory is in a work tree of
 /// git, tracked or not and not ignored, and otherwise every file below
@@ -52,7 +135,7 @@ pub fn list(dir: &Path) -> Result<Listed> {
             passed_over += 1;
             continue;
         };
-        if BESIDE.contains(&path.as_str()) {
+        if beside(&path) {
             continue;
         }
         // the file itself and every directory on the way to it: none

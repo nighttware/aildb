@@ -28,29 +28,76 @@ A reader takes no lock and is never kept out.
 `build`, `compact` and the first `index` write a file that is new:
 
 1. The whole file, its header, its segments and its root, is written
-   to `<index>.tmp`.
-2. `<index>.tmp` is synced.
+   to `.aildb-new.<process>.<number>` in the directory of the index, a
+   file that was not there.
+2. That file is synced.
 3. It is renamed to `<index>`, which replaces what was there in one
-   step.
+   step. Where `index` found nothing by that name, it is given the
+   name as a second one, which fails if the name is taken by then, and
+   its first name is removed.
 4. The directory is synced.
 
 Until step 3 the name has what it had, or nothing. A writer that ends
-before it leaves `<index>.tmp`, which the next one writes anew, and a
-writer that fails removes it. If step 2 fails, nothing is renamed and
+before it leaves the new file, which the next writer of the index
+removes, and a writer that fails removes it itself. If step 2 fails, nothing is renamed and
 the status is 4. If step 4 fails, the new file has the name and the
 system did not confirm that the rename is on the disk: the status is 6.
 
+Whatever has a name beside the index already is of someone else: a
+writer makes each of its files with a name that none has, and opens no
+other. The name is not that of the index with more after it, which a
+system may find too long.
+
+The lock keeps other writers out, and not a program that copies or
+moves a file. So before step 3 `index` and `compact` look whether what
+has the name is the index they read, or nothing where they found none,
+and end with 5 where it is not. An index is the same if it is the same
+file, of the same length, with the same bytes in its last root.
+`build` replaces whatever is there. An append looks before it writes
+its root: the file is as long as the writer left it, no root is after
+the last, and each block that was added since is read again and has
+the head and the CRC-32 it was written with. It looks at the file, its
+length and its last root again once the root is on the disk, and looks
+for a root after its own before it cuts the file, writes over zeros
+that could not be cut or takes back what it added: where the index was
+moved in between, the command ends with 5 and the file that was moved
+has what was indexed. The compaction that ends a run is of the index
+that the run published, or ends with 5. Between the look and the
+rename over a file that was read there is a moment in which another
+program may still put one there; for a name that was free there is
+none, but where the file system has no second names for a file. An
+append has such a moment too, and bytes that another program writes
+into the file while segments are added to it may get those after them,
+where they make it as long as it was; where not, nothing more is
+written. The blocks of a new file are not read again: it has a name of
+its own until it is published.
+
+The next writer knows what a killed one left by the lock file, which
+has one line while a new file is written and is empty otherwise:
+
+```
+aildb writes .aildb-new.<process>.<number> <file>.<time>
+```
+
+The last two are, in hexadecimal, the number that the file system gave
+the file and when it was made, in nanoseconds since 1970. The next
+writer removes the file of that name if it has both, and not one that
+someone put there since. Where the system does not say when a file was
+made the line is not written, and what a killed writer leaves stays. So
+it does where the lock file has anything but such a line, as
+`Cargo.lock` has for an index named `Cargo`: that file is locked and is
+never written. And so does `<index>.tmp`, which an aildb before 0.5.0
+left. Each can be removed when no writer runs.
+
 A writer of a new file keeps beside it, while it writes, what it
 would otherwise hold in memory for each record: for a segment with
-groups the files `<index>.tmp.of` and `<index>.tmp.order`, two
-numbers for each record, and for `build` the files
-`<index>.tmp.records`, `<index>.tmp.data`, `<index>.tmp.ends` and
-`<index>.tmp.vectors`, what it read of the records
-([usage.md](usage.md#build)). They are made after the lock is taken, they
-are mapped, they are no part of the index and they are not synced. A
-writer that ends removes them, also when it fails. One that is killed
-leaves them, and the next writer that needs one writes it anew; they
-can be removed when no writer runs.
+groups two numbers for each record, in two files, and for `build` what
+it read of the records ([usage.md](usage.md#build)), in four. Their
+names are as that of the new file. They are made after the lock is taken, they
+are mapped, they are no part of the index and they are not synced. The
+system removes them when the writer ends, also when it is killed: on
+Linux and macOS such a file loses its name as soon as it is made, and
+on Windows it is opened as one that is deleted when it is closed.
 
 ## An append
 

@@ -51,6 +51,17 @@ fn every_file_of_a_directory_that_git_does_not_know() {
     put(&dir, ".aildb", "");
     put(&dir, ".aildb.lock", "");
     put(&dir, ".aildb.tmp", "");
+    put(&dir, ".aildb-new.12.0", "");
+    // and names that are nearly those, which are files of a person
+    for name in [
+        ".aildb.tmp.notes",
+        ".aildb.tmp.1.0",
+        ".aildb-new.notes",
+        ".aildb-new.1.0.md",
+    ] {
+        put(&dir, name, "a text");
+    }
+    put(&dir, "a/.aildb-new.12.0", "");
     put(&dir, ".git/config", "");
     put(
         &dir,
@@ -67,7 +78,18 @@ fn every_file_of_a_directory_that_git_does_not_know() {
     let names: Vec<&str> = listed.entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(
         names,
-        [".hidden", "a/.aildb", "a/b/c.txt", "a/z.txt", "b.txt"]
+        [
+            ".aildb-new.1.0.md",
+            ".aildb-new.notes",
+            ".aildb.tmp.1.0",
+            ".aildb.tmp.notes",
+            ".hidden",
+            "a/.aildb",
+            "a/.aildb-new.12.0",
+            "a/b/c.txt",
+            "a/z.txt",
+            "b.txt"
+        ]
     );
     assert_eq!(listed.entries[4].bytes, 1);
     assert!(listed.entries[4].modified > 0);

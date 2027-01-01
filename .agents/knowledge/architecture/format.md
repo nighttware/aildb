@@ -72,6 +72,57 @@ was chosen on 2026-12-06 and waits for review.
   nothing needs while a mapping is read in any order. A compaction
   takes the lock before it reads, where it took it when it wrote: an
   append between the two was lost. Waits for review.
+- **A writer opens no file that it did not make** (2027-01-01). The
+  new file was `<index>.tmp`, cut and written anew whatever it was,
+  and `aildb index -r` lets an index have any name: one at
+  `report.tmp` was lost when `report` was made. Each file is now made
+  by a name that is free. What a killed writer left is known by the
+  lock file, which has the name of the new file, its number in the file
+  system and when it was made: a name alone may be another file by
+  then, and a number is given again. The files of the numbers have no
+  name, or are deleted as they are closed, so none is left. A lock file
+  that is not such a line to the letter is someone's and is not
+  written. Rejected: to refuse an output that ends with `.tmp`, which
+  leaves every other file of that name to be lost; and a name made of
+  that of the index, which took from how long that one may be. Waits for review.
+- **A new file takes the place of the file that was read, or of none**
+  (2027-01-01). The lock is of writers of aildb, and a copy or a move
+  by another program takes none: a run that found no index put its own
+  over one that had come since. A name that was free is taken by a
+  hard link, which is an error where it is taken; an index that was
+  read is compared before the rename: the file, held open, its length
+  and the SHA-256 of its last root, since a copy into the same file
+  keeps its number, and the sequence of a root says little. An append
+  compares the same before its root and after, with the length its own
+  writes give the file: an older or a later copy of an index has the
+  same root in the same place. Before the root it reads the blocks it
+  added again, since a copy may be as long and have others, and
+  compares their heads, which it holds, and their CRC-32. Rejected: a
+  sum of all that is written, which costs as much again as the SHA-256
+  of an original, and a CRC-32 of whole blocks, which have their own
+  in them and so all give the same. What a reader would do decides
+  before a cut and a write too: where a root is after the last one of
+  the writer, it is another's. The length alone does not say it, since
+  it is not known after a write that failed, and zeros that were not
+  cut leave room for a root. A root counts as it does to a reader,
+  with its CRC-32: one that is damaged, or that was not written to its
+  end, would else keep the index from being compacted. Before a block
+  is written over such zeros all that follows the last root is walked,
+  since what looks like the end of the writer may be within an
+  attachment of another; that grows with the square of the blocks
+  written before the zeros end or a root is published, and zeros stay
+  only where the system does not cut a mapped file. A run gives its
+  compaction the index it published. The root is read and summed each
+  time: 40,000 small files with `fake:8`, which are about 40
+  publications, took 1.66 to 2.22 s where they took 1.45 to 1.71, and
+  one changed file of them 0.24 to 0.27 s where it took 0.22 to 0.30,
+  in five runs each by turns of the release profile on a 12th Gen
+  i7-12700H. To read the blocks again took no more that could be told:
+  1.88 to 2.60 s for those files where it took 1.62 to 2.78, with 2.42
+  to 2.50 s of the processor and not 2.19 to 2.32, and 2.42 to 3.57 s
+  for 8 files in an index of 577 MB where it took 2.38 to 5.60.
+  Rejected: an exchange of two names, which Linux and macOS have and
+  Windows has not, for the moment between the two. Waits for review.
 - **A lock that is dropped is given back, not only closed**
   (2026-12-15). The lock of a writer is a type of its own,
   `store::writer::Lock`, whose end unlocks the file before it closes

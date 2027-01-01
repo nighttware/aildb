@@ -7,13 +7,15 @@ and prints, and how it ends.
 aildb build FILE -r RECORDS [-v VECTORS] [-d N] [-m MEASURE] [--int8] [-g [N]]
 aildb search FILE (-q QUERY | -x NUMBERS) [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--no-int8] [--data]
 aildb index DIRECTORY [-m MODEL] [OPTIONS]
-aildb search DIRECTORY (--text WORDS | --image FILE) [--stale] [OPTIONS]
+aildb index -r REPOSITORY [-m MODEL] [-o FILE] [OPTIONS]
+aildb search (DIRECTORY | FILE) (--text WORDS | --image FILE) [--stale] [OPTIONS]
 aildb mcp (-d DIRECTORY | -s FILE [-m MODEL]) [OPTIONS]
 aildb embed -m MODEL [-p PREFIX] [--query] [-t N] [--gpu-layers N] [--device NAME] [--projector FILE] [--image-tokens N] [--image FILE]... [TEXT]...
 aildb devices
 aildb check FILE
 aildb compact FILE
 aildb original FILE PATH -o OUTPUT
+aildb restore FILE -o DIRECTORY
 aildb --version
 aildb --help
 ```
@@ -69,13 +71,12 @@ The memory a build takes does not grow with its input: it holds one
 line of the records, their keys and, with `-g`, the means of the
 groups. As it reads the records it writes the name and the fields of
 each, its data and the vector it gives to files beside the index,
-`FILE.tmp.records`, `FILE.tmp.data`, `FILE.tmp.ends` and
-`FILE.tmp.vectors`, and with `-g` two numbers for each record to
-`FILE.tmp.of` and `FILE.tmp.order`; the index is written from them
-and they are removed. A file of vectors is read where it is. For
+and with `-g` two numbers for each record, by names
+`.aildb-new.<process>.<number>` ([durability.md](durability.md#a-new-file)); the index is written
+from them and they are gone when the build ends. A file of vectors is read where it is. For
 `cosine` each of its vectors is divided by its length as it is
 written to the index; with `-g`, which reads the vectors in the order
-of their groups, they are copied to `FILE.tmp.vectors` with the
+of their groups, they are copied to such a file with the
 length 1 first, unless every one has it already. The disk has room
 for those files beside
 the index, about as many bytes as the index has. A build takes the
@@ -215,7 +216,9 @@ pass.
 the file `.aildb` in it, with the embedding engine in the executable;
 with `--projector FILE`, of a model that embeds images, its pictures
 too, and with `--speech-model FILE`, a model of whisper.cpp, what is
-said in its recordings and videos. Its options, its line and what a run does again are in
+said in its recordings and videos. `aildb index -r REPOSITORY` makes
+that of a repository of git that is not on the disk, as a file of its
+own ([index.md](index.md#a-repository)). Its options, its line and what a run does again are in
 [index.md](index.md).
 
 ## mcp
@@ -290,8 +293,8 @@ is written, and none of them is held. It takes the lock of the index before it r
 so nothing that another writer publishes meanwhile is lost: a
 compaction while another process writes ends with 5. For an index
 with groups it holds the means, and keeps two numbers for each
-record in the files `FILE.tmp.of` and `FILE.tmp.order`, which it
-removes; the disk has room for the new file beside the old one, and
+record in two files beside it, which are
+gone when it ends; the disk has room for the new file beside the old one, and
 for those.
 
 ## original
@@ -369,3 +372,56 @@ A system that does not answer has not said that they are two: when
 a file is at `OUTPUT` and the two cannot be compared, as in a
 process that may open no file more, the command ends with 4 and a
 line `cannot tell whether OUTPUT is the index`, and writes nothing.
+
+## restore
+
+`aildb restore FILE -o DIRECTORY` writes every file whose bytes the
+index keeps ([index.md](index.md#the-original-of-a-file)) to
+`DIRECTORY`, under the path its records have, with the directories on
+the way to it. `FILE` is the file of the index, or the directory that
+was indexed, which is not read otherwise and need not be there. It
+prints:
+
+```
+{"files":2,"bytes":48961,"missing":[{"path":"tools/run.bin","reason":"the file gave no record, and the bytes of such a file are not kept"}]}
+```
+
+`missing` is the files of the index that it has no bytes of, each
+with why: a file that is no text and has no reader, an empty one, one
+that its reader could not read, and every file of an index that was
+made with `--store off`. With files that are missing the command ends
+with 0. The index has the bytes of a file and its path alone: a file
+is written with the mode and the time of a new one, so a script is
+not executable, and a link and an empty directory are not there.
+
+`DIRECTORY` is made if it is not there, in a directory that is, and is
+empty if it is: no file is written over, and one that has anything in
+it ends the command with 2. The files are written to a directory
+within it, `.aildb-restore.<process>.tmp`, and take their places when
+all of them are written. A file or a directory that someone makes
+there meanwhile, by a name that is to be placed, ends the command with
+4 and stays. So does a directory that gets the name of one that was
+placed: no file is written to it. Each file is read again once it has
+its place, and one that is another by then, also with the same bytes,
+that has other bytes than the index, or that the mask of the user does
+not let be read, ends the command with 4. A command that fails before
+the last file has its place removes what it wrote and nothing else: a
+file that has the name of a restored one by then and is another stays,
+as does one that the system does not say to be the same, and the error
+has their number. What someone puts in the directory within it gets no
+place and stays there. A command that is killed may leave that
+directory and a part of the files.
+
+Once every file has its place nothing is undone. The command may still
+end with 4, where that directory cannot be removed, as for a file of someone else
+in it, or where the line
+cannot be written, as to a pipe that is closed: the error then begins
+with `every file is in DIRECTORY`, and the command is not to be given
+again.
+
+The paths of an index are not believed, since an index may come from
+anyone: one with a path that leaves the directory, or that is in a
+directory `.git`, ends the command with 3, and nothing is written. The
+bytes of each file are summed before they are written, as those of
+`aildb original` are, and two paths that are one file to the system,
+as `A` and `a` may be, end it with 4.

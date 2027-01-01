@@ -865,6 +865,37 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] Link the listing of the MCP server on Glama (2026-12-30):
   `glama.json` names the maintainer who may claim it, and the
   README has the link to it (`README.md`).
+- [x] Write every file that an index keeps to a directory
+  (2027-01-01): `aildb restore FILE -o DIRECTORY` and
+  `index::restore::restore`, to a new directory or an empty one, with
+  the files it has no bytes of said with why. A path that leaves the
+  directory is refused before anything is written (`docs/usage.md`,
+  `tests/cli_restore.rs`).
+- [x] The index of a repository of git that is not on the disk
+  (2027-01-01): `aildb index -r REPOSITORY` and
+  `index::repository::run_repository` fetch its last commit, index it
+  to a file of its own and remove the copy; the file says the
+  repository and the commit, and a run on the same commit fetches
+  nothing. `aildb search FILE --text` and `--image` take the file of
+  an index (`docs/index.md`, `tests/cli_repository.rs`).
+- [x] No file is written or removed that the run did not make
+  (2027-01-01): the files beside an index have names that are free,
+  the index of a repository is of no other run, a copy that is removed
+  has a mark, and a restored file takes no place that is taken
+  (`docs/durability.md`, `docs/index.md`, `docs/usage.md`,
+  `tests/cli_compact.rs`, `tests/index_repository_race.rs`,
+  `tests/index_restore_race.rs`).
+- [x] A program that knows no lock loses no file to a run
+  (2027-01-01): a new index takes a name that is free or the place of
+  the file that was read, and a restore looks at its directories and
+  at the bytes of each file it placed (`docs/durability.md`,
+  `docs/usage.md`, `tests/index_repository_race.rs`,
+  `tests/index_restore_race.rs`, `tests/store_writer.rs`,
+  `tests/index_moved.rs`, `tests/store_writer_moved.rs`).
+- [x] The files of a repository are those of its last commit, byte for
+  byte, and are read again by readers that are new (2027-01-01;
+  `docs/index.md`, `tests/cli_repository.rs`,
+  `tests/index_repository_readers.rs`).
 - [x] What a search by `recall` misses (2026-12-31): `make
   bench-recall`, and the share by which it reads on widened by what
   is asked for in an index of one segment (`docs/format.md`,

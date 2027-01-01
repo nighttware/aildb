@@ -6,6 +6,8 @@ pub mod chunk;
 pub mod docx;
 pub mod extract;
 pub mod picture;
+pub mod repository;
+pub mod restore;
 #[cfg(feature = "video")]
 pub mod scene;
 pub mod source;
@@ -29,11 +31,13 @@ use crate::format::rows::Rows;
 use crate::format::{Header, MAX_SEGMENTS, Measure};
 use crate::search::groups::{arrange, count_within, permute, reorder};
 use crate::search::score::normalize;
+use crate::store::writer::Expected;
 use crate::store::writer::lock;
-use crate::store::{Index, NewSegment, Writer, compact_held};
+use crate::store::{Found, Index, NewSegment, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
 use extract::{FileExtractor, Modality, Place};
+use repository::{Fetched, Origin, REPOSITORY, no_files, of_repository, origin};
 use state::{CONFIG, Config, Filed, MANIFEST, Manifest, RULES, Rules};
 
 /// The chunks that are embedded and written before the index is
@@ -103,6 +107,25 @@ pub struct Options {
 /// that ended at a cut.
 fn older_visual() -> Option<u64> {
     (1..audio::VISUAL_VERSION).find(|number| crate::hook::fails(&format!("visual-{number}")))
+}
+
+/// Whether this executable reads the pictures of a video. A test says
+/// that it does not, to make the index that such an executable leaves.
+fn decodes() -> bool {
+    cfg!(feature = "video") && !crate::hook::fails("no-video")
+}
+
+/// The readers of this executable, each with its number.
+fn readers() -> BTreeMap<String, u64> {
+    let mut readers = extract::versions();
+    if !decodes() {
+        readers.remove(audio::VISUAL);
+    } else if let Some(number) = older_visual() {
+        // a test says that it reads the pictures as an older reader
+        // did, to make the index of an older executable
+        readers.insert(audio::VISUAL.to_string(), number);
+    }
+    readers
 }
 
 /// What a run did.
@@ -335,16 +358,51 @@ pub fn original_until<'a>(
     path: &str,
     stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Option<Original<'a>>> {
-    let told = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
-    let found = |o: Original<'a>| Ok(Some(o));
+    let (config, manifest) = of_files(index)?;
+    original_of(index, (&config, &manifest), path, stop)
+}
+
+/// The configuration and the list of the files of the index of a
+/// directory.
+fn of_files(index: &Index) -> Result<(Config, Manifest)> {
     let sections = &index.root().sections;
     let (Some(config), Some(manifest)) = (sections.get(CONFIG), sections.get(MANIFEST)) else {
         return Err(Error::invalid(
             "the file is no index of a directory, and keeps the bytes of no file",
         ));
     };
-    let config = Config::decode(config)?;
-    let manifest = Manifest::decode(manifest)?;
+    Ok((Config::decode(config)?, Manifest::decode(manifest)?))
+}
+
+/// The paths of the files of the index of a directory, in their
+/// order, also of those that gave no record.
+fn files_of(index: &Index) -> Result<Vec<String>> {
+    Ok(of_files(index)?.1.files.into_keys().collect())
+}
+
+/// What `original` gives of each file of the index, in the order of
+/// their paths.
+fn each_original<'a>(
+    index: &'a Index,
+    each: &mut dyn FnMut(&str, Original<'a>) -> Result<()>,
+) -> Result<()> {
+    let (config, manifest) = of_files(index)?;
+    for path in manifest.files.keys() {
+        if let Some(original) = original_of(index, (&config, &manifest), path, None)? {
+            each(path, original)?;
+        }
+    }
+    Ok(())
+}
+
+fn original_of<'a>(
+    index: &'a Index,
+    (config, manifest): (&Config, &Manifest),
+    path: &str,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Option<Original<'a>>> {
+    let told = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
+    let found = |o: Original<'a>| Ok(Some(o));
     let Some(filed) = manifest.files.get(path) else {
         return found(Original::NotKept(NotKept::NoFile));
     };
@@ -426,10 +484,13 @@ pub fn index_path(dir: &Path) -> PathBuf {
     dir.join(tree::INDEX)
 }
 
-/// The length of the file of an index, which the line of a run has
-/// as `bytes`.
-fn length(path: &Path) -> u64 {
-    std::fs::metadata(path).map_or(0, |m| m.len())
+/// The file of the index at `place`: that of a directory, or the file
+/// itself, as the index of a repository is and one that was moved.
+fn file_at(place: &Path) -> PathBuf {
+    match place.is_dir() {
+        true => index_path(place),
+        false => place.to_path_buf(),
+    }
 }
 
 fn now() -> i128 {
@@ -1245,6 +1306,61 @@ pub struct Loaded<'a> {
     pub engine: &'a mut dyn Embedder,
 }
 
+/// What a run says of `index` if it is as its files are, or
+/// nothing if `options` ask for another configuration than it has, if
+/// this executable has other readers than the one that wrote it, as
+/// one of the same version built otherwise has, if a file waits to
+/// be read again, or if the index does not say all that is said here.
+fn as_it_is(index: &Index, options: &Options) -> Result<Option<Summary>> {
+    let (config, manifest, rules) = listed_by(index)?;
+    if configure(Some(&config), options)? != config
+        || rules.number != RULES
+        || rules.readers != readers()
+        || !rules.stale.is_empty()
+        || no_files(&index.root().sections)?.is_none()
+    {
+        return Ok(None);
+    }
+    told(index, &config, &manifest, &rules).map(Some)
+}
+
+/// What a run that changes nothing says of an index.
+fn standing(index: &Index) -> Result<Summary> {
+    let (config, manifest, rules) = listed_by(index)?;
+    told(index, &config, &manifest, &rules)
+}
+
+/// The configuration, the list of the files and what it says of them.
+fn listed_by(index: &Index) -> Result<(Config, Manifest, Rules)> {
+    let (config, manifest) = of_files(index)?;
+    let rules = match index.root().sections.get(MANIFEST) {
+        Some(m) => Rules::decode(m)?,
+        None => Rules::default(),
+    };
+    Ok((config, manifest, rules))
+}
+
+fn told(index: &Index, config: &Config, manifest: &Manifest, rules: &Rules) -> Result<Summary> {
+    Ok(Summary {
+        files: manifest.files.len() as u64,
+        records: index.root().live(),
+        unchanged: manifest.files.len() as u64,
+        // as a run counts them: the files without a record, and the
+        // names of the commit that are no file
+        passed_over: manifest.files.values().filter(|f| f.chunks == 0).count() as u64
+            + no_files(&index.root().sections)?.unwrap_or(0),
+        git: true,
+        bytes: index.end() + index.tail(),
+        originals: index.attachments().len() as u64,
+        images_skipped: without_image(manifest, rules, config),
+        speech_skipped: without_speech(manifest, rules, config),
+        partial: partial_of(rules),
+        skipped: skipped_of(rules),
+        incomplete: incomplete_of(rules),
+        ..Summary::default()
+    })
+}
+
 /// The writer of a run: one that appends to the index, or the lock
 /// alone until the header of a new file is known.
 enum Held {
@@ -1264,29 +1380,61 @@ pub fn run_with(
     given: Option<Loaded>,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Summary> {
+    run_at(dir, &index_path(dir), None, options, given, progress)
+}
+
+/// `run_with` for an index that is the file `path`, wherever it is,
+/// and that says it is of the repository of `fetched`, if there is
+/// one. An index that is of something else is not written.
+fn run_at(
+    dir: &Path,
+    path: &Path,
+    fetched: Option<&Fetched>,
+    options: &Options,
+    given: Option<Loaded>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Summary> {
     let started = now();
     let meta = std::fs::metadata(dir)
         .map_err(|e| Error::io(format!("cannot read {}", dir.display()), e))?;
     if !meta.is_dir() {
         return Err(Error::Usage(format!("{} is no directory", dir.display())));
     }
-    let path = index_path(dir);
     // the lock is taken before the index is read and held to the end
     // of the run, by the writer that appends or by the one of a new
     // file: no other run writes between what this one read and what
     // it publishes
-    let lock = lock(&path)?;
+    let lock = lock(path)?;
     // the records and the originals the index has before this run
     // publishes
     let mut had_records = 0;
     let mut had_originals = 0;
-    let old = match std::fs::symlink_metadata(&path) {
+    let mut had_origin = None;
+    // the file that is read, which is the one that is written or that
+    // the new one is put in the place of
+    let mut expected = Expected::Nothing;
+    let old = match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {
-            let index = Index::open(&path)?;
+            let (found, index) = Found::open(path)?;
+            expected = Expected::This(found);
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
-            let (config, manifest) = state(sections, &path)?;
+            match (fetched, origin(sections)?) {
+                (Some(fetched), _) => fetched.may_write(path)?,
+                // its files are nowhere else, and are not those of
+                // the directory it lies in
+                (None, Some(o)) => {
+                    return Err(Error::Usage(format!(
+                        "{} is the index of the repository {}, which -r refreshes, and not of a directory",
+                        path.display(),
+                        o.url
+                    )));
+                }
+                (None, None) => {}
+            }
+            had_origin = sections.get(REPOSITORY).cloned();
+            let (config, manifest) = state(sections, path)?;
             // `state` found the manifest
             let rules = sections
                 .get(MANIFEST)
@@ -1299,16 +1447,40 @@ pub fn run_with(
                 path.display()
             )));
         }
-        Err(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(fetched) = fetched {
+                fetched.may_make(path)?;
+            }
+            None
+        }
+        Err(e) => return Err(Error::io(format!("cannot look at {}", path.display()), e)),
     };
     let config = configure(old.as_ref().map(|(c, _, _)| c), options)?;
     let mut summary = Summary::default();
+    // the root says the commit once every file of it is in the index
+    let said = |done: bool, no_files: u64| {
+        fetched.map(|f| {
+            let o = f.origin;
+            let commit = if done {
+                o.commit.clone()
+            } else {
+                String::new()
+            };
+            Origin {
+                commit,
+                ..o.clone()
+            }
+            .encode(no_files)
+        })
+    };
     let (held, mut manifest, mut rules) = match &old {
-        Some((c, m, r)) if c.same_records(&config) => (
-            Held::Append(Box::new(Writer::append_held(&path, lock)?)),
-            m.clone(),
-            r.clone(),
-        ),
+        Some((c, m, r)) if c.same_records(&config) => {
+            let writer = match &expected {
+                Expected::This(found) => Writer::append_read(path, lock, found)?,
+                _ => Writer::append_held(path, lock)?,
+            };
+            (Held::Append(Box::new(writer)), m.clone(), r.clone())
+        }
         Some(_) => {
             // another model, prefix or cut: no record of the index is
             // one of this configuration
@@ -1413,7 +1585,7 @@ pub fn run_with(
     // heard them with another model of speech, or with none: those
     // of them that are a recording by their bytes too
     let mut hear_again: BTreeSet<String> = BTreeSet::new();
-    let mut readers = extract::versions();
+    let readers = readers();
     let heard = old
         .as_ref()
         .map_or("", |(c, _, _)| c.speech_sha256.as_str());
@@ -1427,18 +1599,7 @@ pub fn run_with(
             .cloned()
             .collect();
     }
-    // the pictures of a video are read by an executable that
-    // decodes them. A test says that this one does not, to make
-    // the index that such an executable leaves
-    let decodes = cfg!(feature = "video") && !crate::hook::fails("no-video");
-    if !decodes {
-        readers.remove(audio::VISUAL);
-    }
-    // and a test says that it reads them as an older reader of the
-    // pictures did, to make the index of an older executable
-    if decodes && let Some(number) = older_visual() {
-        readers.insert(audio::VISUAL.to_string(), number);
-    }
+    let decodes = decodes();
     // an index with a model of images that was written by an
     // executable that decodes none has the scenes of no video: the
     // files that are named as one are read for them, and those of
@@ -1461,10 +1622,13 @@ pub fn run_with(
     // it had: the first batch of the run publishes it so, for every
     // file, also those whose turn has not come
     let upgraded = touched;
-
-    let listed = tree::list(dir)?;
+    let listed = match fetched {
+        Some(_) => tree::tracked(dir)?,
+        None => tree::list(dir)?,
+    };
     summary.git = listed.git;
     summary.passed_over = listed.passed_over;
+    touched |= old.is_some() && had_origin != said(true, listed.passed_over);
     // a file that the index has and the listing has not went away
     // only if the place where it was can be looked at, also when the
     // index is made anew
@@ -1825,7 +1989,7 @@ pub fn run_with(
         .map(|t| t.path.as_str())
         .collect();
     let (places, stay) = match held {
-        Held::Append(_) => places(&path, &leaving, &seen_only)?,
+        Held::Append(_) => places(path, &leaving, &seen_only)?,
         Held::New(_) => (BTreeMap::new(), BTreeMap::new()),
     };
 
@@ -1835,7 +1999,8 @@ pub fn run_with(
         // the index is as the directory is: nothing is written
         summary.files = manifest.files.len() as u64;
         summary.records = w.root().live();
-        summary.bytes = length(&path);
+        summary.bytes = w.length()?;
+        w.still_there()?;
         summary.originals = w.attachments().len() as u64;
         summary.images_skipped = without_image(&manifest, &rules, &config);
         summary.speech_skipped = without_speech(&manifest, &rules, &config);
@@ -1873,7 +2038,7 @@ pub fn run_with(
                 Measure::Cosine,
             )
             .map_err(|e| Error::Embedding(format!("the model gives no vector to keep: {e}")))?;
-            Writer::create_held(&path, header, lock)?
+            Writer::create_held(path, header, lock)?.expects(expected)
         }
     };
     let dimension = writer.header().dimension as usize;
@@ -1967,6 +2132,9 @@ pub fn run_with(
             writer
                 .sections()
                 .insert(MANIFEST.to_string(), manifest.encode_with(&rules));
+            if let Some(origin) = said(false, listed.passed_over) {
+                writer.sections().insert(REPOSITORY.to_string(), origin);
+            }
             writer.publish()?;
             published = true;
             waiting = 0;
@@ -2412,6 +2580,9 @@ pub fn run_with(
         writer
             .sections()
             .insert(MANIFEST.to_string(), manifest.encode_with(&rules));
+        if let Some(origin) = said(end == todo.len(), listed.passed_over) {
+            writer.sections().insert(REPOSITORY.to_string(), origin);
+        }
         writer.publish()?;
         published = true;
         kept = (manifest.files.len() as u64, writer.root().live());
@@ -2434,7 +2605,8 @@ pub fn run_with(
     if summary.stopped {
         // the length is read while the run still has the file: after
         // it, another run may have made the file another
-        summary.bytes = length(&path);
+        summary.bytes = writer.length()?;
+        writer.still_there()?;
         drop(writer);
         crate::hook::stop("run-ended");
         (summary.files, summary.records) = kept;
@@ -2449,7 +2621,7 @@ pub fn run_with(
     // the length of the file, as a run that writes nothing has it:
     // where the last root ends, but where bytes after it could not be
     // cut. It is read while the run still has the file
-    summary.bytes = length(&path);
+    summary.bytes = writer.length()?;
     summary.files = manifest.files.len() as u64;
     summary.records = writer.root().live();
     summary.partial = kept_partial;
@@ -2463,8 +2635,17 @@ pub fn run_with(
     // written again
     let detached = match writer.attachments().is_empty() && originals.is_empty() {
         true => 0,
-        false => Index::open(&path)?.attachment_bytes().1,
+        false => match Index::open(path) {
+            Ok(index) => index.attachment_bytes().1,
+            // it may be that the index has not the name any more
+            Err(e) => {
+                writer.still_there()?;
+                return Err(e);
+            }
+        },
     };
+    // what was read by the name is of the index that the run wrote
+    writer.still_there()?;
     let segments = writer.root().segments.len();
     let written: u64 = writer.root().segments.iter().map(|s| s.records).sum();
     // many runs leave many small segments, each with groups of its
@@ -2498,10 +2679,11 @@ pub struct Texts {
 }
 
 impl Texts {
-    /// The engine of the index of `dir`. The model file must be the
-    /// one the index was made with.
+    /// The engine of the index of `dir`, a directory or the file of
+    /// an index that `run` or `run_repository` made. The model file
+    /// must be the one the index was made with.
     pub fn open(dir: &Path, engine: &embed::Options) -> Result<Texts> {
-        let path = index_path(dir);
+        let path = file_at(dir);
         if !path.is_file() {
             return Err(Error::invalid(format!(
                 "{} has no index: aildb index makes one",
@@ -2527,8 +2709,14 @@ impl Texts {
     /// The index refreshed as `run` does it, with the engine that is
     /// loaded if the index is still of its model. If the index is of
     /// another model, the run loads that one, and it is then loaded
-    /// here in the place of the one that was.
+    /// here in the place of the one that was. The index of a
+    /// repository is left as it is.
     pub fn refresh(&mut self, dir: &Path, engine: &embed::Options) -> Result<Summary> {
+        let path = file_at(dir);
+        if of_repository(&path)? {
+            self.reload(dir, engine)?;
+            return standing(&Index::open(&path)?);
+        }
         // a refresh asks for no other configuration than the index
         // has, whatever the options of the engine say of a picture
         let options = Options {
@@ -2550,7 +2738,7 @@ impl Texts {
     /// The configuration read again from the index, and the model
     /// loaded again if it is another.
     pub fn reload(&mut self, dir: &Path, engine: &embed::Options) -> Result<()> {
-        let path = index_path(dir);
+        let path = file_at(dir);
         let config = {
             let index = Index::open(&path)?;
             state(&index.root().sections, &path)?.0
@@ -2624,7 +2812,7 @@ impl Texts {
     }
 
     fn open_matching_kind(&self, dir: &Path, check_prefixes: bool) -> Result<Index> {
-        let path = index_path(dir);
+        let path = file_at(dir);
         let index = Index::open(&path)?;
         let (current, _) = state(&index.root().sections, &path)?;
         if current.model_sha256 != self.config.model_sha256

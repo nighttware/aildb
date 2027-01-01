@@ -16,7 +16,7 @@ use crate::format::{Header, MAX_DIMENSION, MAX_KEYS, Measure};
 use crate::search::groups::{arrange, default_count};
 use crate::search::score::normalize;
 use crate::store::scratch::{Bytes, Scratch};
-use crate::store::writer::{beside, lock};
+use crate::store::writer::lock;
 use crate::store::{Items, Ordered, Part, Parts, Runs, Sink, Writer};
 
 pub struct Input<'a> {
@@ -224,7 +224,7 @@ fn units(map: memmap2::Mmap, width: usize, beside: &Path) -> Result<Held> {
     let Some(first) = first else {
         return Ok(Held::Given(map));
     };
-    let kept = Scratch::create(beside, "vectors")?;
+    let kept = Scratch::create(beside)?;
     let mut out = BufWriter::with_capacity(1 << 20, kept.file());
     out.write_all(&map[..first * width])
         .map_err(|e| kept.error(e))?;
@@ -242,9 +242,8 @@ fn units(map: memmap2::Mmap, width: usize, beside: &Path) -> Result<Held> {
 ///
 /// Nothing of a record stays in memory: as the records are read, the
 /// name and the fields of each, its data and its vector are written
-/// to files beside the index, `<out>.tmp.records`, `.data`, `.ends`
-/// and `.vectors`, which are mapped when the index is written from
-/// them and removed when the build ends
+/// to scratch files beside the index, which are mapped when the index
+/// is written from them and gone when the build ends
 /// (`docs/durability.md`, "A new file"). What is held is the keys of
 /// the records and, with groups, their means.
 pub fn build(out: &Path, input: &Input) -> Result<Built> {
@@ -254,13 +253,12 @@ pub fn build(out: &Path, input: &Input) -> Result<Built> {
     // the lock before the first of those files is made: they are this
     // writer's alone
     let held = lock(out)?;
-    let tmp = beside(out, ".tmp");
-    let kept_fields = Scratch::create(&tmp, "records")?;
-    let kept_data = Scratch::create(&tmp, "data")?;
-    let kept_ends = Scratch::create(&tmp, "ends")?;
+    let kept_fields = Scratch::create(out)?;
+    let kept_data = Scratch::create(out)?;
+    let kept_ends = Scratch::create(out)?;
     let kept_vectors = match input.vectors {
         Some(_) => None,
-        None => Some(Scratch::create(&tmp, "vectors")?),
+        None => Some(Scratch::create(out)?),
     };
     // the number that a key is written with until all keys are known:
     // its place among the keys as they were first seen
@@ -369,7 +367,7 @@ pub fn build(out: &Path, input: &Input) -> Result<Built> {
                 // the groups are made of the vectors as they are
                 // stored, read in any order: a copy with the length 1,
                 // unless they have it where they are, on the disk
-                (Some(map), Measure::Cosine) if input.groups.is_some() => units(map, d * 4, &tmp)?,
+                (Some(map), Measure::Cosine) if input.groups.is_some() => units(map, d * 4, out)?,
                 // without groups they are divided as they are written
                 (Some(map), Measure::Cosine) => {
                     divided = true;
@@ -422,7 +420,7 @@ pub fn build(out: &Path, input: &Input) -> Result<Built> {
             };
             // the vectors stay where they are, and the segment is
             // written from them in the order of the groups
-            Some(arrange(&rows, d, want, input.measure, Some(&tmp))?)
+            Some(arrange(&rows, d, want, input.measure, Some(out))?)
         }
         _ => None,
     };

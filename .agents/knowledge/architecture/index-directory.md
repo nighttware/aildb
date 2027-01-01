@@ -1,7 +1,7 @@
 ---
 title: The index of a directory
-last-verified: 2026-12-29
-sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs
+last-verified: 2027-01-01
+sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs, tests/index_repository_race.rs, tests/index_restore_race.rs, tests/index_repository_readers.rs
 status: current
 ---
 
@@ -1026,3 +1026,112 @@ refused by the command itself.
   queries do not use them. Concurrent appends under the same
   configuration continue to succeed. Covered deterministically via
   `after-query-embed` in `tests/index_query_race.rs`.
+- **Every file that an index keeps is written at once by a command of
+  its own, `aildb restore`** (2027-01-01), and not by `aildb original`
+  without a path, which prints the sum of one file and may write to a
+  pipe. It writes to a directory that is new or empty: nothing is
+  asked of what is there, no file is written over, and no link in it
+  leads a path elsewhere. What the index has no bytes of is said and is
+  no error, since a directory has seldom none such. Rejected: to keep
+  the bytes of every file, also of those without a record, so that the
+  directory comes back whole; an index of a directory with many
+  programs or archives in it would be mostly them. Waits for review.
+- **The paths of an index are checked before one is written**
+  (2027-01-01). An index is one portable file that is passed on, and
+  its list of files is bytes as any: a path with `..` or from the root
+  would be written where it says. One in a directory `.git` is refused
+  too, since no list of files has one and git runs what is in it.
+  Waits for review.
+- **A restored file gets its place as a second name of the one that
+  was staged** (2027-01-01), since a rename takes the place of a file
+  that was written after the directory was found empty, and a link
+  does not. A file system without links gets a copy to a new file.
+  Which file each is, its number and when it was made, is kept as it is
+  written: after an error only that file is taken away, and where the
+  system does not say it the file stays and the error says so. What is
+  placed is the list of what was staged, and not what the staging
+  directory has by then. A directory is known in the same way before
+  a file is placed in it and after. Each placed file is compared with
+  the bytes of the index, since it is the staged one by another name
+  and who has that open may write it. What that costs, with the
+  release profile on a 12th Gen i7-12700H, three runs each by turns:
+  0.22 to 0.23 s before and 0.26 to 0.27 s after for 8 files in an
+  index of 550 MB, and 0.29 to 0.30 s and 0.29 to 0.33 s for 10,000
+  small files in one directory. The directories on the way to a file
+  are made once and not tried for each file: for 10,000 files below 12
+  directories, 26 calls of `mkdir` and not 120,014, and 0.35 to 0.42 s
+  and not 0.43 to 0.47 s. Waits for review.
+  Rejected: the renames without replacement of each system, which are
+  three calls outside the standard library. Waits for review.
+- **The index of a repository is a file alone** (2027-01-01), and its
+  files are in it as originals: no copy of the repository stays. So
+  the index can be passed on, and nothing on the disk has to be kept
+  as the index was made of it. Rejected: to clone to a directory and
+  index that, which is `git clone` and `aildb index` as they are.
+- **What an index is of is asked under the lock** (2027-01-01), by
+  every run. The files of a repository are in its index alone, so a
+  run on the directory it lies in, which a search makes too, took
+  them out and put those of the directory in their place, and left
+  the commit as current. And a fetch is long: what was asked before
+  it is not so after it. A run that finds the index written meanwhile
+  ends, also for the same repository, since its commit may be the
+  older one. Rejected: to hold the lock while git fetches, which
+  keeps every writer out for as long. Waits for review.
+- **What changed is fetched whole** (2027-01-01). Without a copy git
+  has nothing to fetch a difference to. The commit is asked for first
+  (`git ls-remote`), so a run on a repository that did not change
+  costs one answer, and one that did embeds the files that changed
+  alone, which is what takes the time. Rejected for now: to give git
+  the originals of the index as what it has, since they are not every
+  file of the commit. Waits for review.
+- **A run that changes nothing reads the list of files once**
+  (2027-01-01). It was decoded four times. With 40,000 files in a
+  repository on the disk, `fake:8` and the release profile on a 12th
+  Gen i7-12700H, five runs each by turns: 0.15 to 0.16 s before and
+  0.07 to 0.08 s after, with the same memory; git says the last commit
+  in less than 0.01 s of it.
+- **The bytes are those of the commit, and not of a work tree**
+  (2027-01-01). Git is told by `.git/info/attributes`, which is before
+  every `.gitattributes`, to change no file as it writes it: the same
+  commit gives the same index on every system, and `aildb restore`
+  gives what `git show` does. So no filter is run, and a file of Git
+  LFS is its pointer. Rejected: what a checkout gives, which has the
+  contents of such files where `git-lfs` is installed, and is another
+  thing on each machine. Waits for review.
+- **A repository on the disk is fetched as any other**
+  (`--no-local`, 2027-01-01). Git ignores the depth for a path and
+  takes the whole history. With eight files of 50 MB that a later
+  commit removed and git 2.53.0, `git clone --depth=1 PATH` has 27
+  objects and 382 MB, as links where the temporary files are on the
+  same file system and as copies in 0.13 s where they are not; with
+  `--no-local`, as with `file://`, it has 3 objects and 29 kB, in
+  0.01 s.
+- **The section `repository` has the version of aildb**
+  (2027-01-01), and a run on the same commit compares the readers
+  that the list of files names with its own too, since a version may
+  be built without the decoders of video. So it knows without reading
+  a file that no reader of a format is another. It has the number of
+  the names that are no file, which nothing else keeps. Its commit is
+  empty in every root but the last of a run: a run that is ended has
+  published a part of the files, and the next one would take it for
+  the whole. Waits for review.
+- **An address is kept without its secret** (2027-01-01), since the
+  index is passed on: of an address of HTTP all that is before the
+  `@`, as a token is given as the name too. What git says of an error
+  has the address replaced. An address with `?` or `#` is refused
+  before git is started: nothing of git is there, and what is may be a
+  token, which no rule tells from a name. Waits for review.
+- **A search in words of a file is of the index as it is**
+  (2027-01-01). Before, it was refused unless a directory was named,
+  which a repository has not. There is nothing to refresh it from, and
+  `--stale` changes nothing of it. Waits for review.
+- **A copy of a repository that a killed run left is removed by the
+  next one** (2027-01-01), which knows it by a lock that the system let
+  go of. A run on a large repository is long, and is ended by Ctrl+C
+  more often than by its end; the copy may be of a private repository.
+  The name and the lock alone are not enough: a directory of someone
+  else may have both, and one that is being made has no lock yet. The
+  file says what it is, and says it once it is locked. Rejected: a
+  directory above the copies for them alone, which is one more that
+  stays and is known no better. Rejected: to catch the signal, which needs a crate and does not help
+  where the process is killed otherwise. Waits for review.

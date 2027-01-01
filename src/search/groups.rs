@@ -438,7 +438,7 @@ pub fn arrange(
     }
     drop(rows);
     // every record to the group of the nearest mean
-    let mut of = Numbers::new(n, beside, "of")?;
+    let mut of = Numbers::new(n, beside)?;
     of.fill(|i| nearest(&means, dimension, row(i)) as u32);
     let mut sizes = vec![0u64; want];
     for g in of.iter() {
@@ -456,7 +456,7 @@ pub fn arrange(
         total += sizes[g];
     }
     firsts.push(total);
-    let mut order = Numbers::new(n, beside, "order")?;
+    let mut order = Numbers::new(n, beside)?;
     for (i, g) in of.iter().enumerate() {
         order.set(at[g as usize] as usize, i as u32);
         at[g as usize] += 1;
