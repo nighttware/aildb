@@ -53,23 +53,31 @@ fn the_frames_of_a_video_are_read_from_the_index() {
         let moved = top.path().join("moved.aildb");
         std::fs::rename(dir.join(".aildb"), &moved).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-
-        let of_file = frames(Video::open(&kept(name), format).unwrap());
-        assert!(of_file.len() >= 30, "{name}: {}", of_file.len());
-        let index = Index::open(&moved).unwrap();
-        let Kept::Video(video) = Video::kept(index, name, format, None).unwrap() else {
-            panic!("{name}: the index keeps the video");
-        };
-        assert!(frames(*video) == of_file, "{name}");
-
-        // and one frame, as a program that shows a scene asks it
-        let index = Index::open(&moved).unwrap();
-        let Kept::Video(mut video) = Video::kept(index, name, format, None).unwrap() else {
-            panic!("{name}: the index keeps the video");
-        };
-        let at = of_file[of_file.len() / 2].time_ms;
-        assert!(video.next(at).as_ref() == Some(&of_file[of_file.len() / 2]));
+        every_frame(&moved, name, format);
+        // and where the index has the video compressed
+        aildb::store::compress(&moved).unwrap();
+        let form = Index::open(&moved).unwrap().attachments()[name].form;
+        assert_eq!(form, aildb::format::attachment::Form::Frames, "{name}");
+        every_frame(&moved, name, format);
     }
+}
+
+fn every_frame(moved: &Path, name: &str, format: &str) {
+    let of_file = frames(Video::open(&kept(name), format).unwrap());
+    assert!(of_file.len() >= 30, "{name}: {}", of_file.len());
+    let index = Index::open(moved).unwrap();
+    let Kept::Video(video) = Video::kept(index, name, format, None).unwrap() else {
+        panic!("{name}: the index keeps the video");
+    };
+    assert!(frames(*video) == of_file, "{name}");
+
+    // and one frame, as a program that shows a scene asks it
+    let index = Index::open(moved).unwrap();
+    let Kept::Video(mut video) = Video::kept(index, name, format, None).unwrap() else {
+        panic!("{name}: the index keeps the video");
+    };
+    let at = of_file[of_file.len() / 2].time_ms;
+    assert!(video.next(at).as_ref() == Some(&of_file[of_file.len() / 2]));
 }
 
 /// What is given where there is no video to read: an index that

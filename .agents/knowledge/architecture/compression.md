@@ -45,6 +45,14 @@ alone. A search reads none of them in either version.
   one block say the same of it, which `check` compares. A table of
   blocks would save some bytes for each name that shares, and be a
   second thing to hold together.
+- **Equal files are one block after a compaction** (2027-01-01), and
+  not as they are appended: a writer would have to read every
+  attachment of the same length again, or keep a sum of each in the
+  root. Those of one length and one CRC-32 are compared byte by byte:
+  two files may have both and not be equal, and no SHA-256 is asked
+  for that.
+- **A compaction copies frames and makes none again.** `check` has just
+  decoded them, and a run compacts by itself.
 - **Zstandard by the crate `zstd`**, its C sources compiled in, in every
   build: an executable without the engines is still to read every index.
   Not taken: `ruzstd`, in Rust alone, which would ask for no C

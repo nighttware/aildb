@@ -10,7 +10,7 @@ pub mod reader;
 pub mod scratch;
 pub mod writer;
 
-pub use compact::{Compacted, compact, compact_as, compact_held};
+pub use compact::{Compacted, compact, compact_as, compact_held, compress};
 pub use found::Found;
 pub use payload::{AttachmentReader, Payload, Pieces};
 pub use reader::{Index, Report, Segment};

@@ -325,7 +325,7 @@ impl Index {
 
     /// The bytes that the file has of an attachment, in the form it
     /// has them.
-    fn stored(&self, a: &Attachment) -> Result<&[u8]> {
+    pub(super) fn stored(&self, a: &Attachment) -> Result<&[u8]> {
         let block = self
             .attached(a)
             .ok_or_else(|| Error::invalid("the file has not the attachment that was named"))?;

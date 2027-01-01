@@ -540,6 +540,12 @@ is made of them again. While a file of more than 1 MiB is compressed its
 frames are in a file beside the index
 ([durability.md](durability.md#a-new-file)).
 
+Two paths with the same bytes have one copy of them after a
+compaction of such an index, and each loses nothing when the other is
+written or goes away. A run that only appends writes the bytes of every
+path. An index of version 1 becomes one of version 2 by `aildb compact
+--compress` ([usage.md](usage.md#compact)).
+
 The bytes that the index keeps no longer stay in the file until it
 is compacted, as the records that were taken out do
 ([what a run does again](#what-a-run-does-again)).

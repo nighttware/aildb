@@ -801,6 +801,29 @@ impl Writer {
         Ok(())
     }
 
+    /// The attachment `a` of another file, of which that file stores
+    /// the bytes `stored`, appended to this one as it is there.
+    pub(super) fn attach_stored(
+        &mut self,
+        name: &str,
+        a: &Attachment,
+        mut stored: &[u8],
+    ) -> Result<()> {
+        let of = |offset, stored_crc| Attachment {
+            offset,
+            stored_crc,
+            ..*a
+        };
+        self.put(name, a.stored, &mut stored, &of)
+    }
+
+    /// `name` is of the same block as `a`, which is an attachment of
+    /// the next root: only a file whose version has one block for
+    /// several is given two names of one.
+    pub(super) fn share(&mut self, name: &str, a: Attachment) {
+        self.name(name, a);
+    }
+
     /// `name` is the attachment `a` as of the next publication.
     fn name(&mut self, name: &str, a: Attachment) {
         let before = self.attachments.insert(name.to_string(), a);

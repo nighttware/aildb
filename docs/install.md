@@ -159,7 +159,8 @@ written for 0.4.1 is changed in these places for 0.5.0:
 | takes every index to be of version 1 | an index whose originals are compressed is of version 2 ([format.md](format.md)), `Header::version` |
 
 What is new: `store::AttachmentReader`, an attachment as a file that is
-read and sought in, which holds the index or a reference to one.
+read and sought in, which holds the index or a reference to one; and
+`store::compress`, the compaction of `aildb compact --compress`.
 
 One that was written for 0.3.2 is changed in these places for 0.4.0
 too:
