@@ -94,7 +94,12 @@ was chosen on 2026-12-06 and waits for review.
   SHA-256 of its last root, since a copy into the same file keeps its
   number, and the sequence of a root says little. An append compares
   the same, but for the length, before its root and after, and a run
-  gives its compaction the index it published. Rejected: an exchange of two
+  gives its compaction the index it published. The root is read and
+  summed each time: 40,000 small files with `fake:8`, which are about
+  40 publications, took 1.66 to 2.22 s where they took 1.45 to 1.71,
+  and one changed file of them 0.24 to 0.27 s where it took 0.22 to
+  0.30, in five runs each by turns of the release profile on a 12th
+  Gen i7-12700H. Rejected: an exchange of two
   names, which Linux and macOS have and Windows has not, for the moment
   between the two. Waits for review.
 - **A lock that is dropped is given back, not only closed**
