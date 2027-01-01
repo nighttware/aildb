@@ -885,6 +885,12 @@ What is done, under the step of `TODO.md` it was an item of.
   (`docs/durability.md`, `docs/index.md`, `docs/usage.md`,
   `tests/cli_compact.rs`, `tests/index_repository_race.rs`,
   `tests/index_restore_race.rs`).
+- [x] A program that knows no lock loses no file to a run
+  (2027-01-01): a new index takes a name that is free or the place of
+  the file that was read, and a restore looks at its directories and
+  at the bytes of each file it placed (`docs/durability.md`,
+  `docs/usage.md`, `tests/index_repository_race.rs`,
+  `tests/index_restore_race.rs`, `tests/store_writer.rs`).
 - [x] The files of a repository are those of its last commit, byte for
   byte, and are read again by readers that are new (2027-01-01;
   `docs/index.md`, `tests/cli_repository.rs`,
