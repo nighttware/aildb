@@ -1030,3 +1030,9 @@ What is done, under the step of `TODO.md` it was an item of.
   is given twice is refused; a multiplier of any size reads every
   record; and what the table of a segment says is beside what the rule
   begins with (`benches/`, `tests/bench_runs.rs`).
+- [x] The figures of `docs/performance.md` on the machine that is no
+  virtual one are those of 0.5.0, with ten million records beside the
+  other sizes (2027-01-01): `make bench` of each size, of `l2` and
+  `dot`, of 4, 64 and 256 segments and with the files on a disk, and
+  `make originals`, at the revision `b68dc99`
+  ([bench-0.5.0.md](../.agents/knowledge/testing/bench-0.5.0.md)).
