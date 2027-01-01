@@ -212,3 +212,30 @@ fn the_same_length_and_sum_are_not_the_same_bytes() {
     assert_eq!(blocks(&path), 2);
     has(&path, &all);
 }
+
+/// The members of a header are anyone's to set.
+#[test]
+fn a_header_that_no_reader_takes_writes_over_nothing() {
+    use aildb::store::writer::lock;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("i");
+    made(&path, &[("a", b"a")]);
+    let before = std::fs::read(&path).unwrap();
+    let good = Header::new(3, Measure::Dot).unwrap();
+    for header in [
+        Header { version: 0, ..good },
+        Header { version: 3, ..good },
+        Header {
+            dimension: 0,
+            ..good
+        },
+    ] {
+        let one = Writer::create(&path, header).err().unwrap();
+        let other = Writer::create_held(&path, header, lock(&path).unwrap());
+        for e in [one, other.err().unwrap()] {
+            assert!(matches!(e, aildb::error::Error::Invalid(_)), "{e}");
+        }
+    }
+    assert!(std::fs::read(&path).unwrap() == before);
+    assert_eq!(common::temporary(dir.path()), Vec::<String>::new());
+}

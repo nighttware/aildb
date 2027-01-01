@@ -409,9 +409,12 @@ impl Writer {
     /// `lock`, to write files of its own beside the index before the
     /// header was known.
     pub fn create_held(path: &Path, header: Header, mut lock: Lock) -> Result<Writer> {
+        // its members are anyone's to set: what no reader takes is not
+        // written in the place of an index
+        let bytes = header.encode();
+        Header::decode(&bytes)?;
         let (target, name, file) = exclusive(path, OpenOptions::new().read(true).write(true))?;
         lock.say(Some((&name, &file)));
-        let bytes = header.encode();
         // dropped, it takes the file away
         let mut writer = Writer {
             path: path.to_path_buf(),
