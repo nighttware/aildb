@@ -1,7 +1,7 @@
 ---
 title: The index of a directory
 last-verified: 2027-01-01
-sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs, tests/index_repository_race.rs, tests/index_restore_race.rs
+sources: docs/index.md, src/index/, examples/pdfs.rs, tests/cli_index.rs, tests/kill_index.rs, tests/index_stop.rs, tests/index_pdf.rs, tests/index_rewritten.rs, tests/index_parts.rs, tests/index_upgrade.rs, tests/index_original.rs, tests/index_original_ended.rs, src/cli/original.rs, tests/cli_original.rs, tests/cli_restore.rs, tests/cli_repository.rs, tests/index_repository_race.rs, tests/index_restore_race.rs, tests/index_repository_readers.rs
 status: current
 ---
 
@@ -1088,8 +1088,11 @@ refused by the command itself.
   `--no-local`, as with `file://`, it has 3 objects and 29 kB, in
   0.01 s.
 - **The section `repository` has the version of aildb**
-  (2027-01-01), by which a run on the same commit knows without
-  reading a file that no reader of a format is another. Its commit is
+  (2027-01-01), and a run on the same commit compares the readers
+  that the list of files names with its own too, since a version may
+  be built without the decoders of video. So it knows without reading
+  a file that no reader of a format is another. It has the number of
+  the names that are no file, which nothing else keeps. Its commit is
   empty in every root but the last of a run: a run that is ended has
   published a part of the files, and the next one would take it for
   the whole. Waits for review.

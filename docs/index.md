@@ -582,19 +582,22 @@ that gave a record, as every index does, so
 The index says what it is of, in the section `repository` of its root:
 
 ```
-{"url":"https://github.com/nighttware/aildb","commit":"2b05e97...","aildb":"0.5.0"}
+{"url":"https://github.com/nighttware/aildb","commit":"2b05e97...","aildb":"0.5.0","no_files":2}
 ```
 
-the address, the commit and the version of aildb that wrote it. The
+the address, the commit, the version of aildb that wrote it and how
+many names of the commit are no file that is indexed, as a link. The
 address is kept and printed without what opens it: of one of HTTP the
 name and the password, either of which may be a token, and the
 password of any other. A path is kept from the root. The commit is
 empty until every file of it is in the index.
 
 The command again refreshes the index. Git is asked for the last
-commit, and where the index is of it, by this version of aildb and
-with the configuration that is asked for, nothing is fetched and
-nothing is written. Otherwise the commit is fetched whole, and the
+commit, and where the index is of it, by this version of aildb with
+the same readers and with the configuration that is asked for, and no
+file waits to be read again, nothing is fetched and nothing is
+written. The line then says what that of the run before it said of the
+files, `passed_over` too. Otherwise the commit is fetched whole, and the
 files that the index has with the same bytes are not embedded again,
 as in a directory. A file that is there and is the index of another
 repository, or of none, ends the command with 2 and stays as it was.

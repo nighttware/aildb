@@ -459,3 +459,31 @@ fn a_directory_around_the_index_of_a_repository() {
     line(&run(at, &["restore", "here", "-o", "out"]));
     assert!(at.join("out/src/one.rs").exists() && !at.join("out/local.txt").exists());
 }
+
+/// A run that fetches nothing counts what has no record as the run that
+/// read it did: a file without text, and a link, which no list has.
+#[test]
+fn what_is_passed_over_is_said_by_every_run() {
+    let top = tempfile::tempdir().unwrap();
+    let at = top.path();
+    let dir = repository(at);
+    std::fs::write(dir.join("blank.txt"), "").unwrap();
+    git(&dir, &["add", "blank.txt"]);
+    // and a link, where the system makes one
+    let link = cfg!(unix);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("read.md", dir.join("link.md")).unwrap();
+        git(&dir, &["add", "link.md"]);
+    }
+    git(&dir, &["commit", "-qm", "blank"]);
+    let args = ["index", "-r", "books", "-m", "fake:8"];
+    let first = line(&run(at, &args));
+    assert_eq!(first["passed_over"], 1 + u64::from(link));
+    let before = std::fs::read(at.join("books.aildb")).unwrap();
+    let second = line(&run(at, &args));
+    assert_eq!(std::fs::read(at.join("books.aildb")).unwrap(), before);
+    for key in ["passed_over", "files", "records", "originals", "skipped"] {
+        assert_eq!(second[key], first[key], "{key}");
+    }
+}

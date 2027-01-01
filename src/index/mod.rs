@@ -36,7 +36,7 @@ use crate::store::{Index, NewSegment, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
 use extract::{FileExtractor, Modality, Place};
-use repository::{Fetched, Origin, REPOSITORY, of_repository, origin};
+use repository::{Fetched, Origin, REPOSITORY, no_files, of_repository, origin};
 use state::{CONFIG, Config, Filed, MANIFEST, Manifest, RULES, Rules};
 
 /// The chunks that are embedded and written before the index is
@@ -106,6 +106,25 @@ pub struct Options {
 /// that ended at a cut.
 fn older_visual() -> Option<u64> {
     (1..audio::VISUAL_VERSION).find(|number| crate::hook::fails(&format!("visual-{number}")))
+}
+
+/// Whether this executable reads the pictures of a video. A test says
+/// that it does not, to make the index that such an executable leaves.
+fn decodes() -> bool {
+    cfg!(feature = "video") && !crate::hook::fails("no-video")
+}
+
+/// The readers of this executable, each with its number.
+fn readers() -> BTreeMap<String, u64> {
+    let mut readers = extract::versions();
+    if !decodes() {
+        readers.remove(audio::VISUAL);
+    } else if let Some(number) = older_visual() {
+        // a test says that it reads the pictures as an older reader
+        // did, to make the index of an older executable
+        readers.insert(audio::VISUAL.to_string(), number);
+    }
+    readers
 }
 
 /// What a run did.
@@ -1290,11 +1309,22 @@ pub struct Loaded<'a> {
 }
 
 /// What a run says of the index `path` if it is as its files are, or
-/// nothing if `options` ask for another configuration than it has.
+/// nothing if `options` ask for another configuration than it has, if
+/// this executable has other readers than the one that wrote it, as
+/// one of the same version built otherwise has, or if a file waits to
+/// be read again.
 fn as_it_is(path: &Path, options: &Options) -> Result<Option<Summary>> {
     let index = Index::open(path)?;
     let (config, _) = of_files(&index)?;
-    if configure(Some(&config), options)? != config {
+    let rules = match index.root().sections.get(MANIFEST) {
+        Some(m) => Rules::decode(m)?,
+        None => Rules::default(),
+    };
+    if configure(Some(&config), options)? != config
+        || rules.number != RULES
+        || rules.readers != readers()
+        || !rules.stale.is_empty()
+    {
         return Ok(None);
     }
     standing(&index, path).map(Some)
@@ -1311,6 +1341,10 @@ fn standing(index: &Index, path: &Path) -> Result<Summary> {
         files: manifest.files.len() as u64,
         records: index.root().live(),
         unchanged: manifest.files.len() as u64,
+        // as a run counts them: the files without a record, and the
+        // names of the commit that are no file
+        passed_over: manifest.files.values().filter(|f| f.chunks == 0).count() as u64
+            + no_files(&index.root().sections)?,
         git: true,
         bytes: length(path),
         originals: index.attachments().len() as u64,
@@ -1410,7 +1444,7 @@ fn run_at(
     let config = configure(old.as_ref().map(|(c, _, _)| c), options)?;
     let mut summary = Summary::default();
     // the root says the commit once every file of it is in the index
-    let said = |done: bool| {
+    let said = |done: bool, no_files: u64| {
         fetched.map(|f| {
             let o = f.origin;
             let commit = if done {
@@ -1422,7 +1456,7 @@ fn run_at(
                 commit,
                 ..o.clone()
             }
-            .encode()
+            .encode(no_files)
         })
     };
     let (held, mut manifest, mut rules) = match &old {
@@ -1535,7 +1569,7 @@ fn run_at(
     // heard them with another model of speech, or with none: those
     // of them that are a recording by their bytes too
     let mut hear_again: BTreeSet<String> = BTreeSet::new();
-    let mut readers = extract::versions();
+    let readers = readers();
     let heard = old
         .as_ref()
         .map_or("", |(c, _, _)| c.speech_sha256.as_str());
@@ -1549,18 +1583,7 @@ fn run_at(
             .cloned()
             .collect();
     }
-    // the pictures of a video are read by an executable that
-    // decodes them. A test says that this one does not, to make
-    // the index that such an executable leaves
-    let decodes = cfg!(feature = "video") && !crate::hook::fails("no-video");
-    if !decodes {
-        readers.remove(audio::VISUAL);
-    }
-    // and a test says that it reads them as an older reader of the
-    // pictures did, to make the index of an older executable
-    if decodes && let Some(number) = older_visual() {
-        readers.insert(audio::VISUAL.to_string(), number);
-    }
+    let decodes = decodes();
     // an index with a model of images that was written by an
     // executable that decodes none has the scenes of no video: the
     // files that are named as one are read for them, and those of
@@ -1583,14 +1606,13 @@ fn run_at(
     // it had: the first batch of the run publishes it so, for every
     // file, also those whose turn has not come
     let upgraded = touched;
-    touched |= old.is_some() && had_origin != said(true);
-
     let listed = match fetched {
         Some(_) => tree::tracked(dir)?,
         None => tree::list(dir)?,
     };
     summary.git = listed.git;
     summary.passed_over = listed.passed_over;
+    touched |= old.is_some() && had_origin != said(true, listed.passed_over);
     // a file that the index has and the listing has not went away
     // only if the place where it was can be looked at, also when the
     // index is made anew
@@ -2093,7 +2115,7 @@ fn run_at(
             writer
                 .sections()
                 .insert(MANIFEST.to_string(), manifest.encode_with(&rules));
-            if let Some(origin) = said(false) {
+            if let Some(origin) = said(false, listed.passed_over) {
                 writer.sections().insert(REPOSITORY.to_string(), origin);
             }
             writer.publish()?;
@@ -2541,7 +2563,7 @@ fn run_at(
         writer
             .sections()
             .insert(MANIFEST.to_string(), manifest.encode_with(&rules));
-        if let Some(origin) = said(end == todo.len()) {
+        if let Some(origin) = said(end == todo.len(), listed.passed_over) {
             writer.sections().insert(REPOSITORY.to_string(), origin);
         }
         writer.publish()?;

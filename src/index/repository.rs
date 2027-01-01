@@ -32,11 +32,35 @@ pub struct Origin {
 }
 
 impl Origin {
-    pub(super) fn encode(&self) -> Vec<u8> {
-        json!({"url": self.url, "commit": self.commit, "aildb": self.aildb})
-            .to_string()
-            .into_bytes()
+    /// The section, with how many names of the commit are no file that
+    /// is indexed: no list of the index has them, and a run that
+    /// fetches nothing says their number too.
+    pub(super) fn encode(&self, no_files: u64) -> Vec<u8> {
+        json!({
+            "url": self.url,
+            "commit": self.commit,
+            "aildb": self.aildb,
+            "no_files": no_files,
+        })
+        .to_string()
+        .into_bytes()
     }
+}
+
+/// How many names of its commit the sections of an index say are no
+/// file; 0 for the index of a directory.
+pub(super) fn no_files(sections: &BTreeMap<String, Vec<u8>>) -> Result<u64> {
+    let Some(bytes) = sections.get(REPOSITORY) else {
+        return Ok(0);
+    };
+    serde_json::from_slice::<Json>(bytes)
+        .ok()
+        .and_then(|v| v.get("no_files")?.as_u64())
+        .ok_or_else(not_valid)
+}
+
+fn not_valid() -> Error {
+    Error::invalid("the section of the repository of the index is not valid")
 }
 
 /// The repository that the sections of an index say it is of; nothing
@@ -54,9 +78,7 @@ pub fn origin(sections: &BTreeMap<String, Vec<u8>>) -> Result<Option<Origin>> {
             aildb: text("aildb")?,
         })
     };
-    read()
-        .map(Some)
-        .ok_or_else(|| Error::invalid("the section of the repository of the index is not valid"))
+    read().map(Some).ok_or_else(not_valid)
 }
 
 /// Whether the index at `file` is of a repository: it is refreshed
