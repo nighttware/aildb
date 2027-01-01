@@ -27,7 +27,8 @@ fn made(path: &Path, header: Header, all: &[(&str, &[u8])]) {
 }
 
 fn headers() -> Vec<Header> {
-    vec![Header::new(3, Measure::Dot).unwrap()]
+    let one = Header::new(3, Measure::Dot).unwrap();
+    vec![one, one.compressed()]
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! by one writer at a time, written again by a compaction.
 
 pub mod compact;
+mod compressed;
 pub mod found;
 pub mod identity;
 pub mod payload;

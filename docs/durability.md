@@ -92,7 +92,10 @@ left. Each can be removed when no writer runs.
 A writer of a new file keeps beside it, while it writes, what it
 would otherwise hold in memory for each record: for a segment with
 groups two numbers for each record, in two files, and for `build` what
-it read of the records ([usage.md](usage.md#build)), in four. Their
+it read of the records ([usage.md](usage.md#build)), in four. And a writer
+of a file of version 2, new or appended to, keeps there the frames of
+an attachment of more than 1 MiB until it knows how long they are,
+which the header of their block says before them. Their
 names are as that of the new file. They are made after the lock is taken, they
 are mapped, they are no part of the index and they are not synced. The
 system removes them when the writer ends, also when it is killed: on
