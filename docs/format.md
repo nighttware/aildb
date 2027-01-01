@@ -188,7 +188,8 @@ The spread says how far apart the records of a group lie: it is the
 mean of the squares of those distances, over every record of the
 group, a finite number of 0 or more. `check` computes it again from
 the vectors and accepts one that differs from its own by at most a
-thousandth of it. A search by a share with the measure `l2` reads it
+thousandth of it. A search by a share reads it with the measure `l2`,
+and with `dot` for a share below 0.99
 ([What a search may leave out](#what-a-search-may-leave-out)); the
 part has had it since 2026-12-09, and a file with groups that was
 written before is not valid.
@@ -450,6 +451,11 @@ record is scored from its vector as [Scores](#scores) says, and the
 result is taken from those. With fewer than `k` records every one is
 scored.
 
+Where groups are read after others, the `k`-th record found in those
+before is scored already, and how far it is bounds the rest too, if
+that is less than the `k`-th of the mosts. With `l2` it is its
+distance, as the least and the most are, and not the square of it.
+
 ### What a search may leave out
 
 In a segment that has groups a search need not read every group.
@@ -474,39 +480,59 @@ records.
 **A search with a share** (`--recall SHARE`) reads first, of each
 segment with groups, the fewest groups for which the table of the
 segment has at least that share, every group if no entry has it, in
-the same order; and, while those hold fewer than `k` records, the
-next groups in the order of their means. Then it reads on where the
-query asks for it, by where the records of a group are expected and
-by a scale of how much they differ in it.
+the same order. They are never fewer than 6, or than an eighth of the
+groups of the segment, rounded down, where that is less; and with
+`dot` and a share below 0.99 no more than 64. While those hold fewer
+than `k` records, the next groups in the order of their means are
+read with them. Then it reads on where the query asks for it, by where
+the records of a group are expected and by a scale of how much they
+differ in it.
 
 For `cosine` and `dot` a record is expected at the product of the
 query and the mean of its group, and the scale is the length of the
-query times the radius. Each of the `k` nearest records found so far
-has a greater product than expected by a share of the scale of its
-own group; a group whose scale is 0 is not counted. With `s` for the
-greatest of those shares, and at most 1, a group that was not read is
-read if the product with its mean plus `s` times its scale is not
-below the product of the `k`-th record found.
+query times the radius. With `dot` and a share below 0.99 the scale
+has, in place of the radius, the root of the product of the radius and
+of the root of the spread of the group: where the lengths of the
+records differ, the radius is that of the longest alone. For `l2` the mean alone does not say where the
+records are: the squared distance of the query and a record is that of
+the query and the mean, plus the squared distance of the record and
+the mean, less twice the product of what the query and the record are
+away from the mean. A group whose records lie far apart has a mean
+that is nearer to a query than its records are. So a record is
+expected at the squared distance of the query and the mean plus the
+spread of the group, which the groups part says ([Groups](#groups));
+and the scale is twice the root of the squared distance of the mean
+times the spread.
 
-For `l2` the mean alone does not say where the records are: the
-squared distance of the query and a record is that of the query and
-the mean, plus the squared distance of the record and the mean, less
-twice the product of what the query and the record are away from the
-mean. A group whose records lie far apart has a mean that is nearer
-to a query than its records are. So a record is expected at the
-squared distance of the query and the mean plus the spread of the
-group, which the groups part says ([Groups](#groups)); and the scale
-is twice the root of the squared distance of the mean times the
-spread. Each of the `k`
-nearest records found so far is nearer than expected by a share of
-the scale of its own group, and `s` is the greatest of those shares,
-at most 1. The groups that were not read, of every segment together,
-are put in the order of what is expected of each less `s` times its
-scale, and are read in
-steps of 8 groups, 16, 32 and so on: before each step the `k`-th
-record found so far is taken, a group of the step is read if its
-value is not above the squared distance of that record, and the
-search ends at a step of which no group is read.
+Each of the `k` nearest records found so far is nearer than expected,
+which with a product is that the product is greater, by a share of the
+scale of its own group; a group whose scale is 0 is not counted. Let
+`s` be the greatest of those shares, and never less than the root of
+`ln(n) / d`, for the `n` records of all the segments, removed ones
+too, and their dimension `d`: about what the nearest of the records of
+a group would have if they lay about its mean in every direction
+alike. It is taken `1.1 + 3.75 * (SHARE - 0.95)` times as great, never
+less than it was and at most 1: 1.1 times for the share 0.95 and 1.25
+times for 0.99, and with `dot` never less than 1.25 times.
+
+A group that was not read may hold one of the nearest if a record that
+is nearer than expected by `s` times its scale is not farther than the
+`k`-th record found. Of those groups, of every segment together, the
+ones for which such a record is nearest are read, in steps; before
+each step `s` and the `k`-th record are taken again from all that was
+read.
+
+The first step has 64 groups, and each step after it twice as many as
+the one before. Where the segments have together more groups than the
+square root of all their records, removed ones too and 65536 at most,
+which is the number that one segment of them is given, the first step
+has as many times more.
+
+The search ends when no group may hold one of the nearest. For a share
+below 0.99 it also ends after a step that changed none of the `k`
+nearest, and for 0.99 or more with `l2` after two such steps in a row.
+A step does not count for that while fewer than `k` records are found,
+nor if none of its records passes the filters.
 
 With fewer than `k` records found every group is read. A query that
 is like the records of a group reads few groups more; a query that

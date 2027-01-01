@@ -144,8 +144,10 @@ enum Command {
         /// that has groups; the result may miss records
         #[arg(short, long, value_name = "N", conflicts_with = "recall")]
         probes: Option<usize>,
-        /// Score as many groups as found this share of the nearest
-        /// records when the index was built, 0 to 1
+        /// Ask for this share of the nearest records, above 0 and at
+        /// most 1: groups are scored until no other seems to hold one.
+        /// The result may miss records, also with 1; without this and
+        /// --probes it misses none
         #[arg(short, long, value_name = "SHARE")]
         recall: Option<f32>,
         /// Score every record from its vector, also in a segment that
