@@ -618,8 +618,16 @@ file, at any place of the largest file:
 - The sources of this repository are stored in a third of their bytes,
   the files of `/usr/share/doc` in a fourth, and in a fifth once equal
   ones are one block. Photographs are stored as they are.
-- A search reads no original, and a test counts that it decodes none
-  (`tests/index_compressed.rs`).
+- A search decodes no original, which a test counts
+  (`tests/index_compressed.rs`). One of an index as it is, with
+  `--stale` or of the file of an index, reads nothing of them but the
+  headers of their blocks, as every opening of an index does.
+- One of a directory refreshes its index first, and that run looks at
+  the block and at the table of frames of every original, which is
+  beside the header. At revision `87c1c8c`, on the same day and
+  machine, `make originals` took 1.007 ms to look at the 6,000 of
+  `/usr/share/doc` in version 2, and 0.607 in version 1, where opening
+  the index took 2.049 and 3.294.
 - What costs more is the writing, `check` and the reading of an
   original.
 - A compaction writes the new file beside the old one, in either
