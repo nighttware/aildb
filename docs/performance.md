@@ -28,10 +28,16 @@ milliseconds.
   is taken, and the file was just written, so its pages are in the
   memory of the system. A cold search, of a file whose pages are
   not, is in the table of the command alone.
-- The records are scored on every processor of the machine.
+- The records are scored on every processor of the machine, or on as
+  many threads as `RAYON_NUM_THREADS` says; both numbers are printed.
+- The searches of an index are timed in one order and then in the
+  other, `PASSES` (2) times together, so that none has always the
+  warmer memory.
 - **found** is, for a search that may miss records, the share of the
   ten nearest that it gave, for the queries near a centre and for
-  those anywhere. A search without `recall` gives all of them.
+  those anywhere. A search without `recall` has to give all of them, in their order, or
+  the run ends with an error. The nearest are found before a time is
+  taken, from the vectors and not by the integers.
 - **scored** is the share of the records that passed the filters
   whose vectors of binary32 were read: 1 without the integers of 8
   bits, and little with them, where the integers decide which
@@ -140,6 +146,17 @@ search of this commit.
 | int8, groups, 16 segments | recall 0.95 | after | 35.59 | 92.30 | 1.000 near, 0.515 anywhere | 0.0715 |
 
 ### The command, the threads, the measures and the segments
+
+**Since 2027-01-01** a number of threads has two rows: `1 thread` is
+the search that starts them, as `aildb search -t 1` does and as every
+table here has it, and `1 thread kept` is of threads that are there for
+all the queries, which is what says how a search grows with them. The
+command is waited for and no longer asked every 2 ms whether it has
+ended, and its memory is of a run of its own. The tables here are from
+before. With an index of 2,000 records of 768 dimensions the median of
+`search, exact` was 4.45 and 4.35 ms asked and 4.04 and 3.91 ms waited
+for, in two runs by turns; with 100,000 it was 6.06 and 5.82 and then
+6.12 and 6.20, which is no difference.
 
 Since 2026-12-07 `make bench` has rows that it had not: the exact
 search on 1, 2, 4 and 8 threads; the records of `language=l3` as an

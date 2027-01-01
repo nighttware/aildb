@@ -7,6 +7,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use aildb::format::{MAX_DIMENSION, MAX_SEGMENTS, Measure};
+use aildb::search::MAX_LIMIT;
+
 /// Numbers that are the same on every run and every machine.
 pub struct Lcg(pub u64);
 
@@ -47,21 +50,27 @@ pub fn value<T: std::str::FromStr>(
     }
 }
 
-/// As `value`, several with commas between them.
-pub fn values<T: std::str::FromStr>(
+/// As `value`, several with commas between them, none of them twice: two
+/// rows of one name could not be told apart. An empty text is none.
+pub fn values<T: std::str::FromStr + PartialEq>(
     name: &str,
     given: Option<String>,
     default: &str,
 ) -> Result<Vec<T>, String> {
-    given
-        .unwrap_or_else(|| default.to_string())
-        .split(',')
-        .filter(|x| !x.trim().is_empty())
-        .map(|x| {
-            let wrong = format!("{name}={x}: not a value of {name}");
-            x.trim().parse().map_err(|_| wrong)
-        })
-        .collect()
+    let text = given.unwrap_or_else(|| default.to_string());
+    let mut all: Vec<T> = Vec::new();
+    if text.trim().is_empty() {
+        return Ok(all);
+    }
+    for x in text.split(',') {
+        let wrong = |_| format!("{name}={text}: {x:?} is not a value of {name}");
+        let one: T = x.trim().parse().map_err(wrong)?;
+        if all.contains(&one) {
+            return Err(format!("{name}={text}: {x:?} is given twice"));
+        }
+        all.push(one);
+    }
+    Ok(all)
 }
 
 /// The variable `name` of the environment.
@@ -90,17 +99,101 @@ pub fn need(fits: bool, name: &str, is: &str) -> Result<(), String> {
     }
 }
 
-/// What `benches/recall.rs` is asked for.
+/// What the records, the queries and the indexes of a bench are.
 #[derive(Debug, PartialEq)]
-pub struct Settings {
+pub struct Shape {
     pub n: usize,
     pub d: usize,
     pub centres: usize,
     pub asked: usize,
-    pub seed: u64,
-    pub limit: usize,
     pub segments: usize,
     pub passes: usize,
+    pub measure: Measure,
+}
+
+impl Shape {
+    /// The shape that `get` gives by the names, or what is wrong with a
+    /// part of it, said before a record is generated.
+    pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Shape, String> {
+        let number = |name: &str, default: usize| value(name, get(name), default);
+        let n = number("N", 100_000)?;
+        need(n >= 1, "N", "1 or more records")?;
+        let d = number("D", 768)?;
+        let most = MAX_DIMENSION as usize;
+        need(
+            (1..=most).contains(&d),
+            "D",
+            &format!("1 to {most} dimensions"),
+        )?;
+        let centres = number("CENTRES", 256)?;
+        need(centres >= 1, "CENTRES", "1 or more")?;
+        let asked = number("QUERIES", 200)?;
+        need(asked >= 2, "QUERIES", "2 or more, one of each class")?;
+        let segments = number("SEGMENTS", 16.min(n))?;
+        let most = n.min(MAX_SEGMENTS as usize);
+        need(
+            (1..=most).contains(&segments),
+            "SEGMENTS",
+            &format!("1 to {most}, the records there are and what a file has at most"),
+        )?;
+        let passes = number("PASSES", 2)?;
+        need(passes >= 1, "PASSES", "1 or more")?;
+        let measure = get("MEASURE").unwrap_or_else(|| "cosine".to_string());
+        let measure =
+            Measure::from_name(&measure).ok_or("MEASURE is cosine, l2 or dot".to_string())?;
+        Ok(Shape {
+            n,
+            d,
+            centres,
+            asked,
+            segments,
+            passes,
+            measure,
+        })
+    }
+}
+
+/// How many of the records `wanted` are in `got`, which a search found.
+/// One that is `exact` has every one of them, in their order, and no
+/// other: what differs is an error.
+pub fn held_to<T: PartialEq + std::fmt::Debug>(
+    wanted: &[T],
+    got: &[T],
+    exact: bool,
+) -> Result<usize, String> {
+    if exact && wanted != got {
+        return Err(format!(
+            "an exact search found {got:?} where the records are {wanted:?}"
+        ));
+    }
+    Ok(wanted.iter().filter(|w| got.contains(w)).count())
+}
+
+/// The searches of a pass in the order they are timed in: as they are
+/// given, and in the next pass from the last to the first, so that none
+/// has always the warmer memory.
+pub fn order(count: usize, pass: usize) -> Vec<usize> {
+    match pass % 2 {
+        0 => (0..count).collect(),
+        _ => (0..count).rev().collect(),
+    }
+}
+
+/// How many threads a search has, and how many processors there are.
+pub fn threads() -> String {
+    format!(
+        "{} threads on {} processors",
+        rayon::current_num_threads(),
+        std::thread::available_parallelism().map_or(1, |t| t.get())
+    )
+}
+
+/// What `benches/recall.rs` is asked for.
+#[derive(Debug, PartialEq)]
+pub struct Settings {
+    pub shape: Shape,
+    pub seed: u64,
+    pub limit: usize,
     pub recalls: Vec<f32>,
     pub probes: Vec<usize>,
     pub margins: Vec<f64>,
@@ -119,33 +212,22 @@ impl Settings {
         ) -> Result<T, String> {
             value(name, get(name), default)
         }
-        let n = of(&get, "N", 100_000)?;
-        need(n >= 1, "N", "1 or more records")?;
         let s = Settings {
-            n,
-            d: of(&get, "D", 768)?,
-            centres: of(&get, "CENTRES", 256)?,
-            asked: of(&get, "QUERIES", 200)?,
+            shape: Shape::read(&get)?,
             seed: of(&get, "SEED", 0)?,
             limit: of(&get, "K", 10)?,
-            segments: of(&get, "SEGMENTS", 16.min(n))?,
-            passes: of(&get, "PASSES", 2)?,
             recalls: values("RECALLS", get("RECALLS"), "0.95,0.90,0.97,0.99")?,
             probes: values("PROBES", get("PROBES"), "")?,
             margins: values("MARGINS", get("MARGINS"), "1,1.1,1.25,1.5,2")?,
             more: values("MORE", get("MORE"), "1,2,4")?,
             norms: of(&get, "NORMS", 1.0)?,
         };
-        need((1..=65536).contains(&s.d), "D", "1 to 65536 dimensions")?;
-        need(s.centres >= 1, "CENTRES", "1 or more")?;
-        need(s.asked >= 2, "QUERIES", "2 or more, one of each class")?;
-        need((1..=65536).contains(&s.limit), "K", "1 to 65536 records")?;
+        let most = MAX_LIMIT;
         need(
-            (1..=n).contains(&s.segments),
-            "SEGMENTS",
-            "1 or more, and no more than N",
+            (1..=most).contains(&s.limit),
+            "K",
+            &format!("1 to {most} records"),
         )?;
-        need(s.passes >= 1, "PASSES", "1 or more")?;
         let share = |r: &f32| *r > 0.0 && *r <= 1.0;
         need(
             !s.recalls.is_empty() && s.recalls.iter().all(share),

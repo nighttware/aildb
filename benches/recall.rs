@@ -57,7 +57,10 @@ use aildb::search::{
     search_traced, width_of,
 };
 use aildb::store::{Index, NewSegment, Writer, compact};
-use common::{Kept, Lcg, Run, Settings, ended, env, generate, given, milliseconds};
+use common::{
+    Kept, Lcg, Run, Settings, Shape, ended, env, generate, given, held_to, milliseconds, order,
+    threads,
+};
 use rayon::prelude::*;
 
 /// The revision of the tree the bench is run in, and whether a file of
@@ -231,7 +234,7 @@ fn read(
 ) -> Vec<Read> {
     // the groups of the table, and where those have fewer records than
     // are asked for, the most promising of the others until they have
-    let by_table = |g: &Seen| g.place < take[g.segment] * more;
+    let by_table = |g: &Seen| g.place < take[g.segment].saturating_mul(more);
     let mut held: u64 = seen.iter().filter(|g| by_table(g)).map(|g| g.range.1).sum();
     let mut rest: Vec<usize> = (0..seen.len()).filter(|i| !by_table(&seen[*i])).collect();
     rest.sort_by(|a, b| seen[*a].expected.total_cmp(&seen[*b].expected));
@@ -386,22 +389,24 @@ fn percentile(sorted: &[f64], share: f64) -> f64 {
 
 fn main() {
     let Settings {
-        n,
-        d,
-        centres,
-        asked,
+        shape,
         seed,
         limit,
-        segments,
-        passes,
         recalls,
         probes,
         margins,
         more,
         norms,
     } = ended(Settings::read(given));
-    let measure = env("MEASURE", "cosine".to_string());
-    let measure = ended(Measure::from_name(&measure).ok_or("MEASURE is cosine, l2 or dot".into()));
+    let Shape {
+        n,
+        d,
+        centres,
+        asked,
+        segments,
+        passes,
+        measure,
+    } = shape;
     let scaled = match norms > 1.0 {
         true => format!("-lengths{norms}"),
         false => String::new(),
@@ -465,10 +470,9 @@ fn main() {
         })
         .collect();
     println!(
-        "{n} records of {d} dimensions about {centres} centres, measure {}, {asked} queries of the seed {seed}, the {limit} nearest, {} threads on {} processors",
+        "{n} records of {d} dimensions about {centres} centres, measure {}, {asked} queries of the seed {seed}, the {limit} nearest, {}",
         measure.name(),
-        rayon::current_num_threads(),
-        std::thread::available_parallelism().map_or(1, |t| t.get()),
+        threads(),
     );
 
     let mut said = format!(
@@ -548,13 +552,7 @@ fn main() {
         let mut shares = vec![Vec::new(); asks.len()];
         let mut sums = vec![(0u64, 0u64); asks.len()];
         for pass in 0..passes {
-            // the searches in their order, and then from the last to the
-            // first, so that none has always the warmer memory
-            let order: Vec<usize> = match pass % 2 {
-                0 => (0..asks.len()).collect(),
-                _ => (0..asks.len()).rev().collect(),
-            };
-            for (place, a) in order.into_iter().enumerate() {
+            for (place, a) in order(asks.len(), pass).into_iter().enumerate() {
                 let (recall, probes) = asks[a];
                 let text = said_of(asks[a]);
                 for q in queries.iter().take(8) {
@@ -565,14 +563,12 @@ fn main() {
                     let (got, passed, scored) = places(&ask(q, recall, probes));
                     let ms = started.elapsed().as_secs_f64() * 1000.0;
                     let wanted = exact[i].len();
-                    let found = exact[i].iter().filter(|p| got.contains(p)).count();
+                    let whole = asks[a] == (None, None);
+                    let found = held_to(&exact[i], &got, whole)
+                        .unwrap_or_else(|e| panic!("{name}, query {i}: {e}"));
                     let class = ["near", "anywhere"][i % 2];
                     csv += &format!(
                         "{seed},{i},{class},{text},{pass},{place},{ms:.4},{found},{wanted},{passed},{scored}\n"
-                    );
-                    assert!(
-                        asks[a] != (None, None) || found == wanted,
-                        "the exact search by the integers lacks a record: {name}, query {i}"
                     );
                     times[a].push(ms);
                     let share = found as f64 / wanted as f64;
@@ -613,6 +609,13 @@ fn main() {
             .iter()
             .map(|g| first_groups(measure, recalls[0], g))
             .collect();
+        // what the table of each segment says, before the least and the
+        // most that the rule gives it
+        let says: Vec<usize> = groups.iter().map(|g| g.probes_for(recalls[0])).collect();
+        let span = |all: &[usize]| {
+            let (least, most) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+            format!("{least} to {most}")
+        };
         let mut table = vec![vec![(Vec::new(), [0u64; 2]); margins.len()]; more.len()];
         let mut lost: Vec<Missed> = Vec::new();
         for (i, q) in queries.iter().enumerate() {
@@ -747,9 +750,9 @@ fn main() {
         let ended = lost.iter().filter(|m| matches!(m.why, Why::Ended));
         let none = lost.iter().filter(|m| matches!(m.why, Why::NoScale));
         missed += &format!(
-            "| {name} | {count} | {} to {} | {} | {} | {} | {} | {} |\n",
-            take.iter().min().unwrap(),
-            take.iter().max().unwrap(),
+            "| {name} | {count} | {} | {} | {width:.4} | {} | {} | {} | {} | {} |\n",
+            span(&says),
+            span(&take),
             lost.len(),
             ended.count(),
             none.count(),
@@ -766,7 +769,7 @@ fn main() {
         recalls[0]
     );
     tables += &format!(
-        "The records missed, recall {}: how many were in a group that was to be read when a step that changed nothing ended the search, and in one that no share reads; the place of their group; and of the others the share needed over the one measured. Each the median, the 90th percentile and the most:\n\n| index | groups | taken by the table | missed | ended before | no scale | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n{missed}",
+        "The records missed, recall {}: how many were in a group that was to be read when a step that changed nothing ended the search, and in one that no share reads; the place of their group; and of the others the share needed over the one measured. Each the median, the 90th percentile and the most:\n\n| index | groups | the table says | begins with | width | missed | ended before | no scale | place 50 | 90 | most | share 50 | 90 | most |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{missed}",
         recalls[0]
     );
     print!("{tables}");

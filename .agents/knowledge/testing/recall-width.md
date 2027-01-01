@@ -1057,3 +1057,8 @@ their directory is named `-lengthsS` in place of `-normsS`.
 Not done: the steps computed by the bench still take the numbers of the
 rule (the width, the first step, the end) from the engine. Those of
 `tests/search_groups.rs` are written there.
+
+The column `taken by the table` of the runs until `287d594` was what the
+rule begins with, the least of 6 groups and the most of `dot` included.
+It is `begins with` since, beside `the table says`, which is the table
+alone, and `width`, which is that of the engine.

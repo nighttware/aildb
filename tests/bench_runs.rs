@@ -6,7 +6,8 @@
 #[path = "../benches/common/mod.rs"]
 mod common;
 
-use common::{Kept, Lcg, Run, Settings, generate, value};
+use aildb::format::Measure;
+use common::{Kept, Lcg, Run, Settings, generate, held_to, order, value};
 
 #[test]
 fn a_run_keeps_the_results_of_the_others() {
@@ -54,15 +55,28 @@ fn a_setting_that_says_nothing_is_refused() {
         Settings::read(of)
     };
     let usual = read(&[]).unwrap();
-    assert_eq!((usual.n, usual.seed, usual.segments), (100_000, 0, 16));
+    let shape = &usual.shape;
+    assert_eq!((shape.n, usual.seed, shape.segments), (100_000, 0, 16));
+    assert_eq!(shape.measure, Measure::Cosine);
     assert_eq!(usual.recalls, [0.95, 0.90, 0.97, 0.99]);
     assert!(usual.probes.is_empty());
     // fewer records than segments are in a segment each
-    assert_eq!(read(&[("N", "3")]).unwrap().segments, 3);
+    assert_eq!(read(&[("N", "3")]).unwrap().shape.segments, 3);
     let asked = read(&[("SEED", "7"), ("PROBES", "1, 2"), ("NORMS", "4")]).unwrap();
     assert_eq!((asked.seed, asked.norms), (7, 4.0));
     assert_eq!(asked.probes, [1, 2]);
+    // the most that a file has, whatever the records are
+    let most = [("N", "100000"), ("SEGMENTS", "65536"), ("D", "65536")];
+    assert_eq!(read(&most).unwrap().shape.segments, 65536);
     for (name, text) in [
+        ("SEGMENTS", "65537"),
+        ("MEASURE", "L2"),
+        ("MEASURE", ""),
+        ("RECALLS", "0.95,,0.9"),
+        ("RECALLS", "0.95,"),
+        ("RECALLS", "0.95,0.950"),
+        ("PROBES", "2,1,2"),
+        ("PROBES", ","),
         ("SEED", "abc"),
         ("SEED", ""),
         ("N", "1e6"),
@@ -168,4 +182,18 @@ fn the_files_that_runs_share_are_made_once() {
     let files = Kept::new(&at, "d").unwrap();
     let (_, by) = files.file("old", |_| unreachable!());
     assert_eq!(by, "there before this run, made by: unknown");
+}
+
+/// An exact search that gives the same records in another order, or
+/// lacks one, is not taken for one that found them all.
+#[test]
+fn an_exact_search_is_held_to_the_order() {
+    let wanted = ["a", "b", "c"];
+    assert_eq!(held_to(&wanted, &wanted, true), Ok(3));
+    for got in [&["a", "c", "b"][..], &["a", "b"], &["a", "b", "d"], &[]] {
+        assert!(held_to(&wanted, got, true).is_err(), "{got:?}");
+    }
+    assert_eq!(held_to(&wanted, &["c", "a", "d"], false), Ok(2));
+    assert_eq!(order(3, 0), [0, 1, 2]);
+    assert_eq!(order(3, 1), [2, 1, 0]);
 }

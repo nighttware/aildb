@@ -976,3 +976,11 @@ What is done, under the step of `TODO.md` it was an item of.
   the searches are timed in both orders, and each line of the results
   has the records found and wanted (`benches/recall.rs`,
   `benches/common/mod.rs`, `tests/bench_runs.rs`).
+- [x] `make bench` and `make bench-recall` refuse and report alike
+  (2027-01-01): the shape of the records is read by one function, which
+  knows the most dimensions and segments of a file; an exact search is
+  held to the order; a number of threads is timed with and without the
+  start of them; the command is waited for and not asked; a share that
+  is given twice is refused; a multiplier of any size reads every
+  record; and what the table of a segment says is beside what the rule
+  begins with (`benches/`, `tests/bench_runs.rs`).

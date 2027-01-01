@@ -93,7 +93,6 @@ CENTRES ?= 256
 QUERIES ?= 200
 MEASURE ?= cosine
 RECALL ?= 0.95
-SEGMENTS ?= 16
 PASSAGES ?= 1000000
 TESTING = --features fake-embedder,failpoints
 
@@ -112,10 +111,10 @@ test-model:
 	AILDB_TEST_MODEL=$(abspath $(MODEL)) $(if $(PROJECTOR),AILDB_TEST_PROJECTOR=$(abspath $(PROJECTOR))) $(if $(SPEECH_MODEL),AILDB_TEST_SPEECH_MODEL=$(abspath $(SPEECH_MODEL)) AILDB_TEST_SPEECH=$(abspath $(SPEECH))) $(CARGO) test -- --ignored
 
 bench:
-	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) RECALL=$(RECALL) SEGMENTS=$(SEGMENTS) $(CARGO) bench --bench search
+	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) RECALL=$(RECALL) $(if $(SEGMENTS),SEGMENTS=$(SEGMENTS)) $(CARGO) bench --bench search
 
 bench-recall:
-	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) SEGMENTS=$(SEGMENTS) $(CARGO) bench --bench recall
+	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) $(if $(SEGMENTS),SEGMENTS=$(SEGMENTS)) $(CARGO) bench --bench recall
 
 eval:
 	tools/eval.sh $(MODEL) $(CORPORA)

@@ -4,16 +4,21 @@
 //! built three ways (plain, with integers of 8 bits, with those and
 //! groups), each is checked, and searches of it are timed warm: exact,
 //! on every thread and on 1, 2, 4 and 8, with `recall`, and with a
-//! filter. For the searches that may miss records the share of the
-//! ten nearest that they found is counted. The same records are then
+//! filter. A number of threads is timed twice: with those that each
+//! search starts, as `threads` of `Query` does, and with threads that
+//! are `kept` for all the queries. The ten nearest of each query are found
+//! before, from the vectors: an exact search has to find them in their
+//! order, and for one that may miss records the share that it found is
+//! counted. The searches are timed in one order and then in the other,
+//! `PASSES` (2) times together. The same records are then
 //! written as an index of `SEGMENTS` segments (16), each with integers
 //! and groups of its own, as many as a segment that is appended to the
 //! segments before it has, and searched; and the eighth of them that a
 //! filter by the language leaves, as an index of its own.
 //!
 //! A second table is of the executable itself, started for each line:
-//! a build, with the most anonymous memory the process was seen with
-//! (Linux says it), searches with the start of the process and its
+//! a build, and in a run of its own the most anonymous memory the
+//! process was seen with (Linux says it), searches with the start of the process and its
 //! output in their time, the same searches each after the file was
 //! taken out of the memory of the system (`dd` with `iflag=nocache`,
 //! where there is one), and the compaction of the index of several
@@ -30,13 +35,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use aildb::build::{Input, build};
-use aildb::format::Measure;
 use aildb::format::rows::Rows;
 use aildb::search::filter::Filter;
 use aildb::search::groups::{arrange, count_within};
 use aildb::search::{Query, search_counted};
 use aildb::store::{Index, NewSegment, Writer};
-use common::{Lcg, ended, env, milliseconds, need};
+use common::{Lcg, Shape, ended, env, given, held_to, milliseconds, need, order, threads};
 
 /// The names of the records of a result.
 fn names(index: &Index, query: &Query) -> (Vec<String>, u64, u64) {
@@ -68,58 +72,141 @@ struct Timed {
     scored: f64,
 }
 
+/// Where the threads of a search come from.
+#[derive(Clone, Copy)]
+enum Threads {
+    /// Those of the process, one for each processor if nothing says
+    /// another number.
+    Process,
+    /// As many as this, started once for all the queries.
+    Kept(usize),
+    /// As many as this, started by each search: `aildb search -t`.
+    Started(usize),
+}
+
+/// A search that is timed.
+struct Ask<'a> {
+    name: String,
+    filters: &'a [Filter],
+    recall: Option<f32>,
+    threads: Threads,
+}
+
+impl<'a> Ask<'a> {
+    fn of(name: &str, filters: &'a [Filter], recall: Option<f32>) -> Ask<'a> {
+        Ask {
+            name: name.to_string(),
+            filters,
+            recall,
+            threads: Threads::Process,
+        }
+    }
+}
+
+/// Each of `asks` timed with every query, in both orders by turns. What
+/// the searches are held to is found before a time is taken, from the
+/// vectors and not by the integers; one without `recall` has to find
+/// it whole and in its order.
 fn timed(
     index: &Index,
     queries: &[Vec<f32>],
-    filters: &[Filter],
-    recall: Option<f32>,
+    asks: &[Ask],
     integers: bool,
-    threads: usize,
-) -> Timed {
-    let query = |vector, filters, recall, integers| -> Query<'_> {
-        Query {
-            vector,
-            limit: 10,
-            filters,
-            threads,
-            integers,
-            probes: None,
-            recall,
+    passes: usize,
+) -> Vec<Timed> {
+    let wanted: Vec<Vec<Vec<String>>> = asks
+        .iter()
+        .map(|ask| {
+            let of = |q: &Vec<f32>| {
+                let exact = Query {
+                    vector: q,
+                    limit: 10,
+                    filters: ask.filters,
+                    threads: 0,
+                    integers: false,
+                    probes: None,
+                    recall: None,
+                };
+                names(index, &exact).0
+            };
+            queries.iter().map(of).collect()
+        })
+        .collect();
+    let mut times = vec![Vec::new(); asks.len()];
+    let mut found = vec![[0u64; 2]; asks.len()];
+    let mut sums = vec![(0u64, 0u64); asks.len()];
+    for pass in 0..passes {
+        for a in order(asks.len(), pass) {
+            let ask = &asks[a];
+            let query = |q| Query {
+                vector: q,
+                limit: 10,
+                filters: ask.filters,
+                threads: match ask.threads {
+                    Threads::Started(n) => n,
+                    Threads::Process | Threads::Kept(_) => 0,
+                },
+                integers,
+                probes: None,
+                recall: ask.recall,
+            };
+            let mut all = || {
+                // every page of the file is read once before a time is
+                // taken
+                for q in queries.iter().take(8) {
+                    names(index, &query(q));
+                }
+                for (i, q) in queries.iter().enumerate() {
+                    let started = Instant::now();
+                    let (got, passed, scored) = names(index, &query(q));
+                    times[a].push(started.elapsed().as_secs_f64() * 1000.0);
+                    let had = held_to(&wanted[a][i], &got, ask.recall.is_none())
+                        .unwrap_or_else(|e| panic!("{}, query {i}: {e}", ask.name));
+                    if pass == 0 {
+                        found[a][i % 2] += had as u64;
+                        sums[a] = (sums[a].0 + passed, sums[a].1 + scored);
+                    }
+                }
+            };
+            match ask.threads {
+                Threads::Kept(n) => rayon::ThreadPoolBuilder::new()
+                    .num_threads(n)
+                    .build()
+                    .unwrap()
+                    .install(all),
+                _ => all(),
+            }
         }
+    }
+    let share = |part: u64, of: u64, none: f64| match of {
+        0 => none,
+        of => part as f64 / of as f64,
     };
-    let mut times = Vec::with_capacity(queries.len());
-    let (mut found, mut wanted) = ([0u64; 2], [0u64; 2]);
-    let (mut scored, mut passed) = (0u64, 0u64);
-    // every page of the file is read once before a time is taken
-    for q in queries.iter().take(8) {
-        let _ = search_counted(index, &query(q, filters, recall, integers)).unwrap();
-    }
-    for (i, q) in queries.iter().enumerate() {
-        let started = Instant::now();
-        let (got, p, s) = names(index, &query(q, filters, recall, integers));
-        times.push(started.elapsed().as_secs_f64() * 1000.0);
-        passed += p;
-        scored += s;
-        if recall.is_some() {
-            // from the vectors, and not by the integers that are timed
-            let (exact, _, _) = names(index, &query(q, filters, None, false));
-            wanted[i % 2] += exact.len() as u64;
-            found[i % 2] += exact.iter().filter(|n| got.contains(n)).count() as u64;
-        }
-    }
-    let (p50, p99) = milliseconds(times);
-    Timed {
-        p50,
-        p99,
-        found: [0, 1].map(|k| match wanted[k] {
-            0 => 1.0,
-            w => found[k] as f64 / w as f64,
-        }),
-        scored: if passed == 0 {
-            0.0
-        } else {
-            scored as f64 / passed as f64
-        },
+    (0..asks.len())
+        .map(|a| {
+            let (p50, p99) = milliseconds(std::mem::take(&mut times[a]));
+            let of = |k: usize| wanted[a].iter().skip(k).step_by(2).map(|w| w.len() as u64);
+            Timed {
+                p50,
+                p99,
+                found: [0, 1].map(|k| share(found[a][k], of(k).sum(), 1.0)),
+                scored: share(sums[a].1, sums[a].0, 0.0),
+            }
+        })
+        .collect()
+}
+
+/// The rows of `asks`: `index` is the columns before them.
+fn print_rows(index: &str, asks: &[Ask], timed: &[Timed]) {
+    for (ask, t) in asks.iter().zip(timed) {
+        let found = match ask.recall {
+            Some(_) => format!("{:.3} near, {:.3} anywhere", t.found[0], t.found[1]),
+            None => "all".to_string(),
+        };
+        println!(
+            "| {index} | {} | {:.2} | {:.2} | {found} | {:.4} |",
+            ask.name, t.p50, t.p99, t.scored
+        );
     }
 }
 
@@ -133,15 +220,27 @@ fn anonymous(pid: u32) -> Option<u64> {
     Some(kib * 1024)
 }
 
-/// `aildb` run with `args` to its end: its seconds, and the most
-/// anonymous memory it was seen with, asked every 2 milliseconds.
-fn command(args: &[&std::ffi::OsStr]) -> (f64, Option<u64>) {
+fn command(args: &[&std::ffi::OsStr]) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_aildb"));
+    command.args(args).stdout(std::process::Stdio::null());
+    command
+}
+
+/// The seconds that `aildb` with `args` takes to its end, which is
+/// waited for and not asked for.
+fn seconds(args: &[&std::ffi::OsStr]) -> f64 {
     let started = Instant::now();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_aildb"))
-        .args(args)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let status = command(args).status().unwrap();
+    let seconds = started.elapsed().as_secs_f64();
+    assert!(status.success(), "aildb {args:?}");
+    seconds
+}
+
+/// The most anonymous memory that a run of `aildb` with `args` was seen
+/// with, asked every 2 milliseconds: a run of its own, whose time is
+/// not taken.
+fn memory(args: &[&std::ffi::OsStr]) -> Option<u64> {
+    let mut child = command(args).spawn().unwrap();
     let mut most = None;
     let status = loop {
         if let Some(now) = anonymous(child.id()) {
@@ -153,7 +252,7 @@ fn command(args: &[&std::ffi::OsStr]) -> (f64, Option<u64>) {
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
     assert!(status.success(), "aildb {args:?}");
-    (started.elapsed().as_secs_f64(), most)
+    most
 }
 
 /// The pages of `file` taken out of the memory of the system, so that
@@ -168,28 +267,20 @@ fn forget(file: &Path) -> bool {
 
 fn main() {
     // cargo gives a bench its own arguments, which are not read
-    let n: usize = env("N", 100_000);
-    let d: usize = env("D", 768);
-    let centres: usize = env("CENTRES", 256);
-    let asked: usize = env("QUERIES", 200);
+    let Shape {
+        n,
+        d,
+        centres,
+        asked,
+        segments,
+        passes,
+        measure,
+    } = ended(Shape::read(given));
     let recall: f32 = env("RECALL", 0.95);
-    let measure = Measure::from_name(&env("MEASURE", "cosine".to_string())).expect("MEASURE");
-    let segments: usize = env("SEGMENTS", 16.clamp(1, n.max(1)));
-    ended(need(
-        n >= 1 && d >= 1 && centres >= 1,
-        "N, D, CENTRES",
-        "1 or more each",
-    ));
-    ended(need(asked >= 2, "QUERIES", "2 or more"));
     ended(need(
         recall > 0.0 && recall <= 1.0,
         "RECALL",
         "above 0 and at most 1",
-    ));
-    ended(need(
-        (1..=n).contains(&segments),
-        "SEGMENTS",
-        "1 or more, and no more than N",
     ));
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Lcg(0x5eed);
@@ -239,9 +330,9 @@ fn main() {
         })
         .collect();
     println!(
-        "{n} records of {d} dimensions about {centres} centres, measure {}, {asked} queries, {} threads; generated in {:.1} s",
+        "{n} records of {d} dimensions about {centres} centres, measure {}, {asked} queries, {}; generated in {:.1} s",
         measure.name(),
-        std::thread::available_parallelism().map_or(1, |t| t.get()),
+        threads(),
         started.elapsed().as_secs_f64()
     );
     println!();
@@ -273,60 +364,38 @@ fn main() {
         let started = Instant::now();
         index.verify().unwrap();
         let check_s = started.elapsed().as_secs_f64();
-        let row = |search: &str, t: &Timed, with_found: bool| {
-            let found = match with_found {
-                true => format!("{:.3} near, {:.3} anywhere", t.found[0], t.found[1]),
-                false => "all".to_string(),
-            };
-            println!(
-                "| {name} | {build_s:.1} | {} | {check_s:.2} | {search} | {:.2} | {:.2} | {found} | {:.4} |",
-                built.bytes, t.p50, t.p99, t.scored
-            );
-        };
-        row(
-            "exact",
-            &timed(&index, &queries, &[], None, integers, 0),
-            false,
-        );
+        let language = [Filter::parse("language=l3").unwrap()];
+        let prefix = [Filter::parse("path^=dir5/").unwrap()];
+        let mut asks = vec![Ask::of("exact", &[], None)];
         if integers && !groups {
-            let all = std::thread::available_parallelism().map_or(1, |t| t.get());
-            for threads in [1, 2, 4, 8] {
-                if threads >= all {
+            for count in [1, 2, 4, 8] {
+                if count >= rayon::current_num_threads() {
                     break;
                 }
-                let text = match threads {
-                    1 => "exact, 1 thread".to_string(),
-                    n => format!("exact, {n} threads"),
+                let text = match count {
+                    1 => "1 thread".to_string(),
+                    n => format!("{n} threads"),
                 };
-                row(
-                    &text,
-                    &timed(&index, &queries, &[], None, integers, threads),
-                    false,
-                );
+                let mut of = |name: String, threads| {
+                    asks.push(Ask {
+                        threads,
+                        ..Ask::of(&name, &[], None)
+                    })
+                };
+                of(format!("exact, {text}"), Threads::Started(count));
+                of(format!("exact, {text} kept"), Threads::Kept(count));
             }
         }
         if groups {
-            let text = format!("recall {recall}");
-            row(
-                &text,
-                &timed(&index, &queries, &[], Some(recall), integers, 0),
-                true,
-            );
+            asks.push(Ask::of(&format!("recall {recall}"), &[], Some(recall)));
         }
         if name == "plain" || groups {
-            let language = [Filter::parse("language=l3").unwrap()];
-            row(
-                "exact, language=l3",
-                &timed(&index, &queries, &language, None, integers, 0),
-                false,
-            );
-            let prefix = [Filter::parse("path^=dir5/").unwrap()];
-            row(
-                "exact, path^=dir5/",
-                &timed(&index, &queries, &prefix, None, integers, 0),
-                false,
-            );
+            asks.push(Ask::of("exact, language=l3", &language, None));
+            asks.push(Ask::of("exact, path^=dir5/", &prefix, None));
         }
+        let timed = timed(&index, &queries, &asks, integers, passes);
+        let index_is = format!("{name} | {build_s:.1} | {} | {check_s:.2}", built.bytes);
+        print_rows(&index_is, &asks, &timed);
         drop(index);
         let _ = std::fs::remove_file(Path::new(&file));
     }
@@ -385,20 +454,14 @@ fn main() {
     let started = Instant::now();
     index.verify().unwrap();
     let check_s = started.elapsed().as_secs_f64();
-    for (search, recall) in [
-        ("exact".to_string(), None),
-        (format!("recall {recall}"), Some(recall)),
-    ] {
-        let t = timed(&index, &queries, &[], recall, true, 0);
-        let found = match recall {
-            Some(_) => format!("{:.3} near, {:.3} anywhere", t.found[0], t.found[1]),
-            None => "all".to_string(),
-        };
-        println!(
-            "| int8, groups, {segments} segments | {build_s:.1} | {bytes} | {check_s:.2} | {search} | {:.2} | {:.2} | {found} | {:.4} |",
-            t.p50, t.p99, t.scored
-        );
-    }
+    let asks = [
+        Ask::of("exact", &[], None),
+        Ask::of(&format!("recall {recall}"), &[], Some(recall)),
+    ];
+    let of_all = timed(&index, &queries, &asks, true, passes);
+    let index_is =
+        format!("int8, groups, {segments} segments | {build_s:.1} | {bytes} | {check_s:.2}");
+    print_rows(&index_is, &asks, &of_all);
     drop(index);
     drop(source);
 
@@ -423,11 +486,13 @@ fn main() {
         let started = Instant::now();
         index.verify().unwrap();
         let check_s = started.elapsed().as_secs_f64();
-        let t = timed(&index, &queries, &[], None, true, 0);
-        println!(
-            "| int8, groups, of language=l3 alone | {build_s:.1} | {} | {check_s:.2} | exact | {:.2} | {:.2} | all | {:.4} |",
-            built.bytes, t.p50, t.p99, t.scored
+        let asks = [Ask::of("exact", &[], None)];
+        let of_one = timed(&index, &queries, &asks, true, passes);
+        let index_is = format!(
+            "int8, groups, of language=l3 alone | {build_s:.1} | {} | {check_s:.2}",
+            built.bytes
         );
+        print_rows(&index_is, &asks, &of_one);
     }
 
     // the executable itself: a build with the memory it took, and
@@ -460,8 +525,9 @@ fn main() {
             measure.name().as_ref(),
         ];
         args.extend(more.iter().map(std::ffi::OsStr::new));
-        let (seconds, memory) = command(&args);
-        println!("| {name} | {seconds:.1} | {} | | |", mebibytes(memory));
+        let took = seconds(&args);
+        let held = memory(&args);
+        println!("| {name} | {took:.1} | {} | | |", mebibytes(held));
     }
     let texts: Vec<String> = queries
         .iter()
@@ -479,7 +545,7 @@ fn main() {
             "-k".as_ref(),
             "10".as_ref(),
         ];
-        command(&args).0 * 1000.0
+        seconds(&args) * 1000.0
     };
     for text in texts.iter().take(4) {
         search(text);
@@ -500,9 +566,12 @@ fn main() {
     // and the index of several segments written again as one, as a
     // run of `aildb index` does when it has left too many
     let several = dir.path().join("index.aildb");
-    let (seconds, memory) = command(&["compact".as_ref(), several.as_os_str()]);
+    let again = dir.path().join("again.aildb");
+    std::fs::copy(&several, &again).unwrap();
+    let took = seconds(&["compact".as_ref(), several.as_os_str()]);
+    let held = memory(&["compact".as_ref(), again.as_os_str()]);
     println!(
-        "| compact, {segments} segments | {seconds:.1} | {} | | |",
-        mebibytes(memory)
+        "| compact, {segments} segments | {took:.1} | {} | | |",
+        mebibytes(held)
     );
 }
