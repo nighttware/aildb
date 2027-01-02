@@ -807,6 +807,14 @@ What is done, under the step of `TODO.md` it was an item of.
   archives that the workflow built for the tag, each with its
   `.sha256`, in the release of that tag (2026-12-15).
   aildb-desktop 0.1.2 names the engine by that tag.
+- [x] The release of 0.5.0, which compresses the files that an index
+  keeps, writes them back, indexes a repository of git and reads by
+  `recall` in steps: the pull requests 76 to 78 merged into
+  `version-0.5.0` and that into `main` by the 79, the tag `v0.5.0` on
+  that merge, `9fad54e`, and the five archives that the workflow built
+  for it, each with its `.sha256`, in the release of that tag
+  (2027-01-02, UTC). The desktop client is on the engine 0.4.1 still,
+  which refuses a new index of this one.
 - [x] The release of 0.4.0, which indexes workbooks of Excel,
   documents of Word, pictures, recordings and videos, says the
   source of a result and keeps the original of each file: the pull

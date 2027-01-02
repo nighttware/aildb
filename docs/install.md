@@ -15,9 +15,9 @@ system, the engine of texts and images, the engine of speech and
 the decoders of video.
 
 ```
-sha256sum -c aildb-0.4.1-x86_64-linux.tar.gz.sha256
-tar -xzf aildb-0.4.1-x86_64-linux.tar.gz
-aildb-0.4.1-x86_64-linux/aildb --version
+sha256sum -c aildb-0.5.0-x86_64-linux.tar.gz.sha256
+tar -xzf aildb-0.5.0-x86_64-linux.tar.gz
+aildb-0.5.0-x86_64-linux/aildb --version
 ```
 
 The executable can be put anywhere; a directory of `PATH` lets it be
@@ -157,6 +157,7 @@ written for 0.4.1 is changed in these places for 0.5.0:
 | makes a `format::attachment::Attachment` | `Attachment::raw` makes the one it was; it has `stored`, `stored_crc` and `form` too, what the file has of its bytes |
 | calls `format::attachment::encode` or `decode` | each has the version of the file before its argument |
 | makes a `format::Header` with every member, or a `store::Report` | the first has `version`, and `Header::new` makes the one it was; the second has `version` and `stored` |
+| calls `store::Scratch::create` or `store::Numbers::new` | neither has a `tag` any more, and the first takes the path of the index: the file has a name that is free |
 | takes every index to be of version 1 | `index::run` makes a new index of version 2, whose originals are compressed, if it is to keep them, which an aildb before 0.5.0 refuses; one that was there keeps its version ([format.md](format.md)), `Header::version` |
 
 What is new: `store::AttachmentReader`, an attachment as a file that is
