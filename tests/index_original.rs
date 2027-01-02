@@ -8,6 +8,7 @@ mod common;
 
 use std::path::Path;
 
+use aildb::format::VERSION;
 use aildb::index::{Options, run};
 use aildb::store::{Index, Writer};
 use common::{docx_file, docx_p, pdf_file, png_head, xlsx_file};
@@ -23,7 +24,13 @@ fn originals(dir: &Path) -> Vec<(String, Vec<u8>)> {
         .map(|name| {
             (
                 name.clone(),
-                index.attachment(name).unwrap().unwrap().to_vec(),
+                index
+                    .attachment(name)
+                    .unwrap()
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec(),
             )
         })
         .collect()
@@ -87,6 +94,13 @@ fn the_bytes_of_each_file_that_has_records_are_kept() {
     assert_eq!((same.unchanged, same.embedded, same.originals), (8, 0, 4));
     assert_eq!(std::fs::read(dir.join(".aildb")).unwrap(), bytes);
 
+    let index = Index::open(&dir.join(".aildb")).unwrap();
+    let old: u64 = ["c.xlsx", "d.docx", "docs/b.pdf"]
+        .map(|name| index.attachments()[name].stored)
+        .iter()
+        .sum();
+    drop(index);
+
     // a file that changed has its new bytes in the place of the old,
     // one that went away has none, one that gives no record now has
     // none, and a new one has its own
@@ -108,7 +122,7 @@ fn the_bytes_of_each_file_that_has_records_are_kept() {
     );
     // the old bytes are in the file until it is written again
     let report = Index::open(&dir.join(".aildb")).unwrap().verify().unwrap();
-    assert!(report.detached > (pdf.len() + workbook.len() + document.len()) as u64);
+    assert!(report.detached > old);
 
     // a file written again with the bytes it had keeps its original
     put("new.md", b"# a new file\n");
@@ -263,7 +277,15 @@ fn originals_that_the_index_keeps_no_longer_are_compacted_away() {
     assert_eq!((report.attachments, report.detached), (2, 0));
     assert_eq!(done.bytes, report.bytes);
     assert!(report.bytes < long.len() as u64);
-    assert_eq!(index.attachment("b.docx").unwrap(), Some(&short[..]));
+    assert_eq!(
+        index
+            .attachment("b.docx")
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap(),
+        &short[..]
+    );
 }
 
 #[test]
@@ -321,7 +343,8 @@ fn a_file_that_is_read_in_parts_has_its_original() {
     assert_eq!(done.originals, 1);
     let index = Index::open(&dir.join(".aildb")).unwrap();
     index.verify().unwrap();
-    assert!(index.attachment("long.txt").unwrap() == Some(text.as_bytes()));
+    let kept = index.attachment("long.txt").unwrap().unwrap();
+    assert!(*kept.bytes().unwrap() == *text.as_bytes());
 }
 
 #[test]
@@ -332,7 +355,14 @@ fn an_index_that_names_originals_it_has_not_gets_them_again() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), b"a zebra has stripes\n").unwrap();
     std::fs::write(dir.join("b.txt"), b"a hammer drives a nail\n").unwrap();
-    run(&dir, &fake(), &mut |_| {}).unwrap();
+    // of version 1, the only one that such an aildb writes
+    for store in [false, true] {
+        let options = Options {
+            store: Some(store),
+            ..fake()
+        };
+        run(&dir, &options, &mut |_| {}).unwrap();
+    }
     // the index as a compaction by an aildb before 0.4.0 leaves it:
     // the section that names the originals as it was, and their
     // blocks elsewhere or nowhere. A root is written with the codec
@@ -346,12 +376,21 @@ fn an_index_that_names_originals_it_has_not_gets_them_again() {
         a.offset += 8;
     }
     root.sequence += 1;
-    root.sections
-        .insert(attachment::SECTION.to_string(), attachment::encode(&all));
+    root.sections.insert(
+        attachment::SECTION.to_string(),
+        attachment::encode(VERSION, &all),
+    );
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(&root.block());
     std::fs::write(&path, bytes).unwrap();
-    assert!(Index::open(&path).unwrap().verify().is_err());
+    let index = Index::open(&path).unwrap();
+    assert_eq!(index.header().version, VERSION);
+    assert!(index.verify().is_err());
+    assert!(matches!(
+        aildb::index::original(&index, "b.txt").unwrap(),
+        aildb::index::Original::NotKept(aildb::index::NotKept::NotYet)
+    ));
+    drop(index);
 
     // a run reads the files, embeds none, and keeps their bytes
     let done = again(&dir);

@@ -28,12 +28,12 @@ use crate::error::{Error, Result};
 use crate::format::bytes::put_f32s;
 use crate::format::record::{Record, Value, ValueRef};
 use crate::format::rows::Rows;
-use crate::format::{Header, MAX_SEGMENTS, Measure};
+use crate::format::{Header, MAX_SEGMENTS, Measure, VERSION};
 use crate::search::groups::{arrange, count_within, permute, reorder};
 use crate::search::score::normalize;
 use crate::store::writer::Expected;
 use crate::store::writer::lock;
-use crate::store::{Found, Index, NewSegment, Writer, compact_held};
+use crate::store::{Found, Index, NewSegment, Payload, Writer, compact_held};
 use crate::transcribe::{self, Transcriber};
 use chunk::{Chunk, Limits, MAX_FILE};
 use extract::{FileExtractor, Modality, Place};
@@ -332,16 +332,28 @@ impl std::fmt::Display for NotKept {
 /// not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Original<'a> {
-    Kept(&'a [u8]),
+    Kept(Payload<'a>),
     NotKept(NotKept),
+}
+
+impl<'a> Original<'a> {
+    /// All the bytes, in memory where the index has them in another
+    /// form than the file had (`Payload::bytes`), or nothing if it
+    /// keeps none.
+    pub fn bytes(&self) -> Result<Option<std::borrow::Cow<'a, [u8]>>> {
+        match self {
+            Original::Kept(payload) => payload.bytes().map(Some),
+            Original::NotKept(_) => Ok(None),
+        }
+    }
 }
 
 /// The bytes of the file `path` of the index of a directory, as they
 /// were when its records were made: `path` is as the records have
 /// it, from the directory and with `/` between its names. They are
-/// where the index is mapped and none is copied, and they are summed
-/// before they are given: an index that has other bytes than its
-/// root and its list say is an error. The directory is not read, and
+/// read where the index is mapped and none is copied, and they are
+/// summed before they are given: an index that has other bytes than
+/// its root and its list say is an error. The directory is not read, and
 /// need not be there.
 pub fn original<'a>(index: &'a Index, path: &str) -> Result<Original<'a>> {
     // nothing tells it to end, so it has ended with what it found
@@ -411,19 +423,40 @@ fn original_of<'a>(
         (true, 0) => NotKept::NoRecord,
         (true, _) => NotKept::NotYet,
     };
+    let Some(named) = index.attachments().get(path) else {
+        return found(Original::NotKept(absent));
+    };
     // an attachment that the root names where the file has none is
-    // what a compaction by an aildb before 0.4.0 leaves
-    let (Some(named), Ok(Some(bytes))) = (index.attachments().get(path), index.attachment(path))
-    else {
+    // what a compaction by an aildb before 0.4.0 leaves, which writes
+    // version 1 alone. Anything else that cannot be read is damage
+    let first = index.header().version == VERSION;
+    if first && !index.has(named) {
+        return found(Original::NotKept(absent));
+    }
+    let payload = index.attachment(path).map_err(|e| {
+        Error::invalid(format!(
+            "the bytes that the index keeps of {path} cannot be read: {e}"
+        ))
+    })?;
+    let Some(payload) = payload else {
         return found(Original::NotKept(absent));
     };
     // the two sums of the bytes, a part at a time
     let mut crc = crc32fast::Hasher::new();
     let mut sum = Sha256::new();
-    for part in bytes.chunks(SUMMED) {
+    let mut pieces = payload.pieces();
+    loop {
         if told() {
             return Ok(None);
         }
+        let part = pieces.next_piece().map_err(|e| {
+            Error::invalid(format!(
+                "the bytes that the index keeps of {path} cannot be read: {e}"
+            ))
+        })?;
+        let Some(part) = part else {
+            break;
+        };
         crc.update(part);
         sum.update(part);
     }
@@ -434,11 +467,19 @@ fn original_of<'a>(
         )));
     }
     // bytes of the file as it was before its records were made
-    // again, which a run of an aildb before 0.4.0 leaves
-    if bytes.len() as u64 != filed.bytes || sum != filed.sha256 {
-        return found(Original::NotKept(NotKept::NotYet));
+    // again, which a run of an aildb before 0.4.0 leaves. Its rules
+    // are older, and stay so in an index that is then compressed
+    if payload.len() != filed.bytes || sum != filed.sha256 {
+        let rules = index.root().sections.get(MANIFEST);
+        let older = rules.map_or(Ok(true), |m| Rules::decode(m).map(|r| r.number < 3))?;
+        if first || older {
+            return found(Original::NotKept(NotKept::NotYet));
+        }
+        return Err(Error::invalid(format!(
+            "the bytes that the index keeps of {path} are not those its records were made of"
+        )));
     }
-    found(Original::Kept(bytes))
+    found(Original::Kept(payload))
 }
 
 /// The bytes that are summed between two looks at what tells a sum
@@ -1413,10 +1454,18 @@ fn run_at(
     // the file that is read, which is the one that is written or that
     // the new one is put in the place of
     let mut expected = Expected::Nothing;
+    // the version of the format it has, which a file that is put in
+    // its place has too
+    let mut version = None;
+    // the originals it names whose bytes cannot be asked for: each is
+    // kept again from its file
+    let mut damaged: BTreeSet<String> = BTreeSet::new();
     let old = match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {
             let (found, index) = Found::open(path)?;
             expected = Expected::This(found);
+            version = Some(index.header().version);
+            damaged = index.damaged();
             had_records = index.root().live();
             had_originals = index.attachments().len() as u64;
             let sections = &index.root().sections;
@@ -1664,7 +1713,9 @@ fn run_at(
     touched |= !orphans.is_empty();
     let lacks = |path: &str, known: &Filed| {
         // bytes of another length are not those of its records
-        config.store && known.chunks > 0 && (older || originals.get(path) != Some(&known.bytes))
+        config.store
+            && known.chunks > 0
+            && (older || damaged.contains(path) || originals.get(path) != Some(&known.bytes))
     };
     let mut missing: Vec<(String, Filed)> = Vec::new();
     let mut todo: Vec<Todo> = Vec::new();
@@ -2038,6 +2089,13 @@ fn run_at(
                 Measure::Cosine,
             )
             .map_err(|e| Error::Embedding(format!("the model gives no vector to keep: {e}")))?;
+            // the originals of a new index are compressed; one that was
+            // there stays one that the aildb that made it reads
+            let header = match version {
+                Some(version) => Header { version, ..header },
+                None if config.store => header.compressed(),
+                None => header,
+            };
             Writer::create_held(path, header, lock)?.expects(expected)
         }
     };

@@ -15,7 +15,7 @@ use aildb::embed::Embedder;
 use aildb::embed::fake::Fake;
 use aildb::index::scene::{self, Scene, scenes};
 use aildb::index::video::{Picture, Video};
-use aildb::index::{Options, Original, Summary, Texts, original, picture, run, source};
+use aildb::index::{Options, Summary, Texts, original, picture, run, source};
 use aildb::search::{Query, search};
 use aildb::store::Index;
 use serde_json::{Value as Json, json};
@@ -298,8 +298,12 @@ fn what_a_video_shows_and_what_is_said_in_it() {
     let index = Index::open(&dir.join(".aildb")).unwrap();
     let bytes = std::fs::read(kept("scenes.mp4")).unwrap();
     assert_eq!(
-        original(&index, "scenes.mp4").unwrap(),
-        Original::Kept(&bytes)
+        original(&index, "scenes.mp4")
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &bytes[..]
     );
     drop(index);
 

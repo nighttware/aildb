@@ -7,17 +7,19 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use super::compressed::compress;
 use super::found::{Block, Found, Last, is_there, may_write};
 use super::identity::Identity;
 use super::scratch::Numbers;
 use crate::error::{Error, Result};
-use crate::format::attachment::{self, Attachment};
+use crate::format::attachment::{self, Attachment, Form};
 use crate::format::bytes::pad8;
+use crate::format::frames::Encoder;
 use crate::format::record::{Record, encode};
 use crate::format::root::{Root, SegmentRef};
 use crate::format::rows::Rows;
 use crate::format::segment::{PartKind, SegmentHead};
-use crate::format::{Header, MAX_RECORDS};
+use crate::format::{Header, MAX_RECORDS, VERSION};
 use crate::search::int8::{PIECE, head, steps};
 
 /// `path` with `suffix` after its last name.
@@ -305,6 +307,27 @@ pub struct Mark {
     attached: usize,
 }
 
+/// Some of the bytes that `name` is to keep, as `Read::read` gives
+/// them.
+pub(super) fn some_of(name: &str, from: &mut dyn Read, to: &mut [u8]) -> Result<usize> {
+    loop {
+        match from.read(to) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            got => {
+                return got
+                    .map_err(|e| Error::io(format!("cannot read what {name:?} is to keep"), e));
+            }
+        }
+    }
+}
+
+/// What is said of an attachment whose bytes ended too early.
+pub(super) fn ended(name: &str, left: u64, len: u64) -> Error {
+    Error::invalid(format!(
+        "what {name:?} is to keep ended {left} bytes before its {len}"
+    ))
+}
+
 /// The writers of this process, counted: each has a number that no
 /// other has.
 static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -369,6 +392,8 @@ pub struct Writer {
     /// before, in the order it was done, for `back_to`.
     attachments: BTreeMap<String, Attachment>,
     undo: Vec<(String, Option<Attachment>)>,
+    /// What compresses the attachments, once one was to be compressed.
+    encoder: Option<Encoder>,
     /// The lock, which is there until the writer gives it on.
     lock: Option<Lock>,
 }
@@ -384,9 +409,12 @@ impl Writer {
     /// `lock`, to write files of its own beside the index before the
     /// header was known.
     pub fn create_held(path: &Path, header: Header, mut lock: Lock) -> Result<Writer> {
+        // its members are anyone's to set: what no reader takes is not
+        // written in the place of an index
+        let bytes = header.encode();
+        Header::decode(&bytes)?;
         let (target, name, file) = exclusive(path, OpenOptions::new().read(true).write(true))?;
         lock.say(Some((&name, &file)));
-        let bytes = header.encode();
         // dropped, it takes the file away
         let mut writer = Writer {
             path: path.to_path_buf(),
@@ -407,6 +435,7 @@ impl Writer {
             marks: Vec::new(),
             attachments: BTreeMap::new(),
             undo: Vec::new(),
+            encoder: None,
             lock: Some(lock),
         };
         let written = writer.file.write_all(&bytes);
@@ -459,7 +488,7 @@ impl Writer {
                 index
                     .attachments()
                     .iter()
-                    .filter(|(name, _)| index.attachment(name).is_ok())
+                    .filter(|(_, a)| index.has(a))
                     .map(|(name, a)| (name.clone(), *a))
                     .collect::<BTreeMap<String, Attachment>>(),
             )
@@ -496,6 +525,7 @@ impl Writer {
             marks: Vec::new(),
             attachments,
             undo: Vec::new(),
+            encoder: None,
             lock: Some(lock),
         })
     }
@@ -695,17 +725,61 @@ impl Writer {
     /// The `len` bytes that `from` gives first, appended to the file
     /// as the attachment `name`, in the place of the one the index
     /// has of that name. It is of the index once `publish` has
-    /// written a root. The bytes are copied as they are read and
-    /// none is kept: `from` that ends before it gave `len` bytes is
-    /// refused, and what was written of it is taken away by the next
-    /// write.
+    /// written a root. The bytes are read once and never held whole:
+    /// `from` that ends before it gave `len` bytes is refused, and
+    /// what was written of it is taken away by the next write.
+    ///
+    /// In a file whose version has compressed attachments they are
+    /// compressed first, in a file beside the index where they are
+    /// more than 1 MiB, and stored as they are where that would not
+    /// make them fewer by a fiftieth.
     pub fn attach(&mut self, name: &str, len: u64, from: &mut dyn Read) -> Result<()> {
         if !attachment::name_is_valid(name) {
             return Err(Error::invalid(format!(
                 "an attachment cannot have the name {name:?}"
             )));
         }
-        let header = attachment::block_header(len);
+        let raw = |offset, crc| Attachment::raw(offset, len, crc);
+        if self.header.version == VERSION || len == 0 {
+            return self.put(name, len, from, &raw);
+        }
+        let encoder = match &mut self.encoder {
+            Some(encoder) => encoder,
+            none => none.insert(
+                Encoder::new()
+                    .map_err(|e| Error::io("cannot begin to compress an attachment", e))?,
+            ),
+        };
+        let compressed = compress(encoder, &self.path, name, len, from)?;
+        crate::hook::stop("attachment-compressed");
+        match compressed.stored() {
+            Some((table, frames)) => {
+                let stored = (table.len() + frames.len()) as u64;
+                let of = |offset, stored_crc| Attachment {
+                    offset,
+                    stored,
+                    stored_crc,
+                    form: Form::Frames,
+                    len,
+                    crc: compressed.crc,
+                };
+                self.put(name, stored, &mut (&table[..]).chain(frames), &of)
+            }
+            None => self.put(name, len, &mut compressed.again().chain(from), &raw),
+        }
+    }
+
+    /// A block of the `stored` bytes that `from` gives first, which is
+    /// of the attachment `name`: `of` says which one it is, from where
+    /// the block is and the CRC-32 of those bytes.
+    fn put(
+        &mut self,
+        name: &str,
+        stored: u64,
+        from: &mut dyn Read,
+        of: &dyn Fn(u64, u32) -> Attachment,
+    ) -> Result<()> {
+        let header = attachment::block_header(stored);
         self.at_end()?;
         let extent = self.extent.take();
         self.torn = true;
@@ -714,49 +788,61 @@ impl Writer {
         out.write_all(&header.encode()).map_err(failed)?;
         let mut hasher = crc32fast::Hasher::new();
         let mut buffer = vec![0u8; 1 << 16];
-        let mut left = len;
+        let mut left = stored;
         while left > 0 {
             let want = buffer
                 .len()
                 .min(usize::try_from(left).unwrap_or(usize::MAX));
-            let got = match from.read(&mut buffer[..want]) {
-                Ok(0) => {
-                    return Err(Error::invalid(format!(
-                        "what {name:?} is to keep ended {left} bytes before its {len}"
-                    )));
-                }
-                Ok(got) => got,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    return Err(Error::io(
-                        format!("cannot read what {name:?} is to keep"),
-                        e,
-                    ));
-                }
-            };
+            let got = some_of(name, from, &mut buffer[..want])?;
+            if got == 0 {
+                return Err(ended(name, left, stored));
+            }
             hasher.update(&buffer[..got]);
             out.write_all(&buffer[..got]).map_err(failed)?;
             left -= got as u64;
         }
         let zeros = [0u8; 8];
-        out.write_all(&zeros[..(header.body_len - len) as usize])
+        out.write_all(&zeros[..(header.body_len - stored) as usize])
             .map_err(failed)?;
         out.flush().map_err(failed)?;
         drop(out);
         self.torn = false;
         let crc = hasher.finalize();
-        let put = Attachment {
-            offset: self.end,
-            len,
-            crc,
-        };
-        let before = self.attachments.insert(name.to_string(), put);
-        self.undo.push((name.to_string(), before));
+        self.name(name, of(self.end, crc));
         let whole = header.encode().to_vec();
-        self.wrote(whole, vec![(len, crc)], 32 + header.body_len, extent);
+        self.wrote(whole, vec![(stored, crc)], 32 + header.body_len, extent);
         self.unsynced = true;
         crate::hook::stop("attachment-written");
         Ok(())
+    }
+
+    /// The attachment `a` of another file, of which that file stores
+    /// the bytes `stored`, appended to this one as it is there.
+    pub(super) fn attach_stored(
+        &mut self,
+        name: &str,
+        a: &Attachment,
+        mut stored: &[u8],
+    ) -> Result<()> {
+        let of = |offset, stored_crc| Attachment {
+            offset,
+            stored_crc,
+            ..*a
+        };
+        self.put(name, a.stored, &mut stored, &of)
+    }
+
+    /// `name` is of the same block as `a`, which is an attachment of
+    /// the next root: only a file whose version has one block for
+    /// several is given two names of one.
+    pub(super) fn share(&mut self, name: &str, a: Attachment) {
+        self.name(name, a);
+    }
+
+    /// `name` is the attachment `a` as of the next publication.
+    fn name(&mut self, name: &str, a: Attachment) {
+        let before = self.attachments.insert(name.to_string(), a);
+        self.undo.push((name.to_string(), before));
     }
 
     /// A block that is whole in the file, of `len` bytes, is what the
@@ -940,7 +1026,7 @@ impl Writer {
             true => root.sections.remove(attachment::SECTION),
             false => root.sections.insert(
                 attachment::SECTION.to_string(),
-                attachment::encode(&self.attachments),
+                attachment::encode(self.header.version, &self.attachments),
             ),
         };
         root.sequence += 1;

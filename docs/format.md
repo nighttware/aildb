@@ -5,9 +5,13 @@ An index is one file. It is written once, by `aildb build` or the first
 publication appends what is new and a root that says what the index now
 is, and nothing that was written is changed. `aildb compact` writes the
 file again without what no root names any more and puts it in the place
-of the old one. This page is the format, version 1. The format is not
-fixed before the first release: until then a change of it changes this
-page and no version number.
+of the old one. This page is the format, versions 1 and 2. They differ
+in what an index keeps of its [attachments](#attachments) and in
+nothing else: version 2 may have them compressed, and may have one
+block for several that are equal. A file has one version for as long
+as it is appended to, and another only by being written again. aildb
+0.3 and 0.4 read version 1 alone, and refuse a file of version 2 by its
+header, before they read or write anything else of it.
 
 A program that reads a file checks what [Validation](#validation) asks
 before it uses a byte of it.
@@ -40,7 +44,7 @@ keeps beside its records ([Attachments](#attachments)).
 | At | Bytes | Value |
 |---|---|---|
 | 0 | 8 | `89 41 49 4C 44 42 0D 0A`, the byte 0x89, `AILDB`, a carriage return and a line feed |
-| 8 | 4 | the version, 1 |
+| 8 | 4 | the version, 1 or 2 |
 | 12 | 4 | the dimension, the number of elements of every vector, 1 to 65536 |
 | 16 | 4 | the measure: 0 `cosine`, 1 `l2`, 2 `dot` |
 | 20 | 4 | 0 |
@@ -259,7 +263,9 @@ made of ([index.md](index.md#the-original-of-a-file)). It is no part
 of a record and no search reads it.
 
 Its block has the kind 1, a head of no byte, whose CRC-32 is 0, and
-a body that is the bytes and zeros to the next multiple of 8. A
+a body that is the bytes and zeros to the next multiple of 8. In a file
+of version 2 what is stored in the body is the bytes or [their
+frames](#the-frames-of-an-attachment), and the zeros are after that. A
 segment has a head of 64 bytes at least, so no block is both. The
 root names no attachment among its segments.
 
@@ -270,7 +276,7 @@ The section `attachments` of the root names them:
 | 8 | the number of attachments |
 | | the attachments |
 
-and an attachment in it:
+and an attachment in it, in version 1:
 
 | Bytes | Value |
 |---|---|
@@ -282,14 +288,63 @@ and an attachment in it:
 | 4 | the CRC-32 of its bytes |
 | 4 | 0 |
 
+and in version 2:
+
+| Bytes | Value |
+|---|---|
+| 2 | the length of its name |
+| the name | 1 to 65535 bytes of UTF-8 |
+| | zeros to the next multiple of 8 |
+| 8 | where its block header starts in the file |
+| 8 | the number of bytes that are stored in the block |
+| 8 | the number of its bytes |
+| 4 | the CRC-32 of what is stored |
+| 4 | the CRC-32 of its bytes |
+| 4 | the form of what is stored: 0 the bytes, 1 their frames |
+| 4 | 0 |
+
+With the form 0 the two numbers are equal, and the two CRC-32. A form
+that is not known is refused: no reader gives what is stored for the
+bytes.
+
 The attachments are in the order of the bytes of their names, which
 are distinct. Each is a whole block of an attachment that ends
-before the root starts, whose body is as long as its bytes need, and
-no two are the same block. A root with no attachment has no such
+before the root starts, whose body is as long as what is stored needs.
+In version 1 no two are the same block. In version 2 several may be,
+and then all that the table says of them but the name is the same: the
+block is in use for as long as one of them is named, and the others
+lose nothing when one is replaced or taken away. A root with no attachment has no such
 section. A block of an attachment that the root does not name is not
 used, as a segment that it does not name: an attachment is replaced
 and taken away by a root that names another block or none, and
 `compact` leaves its bytes out.
+
+### The frames of an attachment
+
+The form 1 is the bytes of the attachment cut into frames, each
+compressed alone, so that any of them is read without those before it:
+
+| Bytes | Value |
+|---|---|
+| 4 | the bytes of the attachment that a frame has, 65536 to 8388608 |
+| 4 | the number of frames, at least 1 |
+| 8 for each frame | where the frame ends, counted from the start of the first |
+| | the frames, one after another |
+
+Every frame has that many bytes of the attachment but the last, which
+has those that are left, at least 1: the number of frames is that of
+the bytes over that of a frame, rounded up, and an attachment of no
+byte is stored as it is. The ends rise, and the last is where what is
+stored ends. A frame is one frame of Zstandard (RFC 8878) without a
+dictionary, with nothing before or after it, that decodes to exactly
+the bytes its place asks for. A reader gives the decoder room for
+those and no more, whatever the frame says of its length.
+
+How a writer chooses the form, the bytes of a frame and the level of
+the compression is no part of the format
+([index.md](index.md#the-original-of-a-file)).
+
+### Why an attachment is no kind of its own
 
 The attachments are a block of the kind 1 and a section, and not a
 kind and a field of their own, for the readers that were written
@@ -300,7 +355,7 @@ block of a new kind aildb 0.3 would find no root, or an older one,
 and its writer would cut the file there. It passes a block of the
 kind 1 that no root names as a segment, and keeps the bytes of a
 section it does not know. So aildb 0.3 opens, checks and searches a
-file with attachments. It does not keep them: its `compact` writes
+file of version 1 with attachments. It does not keep them: its `compact` writes
 the section as it was and none of the blocks, and a run of its
 `index` leaves the attachment of a file that changed, or of one
 that went away, as it was. So a writer of this version leaves out
@@ -308,6 +363,11 @@ of its next root the attachments that the file has not where the
 root says, and `check` says the first of them; and a run of
 `aildb index` leaves out those of the paths of which its list has
 no record ([index.md](index.md#an-index-of-another-version)).
+
+What version 2 has more could not be a section or a form in version 1
+for the same reason: that compaction would keep a table of blocks that
+are not there, and one that reads the table of version 1 would take
+what is stored for the bytes.
 
 ## Which root a reader takes
 
@@ -347,7 +407,8 @@ Who checks what:
 - **`aildb check`** sums every part and every attachment too, and
   checks everything under [Validation](#validation).
 - Whoever reads an **attachment** sums its bytes against the CRC-32
-  that the root has of them: the reader gives them as they are.
+  that the root has of them: the reader gives them as they are, or as
+  its frames decode to. No search decodes a frame.
 - A **writer** checks what a search checks before it appends, and
   `compact` what `check` checks before it replaces the file.
 
@@ -377,8 +438,10 @@ that does not:
    as [Records](#records) says, and the offsets of the records and of
    the data.
 5. Each attachment of that root as [Attachments](#attachments)
-   says: its block where the root says, the CRC-32 of its bytes, and
-   the zeros after them.
+   says: its block where the root says, the CRC-32 of what is stored,
+   the zeros after it, and for frames that each decodes to its bytes
+   and that those have their CRC-32. A block that several name is
+   checked once.
 6. The roots before the one in use have sequences that rise by 1 up
    to it.
 
@@ -555,3 +618,5 @@ and is the same on every run and with every number of threads.
 | a text | 2^32 - 1 bytes |
 | the name of a section | 64 bytes |
 | the name of an attachment | 65535 bytes |
+| the bytes of a frame | 8388608 |
+| the frames of an attachment | 2^32 - 1 |

@@ -238,3 +238,40 @@ fn what_lies_beside_an_index_stays() {
     }
     assert!(common::temporary(dir.path()).is_empty());
 }
+
+#[test]
+fn what_an_index_keeps_is_compressed_when_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Maker::new();
+    m.segment("a", 4, true).root();
+    let path = m.write(dir.path(), "i");
+    let mut w = Writer::append(&path).unwrap();
+    for name in ["a", "b"] {
+        w.attach(name, 9000, &mut &[7u8; 9000][..]).unwrap();
+    }
+    w.publish().unwrap();
+    drop(w);
+    let check = |want: &str| {
+        let r = on("check", &path);
+        assert_eq!(r.code, Some(0), "{}", r.err);
+        assert!(r.out.contains(want), "{}", r.out);
+    };
+    assert_eq!(on("compact", &path).code, Some(0));
+    check("{\"version\":1,");
+    check("\"attachments\":2,\"attached\":18000,\"stored\":18000,");
+    let before = std::fs::metadata(&path).unwrap().len();
+    let r = aildb(&["compact".as_ref(), path.as_os_str(), "--compress".as_ref()]);
+    let after = std::fs::metadata(&path).unwrap().len();
+    assert_eq!((r.code, r.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        r.out,
+        format!("{{\"records\":4,\"bytes_before\":{before},\"bytes_after\":{after}}}\n")
+    );
+    assert!(after < before - 17_000);
+    check("{\"version\":2,");
+    let stored = Index::open(&path).unwrap().attachments()["a"].stored;
+    check(&format!("\"attached\":18000,\"stored\":{stored},"));
+    // and it stays so
+    assert_eq!(on("compact", &path).code, Some(0));
+    check("{\"version\":2,");
+}

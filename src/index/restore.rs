@@ -6,8 +6,9 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::store::Index;
 use crate::store::identity::Identity;
+use crate::store::payload::as_io;
+use crate::store::{Index, Payload};
 
 use super::repository::private_directory;
 use super::{NotKept, Original, each_original, files_of};
@@ -117,7 +118,7 @@ struct Directory {
 /// A file with the bytes that the index has of it, where it is mapped.
 struct File<'a> {
     path: String,
-    bytes: &'a [u8],
+    bytes: Payload<'a>,
     which: Option<Identity>,
 }
 
@@ -216,9 +217,9 @@ fn write<'a>(
             bytes,
             which: Identity::of(&file),
         });
-        file.write_all(bytes).map_err(failed)?;
+        write_to(&mut file, &bytes).map_err(failed)?;
         done.files += 1;
-        done.bytes += bytes.len() as u64;
+        done.bytes += bytes.len();
         Ok(())
     })?;
     Ok(done)
@@ -345,7 +346,7 @@ fn place_all(
             Err(_) => {
                 let mut copy = std::fs::File::create_new(&at).map_err(|e| cannot(&at, e))?;
                 placed.push(Placed::File(at.clone(), Identity::of(&copy), None));
-                copy.write_all(file.bytes).map_err(|e| cannot(&at, e))?;
+                write_to(&mut copy, &file.bytes).map_err(|e| cannot(&at, e))?;
                 same_file::Handle::from_file(copy)
             }
         }
@@ -358,7 +359,7 @@ fn place_all(
         let named = now.try_clone().and_then(same_file::Handle::from_file);
         let why = if named.map_err(unread)? != this {
             "another file has that name now"
-        } else if !has(&mut now, file.bytes).map_err(unread)? {
+        } else if !has(&mut now, &file.bytes).map_err(unread)? {
             "it has other bytes than were written"
         } else {
             continue;
@@ -368,14 +369,25 @@ fn place_all(
     Ok(())
 }
 
+/// The bytes written to `to`, a piece at a time.
+fn write_to(to: &mut std::fs::File, bytes: &Payload) -> std::io::Result<()> {
+    let mut pieces = bytes.pieces();
+    while let Some(piece) = pieces.next_piece().map_err(as_io)? {
+        to.write_all(piece)?;
+    }
+    Ok(())
+}
+
 /// Whether the file has these bytes and no more.
-fn has(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<bool> {
-    if file.metadata()?.len() != bytes.len() as u64 {
+fn has(file: &mut std::fs::File, bytes: &Payload) -> std::io::Result<bool> {
+    if file.metadata()?.len() != bytes.len() {
         return Ok(false);
     }
-    let mut part = vec![0; bytes.len().min(1 << 20)];
-    for piece in bytes.chunks(1 << 20) {
-        let part = &mut part[..piece.len()];
+    let mut part = Vec::new();
+    let mut pieces = bytes.pieces();
+    while let Some(piece) = pieces.next_piece().map_err(as_io)? {
+        part.resize(piece.len(), 0);
+        let part = &mut part[..];
         match file.read_exact(part) {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
             read => read?,

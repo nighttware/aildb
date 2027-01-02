@@ -238,3 +238,52 @@ fn a_build_holds_no_vector_that_a_record_gives() {
     }
     assert_eq!(files(dir.path()), ["r"]);
 }
+
+/// Attachments of more bytes than the limit, compressed, looked at,
+/// given back and written to a file again.
+#[test]
+fn a_compression_holds_a_frame_and_not_a_file() {
+    use aildb::format::{Header, Measure};
+    const LINES: usize = 6_000_000;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("i");
+    let text = dir.path().join("t");
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&text).unwrap());
+    for i in 0..LINES {
+        writeln!(out, "line {i:09}").unwrap();
+    }
+    out.flush().unwrap();
+    drop(out);
+    let len = std::fs::metadata(&text).unwrap().len();
+    assert!(len > 4 * LIMIT as u64 * 1024);
+    let header = Header::new(3, Measure::Dot).unwrap();
+    let mut w = aildb::store::Writer::create(&path, header).unwrap();
+    for name in ["a", "b"] {
+        let mut from = std::fs::File::open(&text).unwrap();
+        w.attach(name, len, &mut from).unwrap();
+    }
+    w.publish().unwrap();
+    drop(w);
+    for args in [
+        &["compact".as_ref(), path.as_os_str(), "--compress".as_ref()][..],
+        &["check".as_ref(), path.as_os_str()],
+        &["compact".as_ref(), path.as_os_str()],
+    ] {
+        let out = limited(LIMIT, args);
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+        assert_eq!(out.status.code(), Some(0));
+    }
+    let index = Index::open(&path).unwrap();
+    let report = index.verify().unwrap();
+    assert_eq!((report.version, report.attached), (2, 2 * len));
+    assert!(report.stored < len / 2);
+    let mut want = std::io::BufReader::new(std::fs::File::open(&text).unwrap());
+    let payload = index.attachment("b").unwrap().unwrap();
+    let (mut pieces, mut part) = (payload.pieces(), Vec::new());
+    while let Some(piece) = pieces.next_piece().unwrap() {
+        part.resize(piece.len(), 0);
+        std::io::Read::read_exact(&mut want, &mut part).unwrap();
+        assert!(part == piece);
+    }
+    assert_eq!(files(dir.path()), ["i", "t"]);
+}

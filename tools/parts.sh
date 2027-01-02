@@ -3,7 +3,9 @@
 # data would be if they were compressed: make parts INDEX=FILE.
 #
 # INDEX is the file of an index or a directory that was indexed.
-# examples/parts.rs prints the bytes of each kind of part and writes
+# examples/parts.rs prints the bytes of each kind of part, every other
+# byte of the file by what it is, and the originals by their kind and
+# how many bytes of them are of distinct contents, and writes
 # the data of the records to build/parts/data; that file is then
 # compressed whole by gzip -9 and, where they are installed, by
 # zstd -19 and xz -9, and the bytes of each result are printed. A part

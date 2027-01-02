@@ -11,7 +11,9 @@ use aildb::format::bytes::{crc, put_f32s};
 use aildb::format::record::Record;
 use aildb::format::root::Root;
 use aildb::format::segment::SegmentHead;
-use aildb::format::{BLOCK_HEADER_LEN, BlockHeader, BlockKind, HEADER_LEN, Header, Measure};
+use aildb::format::{
+    BLOCK_HEADER_LEN, BlockHeader, BlockKind, HEADER_LEN, Header, Measure, VERSION,
+};
 use aildb::store::{Index, NewSegment, Writer, compact};
 
 fn header() -> Header {
@@ -50,7 +52,13 @@ fn attached(path: &Path) -> Vec<(String, Vec<u8>)> {
         .map(|name| {
             (
                 name.clone(),
-                index.attachment(name).unwrap().unwrap().to_vec(),
+                index
+                    .attachment(name)
+                    .unwrap()
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec(),
             )
         })
         .collect()
@@ -246,11 +254,19 @@ fn rooted(path: &Path, change: impl FnOnce(&mut std::collections::BTreeMap<Strin
     };
     change(&mut all);
     root.sequence += 1;
-    root.sections
-        .insert(attachment::SECTION.to_string(), attachment::encode(&all));
+    root.sections.insert(
+        attachment::SECTION.to_string(),
+        attachment::encode(VERSION, &all),
+    );
     let mut bytes = std::fs::read(path).unwrap();
     bytes.extend_from_slice(&root.block());
     std::fs::write(path, bytes).unwrap();
+}
+
+/// The root says another length of the attachment.
+fn set(all: &mut std::collections::BTreeMap<String, Attachment>, name: &str, len: u64) {
+    let a = all.get_mut(name).unwrap();
+    (a.len, a.stored) = (len, len);
 }
 
 #[test]
@@ -299,11 +315,13 @@ fn what_check_refuses_of_attachments() {
         "{said}"
     );
     // the root says another sum, another length, another place
-    let said = why(&same, &|all| all.get_mut("b").unwrap().crc ^= 1);
+    let said = why(&same, &|all| {
+        all.get_mut("b").unwrap().crc ^= 1;
+    });
     assert!(said.contains("\"b\" has another CRC-32"), "{said}");
-    let said = why(&same, &|all| all.get_mut("b").unwrap().len = 5);
+    let said = why(&same, &|all| set(all, "b", 5));
     assert!(said.contains("\"b\" where the file has none"), "{said}");
-    let said = why(&same, &|all| all.get_mut("b").unwrap().len = 40);
+    let said = why(&same, &|all| set(all, "b", 40));
     assert!(said.contains("\"b\" where the file has none"), "{said}");
     let said = why(&same, &|all| all.get_mut("b").unwrap().offset += 8);
     assert!(said.contains("\"b\" where the file has none"), "{said}");
@@ -320,7 +338,7 @@ fn what_check_refuses_of_attachments() {
     assert!(said.contains("is in the block of another"), "{said}");
     let said = why(&same, &|all| {
         let mut other = b;
-        other.len -= 1;
+        (other.len, other.stored) = (b.len - 1, b.len - 1);
         all.insert("c".into(), other);
     });
     assert!(said.contains("is in the block of another"), "{said}");
@@ -334,7 +352,10 @@ fn what_check_refuses_of_attachments() {
         // again while a mapping of it is open
         let index = Index::open(&path).unwrap();
         assert!(index.attachment("b").is_err());
-        assert_eq!(index.attachment("a").unwrap(), Some(&b"the bytes of a"[..]));
+        assert_eq!(
+            index.attachment("a").unwrap().unwrap().bytes().unwrap(),
+            &b"the bytes of a"[..]
+        );
     }
 
     // a section that is no table of attachments is no index
@@ -376,7 +397,7 @@ fn a_writer_leaves_out_the_attachments_the_file_has_not() {
     drop(w);
     assert_eq!(attached(&path), [pair("a", b"the bytes of a")]);
     // none of them: the section goes
-    rooted(&path, |all| all.get_mut("a").unwrap().len = 3);
+    rooted(&path, |all| set(all, "a", 3));
     let mut w = Writer::append(&path).unwrap();
     assert!(w.attachments().is_empty());
     w.publish().unwrap();

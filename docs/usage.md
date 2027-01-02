@@ -243,12 +243,12 @@ checks all that [format.md](format.md#validation) lists. For a file it
 accepts it prints one line:
 
 ```
-{"version":1,"dimension":768,"measure":"cosine","records":1200,"removed":40,"segments":2,"groups":35,"int8":0,"sequence":3,"bytes":3904512,"tail":0,"sections":{"config":212},"attachments":0,"attached":0,"detached":0}
+{"version":1,"dimension":768,"measure":"cosine","records":1200,"removed":40,"segments":2,"groups":35,"int8":0,"sequence":3,"bytes":3904512,"tail":0,"sections":{"config":212},"attachments":0,"attached":0,"stored":0,"detached":0}
 ```
 
 | Field | Is |
 |---|---|
-| `version` | the version of the format |
+| `version` | the version of the format that the file has, 1 or 2 ([format.md](format.md)) |
 | `dimension` | the number of elements of a vector |
 | `measure` | `cosine`, `l2` or `dot` |
 | `records` | the records of the index |
@@ -261,7 +261,8 @@ accepts it prints one line:
 | `tail` | the bytes of the file after that, which a writer that was interrupted left; they are no fault |
 | `sections` | the name of each section of the root and the length of its bytes |
 | `attachments` | the attachments of the index ([format.md](format.md#attachments)): the files whose bytes the index of a directory keeps |
-| `attached` | the bytes they are |
+| `attached` | the bytes they are, as the files had them |
+| `stored` | the bytes that the file has of them: fewer where they are compressed, or where several are one block, which is counted once |
 | `detached` | the bytes of the blocks of attachments that the index names no longer; `compact` frees them |
 
 For a file it does not accept it ends with 3 and says the first thing
@@ -269,7 +270,7 @@ that is wrong, and with 4 for a file it cannot read.
 
 ## compact
 
-`aildb compact FILE` writes the index again as a file of one segment,
+`aildb compact FILE [--compress]` writes the index again as a file of one segment,
 without the records that were taken out, without the roots,
 segments and attachments that are no longer in use and without a
 tail, and puts it in
@@ -280,6 +281,17 @@ left, and the sections keep their bytes; the sequence of the new file is 1. It p
 ```
 {"records":1200,"bytes_before":3904512,"bytes_after":3781120}
 ```
+
+With `--compress` the new file is of version 2 of the format, whatever
+the old one was: the files that the index keeps are compressed in it
+([index.md](index.md#the-original-of-a-file)), and those of the same
+bytes are there once, however many paths have them. Every later run of
+`index` and every later compaction keeps the version, with the option
+or without it, and a compaction copies what is compressed already. An
+aildb before 0.5.0 does not read such an index, and no command makes it
+one of version 1 again. Without the option an index of version 1 stays
+one. `aildb index` makes a new index of version 2, unless it is to keep
+no file, and `aildb build` one of version 1.
 
 The old file is checked first as `check` checks it, and a file that is
 not valid is left as it is, with status 3. The new file takes the name

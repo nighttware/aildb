@@ -72,7 +72,9 @@ has the other clients.
 
 ## Built from the sources
 
-With Rust, CMake, a C++ compiler and libclang:
+With Rust, CMake, a C++ compiler and libclang (a build with
+`--no-default-features`, without the engines and the decoders of video,
+needs Rust and a C compiler, for Zstandard):
 
 ```
 make            # target/release/aildb
@@ -147,7 +149,22 @@ start its engine.
 A program names aildb as a dependency by the address of this
 repository and a tag, and calls `src/lib.rs`. What is public there
 can be another from one version to the next. A program that was
-written for 0.3.2 is changed in these places for 0.4.0:
+written for 0.4.1 is changed in these places for 0.5.0:
+
+| A program for 0.4.1 | For 0.5.0 |
+|---|---|
+| takes the bytes of `index::Original::Kept` or of `store::Index::attachment` as a slice | each gives a `store::Payload`: `bytes` gives them all, borrowed from the mapping where the file has them as they were and made in memory where not, `raw` only those of the mapping, and `pieces` a piece at a time. `Original::bytes` is the first of these for an original |
+| makes a `format::attachment::Attachment` | `Attachment::raw` makes the one it was; it has `stored`, `stored_crc` and `form` too, what the file has of its bytes |
+| calls `format::attachment::encode` or `decode` | each has the version of the file before its argument |
+| makes a `format::Header` with every member, or a `store::Report` | the first has `version`, and `Header::new` makes the one it was; the second has `version` and `stored` |
+| takes every index to be of version 1 | `index::run` makes a new index of version 2, whose originals are compressed, if it is to keep them, which an aildb before 0.5.0 refuses; one that was there keeps its version ([format.md](format.md)), `Header::version` |
+
+What is new: `store::AttachmentReader`, an attachment as a file that is
+read and sought in, which holds the index or a reference to one; and
+`store::compress`, the compaction of `aildb compact --compress`.
+
+One that was written for 0.3.2 is changed in these places for 0.4.0
+too:
 
 | A program for 0.3.2 | For 0.4.0 |
 |---|---|

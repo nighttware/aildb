@@ -9,9 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use aildb::format::Header;
+use aildb::format::attachment::Form;
 use aildb::index::video::{Kept, Picture, Stopped, Video};
-use aildb::index::{NotKept, Options, Original, original_until, run, sum_until};
-use aildb::store::Index;
+use aildb::index::{NotKept, Options, original_until, run, sum_until};
+use aildb::store::{Index, Writer};
 
 fn kept(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -40,6 +42,10 @@ fn indexed(top: &Path, name: &str, store: bool) -> PathBuf {
         ..Default::default()
     };
     run(&dir, &options, &mut |_| {}).unwrap();
+    if store {
+        let form = Index::open(&dir.join(".aildb")).unwrap().attachments()[name].form;
+        assert_eq!(form, Form::Frames, "{name}");
+    }
     dir
 }
 
@@ -53,23 +59,50 @@ fn the_frames_of_a_video_are_read_from_the_index() {
         let moved = top.path().join("moved.aildb");
         std::fs::rename(dir.join(".aildb"), &moved).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+        every_frame(&moved, name, format);
 
-        let of_file = frames(Video::open(&kept(name), format).unwrap());
-        assert!(of_file.len() >= 30, "{name}: {}", of_file.len());
-        let index = Index::open(&moved).unwrap();
-        let Kept::Video(video) = Video::kept(index, name, format, None).unwrap() else {
-            panic!("{name}: the index keeps the video");
-        };
-        assert!(frames(*video) == of_file, "{name}");
-
-        // and one frame, as a program that shows a scene asks it
-        let index = Index::open(&moved).unwrap();
-        let Kept::Video(mut video) = Video::kept(index, name, format, None).unwrap() else {
-            panic!("{name}: the index keeps the video");
-        };
-        let at = of_file[of_file.len() / 2].time_ms;
-        assert!(video.next(at).as_ref() == Some(&of_file[of_file.len() / 2]));
+        // and where the index, of version 1, has the video as it is
+        let plain = top.path().join("plain.aildb");
+        let bytes = std::fs::read(kept(name)).unwrap();
+        as_it_is(&moved, &plain, name, &bytes);
+        let form = Index::open(&plain).unwrap().attachments()[name].form;
+        assert_eq!(form, Form::Raw, "{name}");
+        every_frame(&plain, name, format);
     }
+}
+
+/// The sections of an index in one of version 1, with the bytes of
+/// its one original and no record.
+fn as_it_is(from: &Path, to: &Path, name: &str, bytes: &[u8]) {
+    let index = Index::open(from).unwrap();
+    let old = index.header();
+    let header = Header::new(old.dimension, old.measure).unwrap();
+    let mut w = Writer::create(to, header).unwrap();
+    for (section, bytes) in &index.root().sections {
+        if section != aildb::format::attachment::SECTION {
+            w.sections().insert(section.clone(), bytes.clone());
+        }
+    }
+    w.attach(name, bytes.len() as u64, &mut &bytes[..]).unwrap();
+    w.publish().unwrap();
+}
+
+fn every_frame(moved: &Path, name: &str, format: &str) {
+    let of_file = frames(Video::open(&kept(name), format).unwrap());
+    assert!(of_file.len() >= 30, "{name}: {}", of_file.len());
+    let index = Index::open(moved).unwrap();
+    let Kept::Video(video) = Video::kept(index, name, format, None).unwrap() else {
+        panic!("{name}: the index keeps the video");
+    };
+    assert!(frames(*video) == of_file, "{name}");
+
+    // and one frame, as a program that shows a scene asks it
+    let index = Index::open(moved).unwrap();
+    let Kept::Video(mut video) = Video::kept(index, name, format, None).unwrap() else {
+        panic!("{name}: the index keeps the video");
+    };
+    let at = of_file[of_file.len() / 2].time_ms;
+    assert!(video.next(at).as_ref() == Some(&of_file[of_file.len() / 2]));
 }
 
 /// What is given where there is no video to read: an index that
@@ -120,8 +153,13 @@ fn what_an_index_gives_that_has_no_video_to_read() {
     let stop = AtomicBool::new(false);
     let bytes = std::fs::read(kept("scenes.mp4")).unwrap();
     assert_eq!(
-        original_until(&index, "scenes.mp4", Some(&stop)).unwrap(),
-        Some(Original::Kept(&bytes[..]))
+        original_until(&index, "scenes.mp4", Some(&stop))
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &bytes[..]
     );
     assert!(matches!(
         Video::kept(open(), "scenes.mp4", "mp4", Some(&stop)).unwrap(),

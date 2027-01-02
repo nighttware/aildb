@@ -265,6 +265,11 @@ enum Command {
     Compact {
         /// The file of the index
         file: PathBuf,
+        /// Compress the files that the index keeps, and keep equal ones
+        /// once, from now on: an aildb before 0.5.0 does not read the
+        /// index then
+        #[arg(long)]
+        compress: bool,
     },
     /// Write the bytes that an index keeps of a file to a file
     Original {
@@ -504,7 +509,7 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             };
             target.and_then(|t| mcp::run(t, engine, out))
         }
-        Command::Compact { file } => compact::run(&file, out),
+        Command::Compact { file, compress } => compact::run(&file, compress, out),
         Command::Original { file, path, output } => original::run(&file, &path, &output, out),
         Command::Restore { file, output } => restore::run(&file, &output, out),
     };

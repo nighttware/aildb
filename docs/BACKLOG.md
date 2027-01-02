@@ -358,6 +358,11 @@ What is done, under the step of `TODO.md` it was an item of.
   corpus `ail` the data are a tenth of the file and `xz -9` would
   take less than a twelfth of it away, so the data stay as they are
   (`docs/index.md`, 2026-12-07).
+- [x] `make parts INDEX=FILE` says every byte of a file once: the
+  originals, the zeros after them, the headers, the roots, what no
+  root names any more and the tail, which add up to the file, and the
+  originals by the ending of their names with how many bytes are of
+  distinct contents (`tests/example_parts.rs`, 2027-01-01).
 - [x] The numbers at which a run compacts, measured: `make bench
   SEGMENTS=` for 4, 16, 64 and 256 segments of 100,000 records, and
   `aildb compact` of each. An exact search costs little more from 4
@@ -529,6 +534,16 @@ What is done, under the step of `TODO.md` it was an item of.
   in the same video are beside them, and either is found alone; a
   video without a sound has its scenes, and one of which neither is
   read is said with why of each (2026-12-18).
+- [x] The originals of an index compressed without loss (2027-01-01):
+  version 2 of the format, in which each is in frames of 256 KiB that
+  Zstandard compressed one by one, or as it is where they do not leave
+  out a fiftieth, and equal ones are one block after a compaction. A new
+  index that keeps its files is of it, `aildb compact --compress`
+  makes an index of version 1 one of it, and every later run keeps the
+  version an index has. A search decodes none, and a reader that seeks
+  one frame (`docs/format.md`, `docs/index.md`,
+  `tests/store_compressed.rs`, `tests/store_shared.rs`,
+  `tests/index_compressed.rs`, `tests/index_version.rs`).
 
 ## 7. The MCP server
 
@@ -1015,3 +1030,9 @@ What is done, under the step of `TODO.md` it was an item of.
   is given twice is refused; a multiplier of any size reads every
   record; and what the table of a segment says is beside what the rule
   begins with (`benches/`, `tests/bench_runs.rs`).
+- [x] The figures of `docs/performance.md` on the machine that is no
+  virtual one are those of 0.5.0, with ten million records beside the
+  other sizes (2027-01-01): `make bench` of each size, of `l2` and
+  `dot`, of 4, 64 and 256 segments and with the files on a disk, and
+  `make originals`, at the revision `b68dc99`
+  ([bench-0.5.0.md](../.agents/knowledge/testing/bench-0.5.0.md)).

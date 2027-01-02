@@ -527,6 +527,46 @@ the two has no original until the next run, which finds it changed
 and reads it. None of it is held in memory: the file is read once
 more, in pieces, as it is written and summed.
 
+A new index that keeps its files is of version 2 of the format
+([format.md](format.md)), of a directory and of a repository, and an
+aildb before 0.5.0 does not read it. One that was there stays of the
+version it has, whatever a run does with it: also one that a run makes
+anew for another model, or compacts. One that is begun with `--store
+off` is of version 1, and stays so when it is told to keep its files.
+
+Bytes that the index names and that cannot be read are an error of
+`original` and of `restore`, with status 3, and no file is written. A
+file whose bytes were never kept is none: that is said, and the next
+run keeps them. A run over the directory keeps again the bytes of a
+file whose block it cannot find, or of which the table of frames is not
+one, wherever in the table that is; the run that a search makes of its
+directory does so too, and a search with `--stale` looks at none of
+them. What is looked at is the shape of the table: that each frame has
+bytes, begins where the one before ends and is within the block. None is
+decoded, so an end that is a wrong one and still between its neighbours,
+and bytes that were changed within a frame, are not seen by a run, which
+leaves them. `aildb check` finds both, and `original` and `restore`
+refuse them.
+
+In an index of version 2 they are compressed
+without loss, in frames of 256 KiB of the file, each by itself with
+Zstandard at its level 3: a reader that seeks decodes the frame it is
+in and no other, and a search decodes none. A file is stored as it is
+where its frames do not leave out a fiftieth of it, and where the
+first four do not the rest is not tried: so a photograph or a video is
+most often read from where the index is mapped
+([performance.md](performance.md#the-originals-compressed)). The name
+of a file says nothing here. The bytes are still read once: where the frames are given up, what was read
+is made of them again. While a file of more than 1 MiB is compressed its
+frames are in a file beside the index
+([durability.md](durability.md#a-new-file)).
+
+Two paths with the same bytes have one copy of them after a
+compaction of such an index, and each loses nothing when the other is
+written or goes away. A run that only appends writes the bytes of every
+path. An index of version 1 becomes one of version 2 by `aildb compact
+--compress` ([usage.md](usage.md#compact)).
+
 The bytes that the index keeps no longer stay in the file until it
 is compacted, as the records that were taken out do
 ([what a run does again](#what-a-run-does-again)).
@@ -535,9 +575,12 @@ is compacted, as the records that were taken out do
 ([usage.md](usage.md#original)), `aildb restore FILE -o DIRECTORY`
 those of every file ([usage.md](usage.md#restore)), and a program that
 calls the library asks `index::original` for them, with an index that is open
-and the path: it gives the bytes where the file of the index is
-mapped, copies none, and has summed them, by the CRC-32 of the root
-and by the SHA-256 and the length that the list of the files has.
+and the path: it gives a `store::Payload`, by which the bytes are
+read whole or a piece at a time from where the file of the index is
+mapped, and has summed them, by the CRC-32 of the root and by the
+SHA-256 and the length that the list of the files has. To seek in
+them, as a player does, is for `store::AttachmentReader`, which holds
+the index and sums nothing.
 Of a path whose bytes the index has not it says why
 (`index::NotKept`): no such file, a file without a record, an index
 made with `--store off`, or records that an aildb before 0.4.0

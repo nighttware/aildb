@@ -142,3 +142,57 @@ fn a_point_that_is_not_named_stops_nothing() {
     );
     assert_eq!(r.code, Some(0));
 }
+
+/// A compaction that compresses what the index keeps, ended at each of
+/// its points: the index is of the one version or of the other, with
+/// every attachment, and the next one is as if none was ended.
+#[test]
+fn killed_as_it_compresses() {
+    let text: Vec<u8> = (0..200_000)
+        .flat_map(|i| format!("line {i}\n").into_bytes())
+        .collect();
+    for (point, published) in [
+        ("attachment-compressed", false),
+        ("attachment-written", false),
+        ("segments-synced", false),
+        ("root-written", false),
+        ("file-synced", false),
+        ("renamed", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = Maker::new();
+        m.segment("a", 4, true).root();
+        let path = m.write(dir.path(), "i");
+        let mut w = aildb::store::Writer::append(&path).unwrap();
+        for name in ["a", "b"] {
+            w.attach(name, text.len() as u64, &mut &text[..]).unwrap();
+        }
+        w.publish().unwrap();
+        drop(w);
+        let args = ["compact".as_ref(), path.as_os_str(), "--compress".as_ref()];
+        let r = aildb_env(&args, &[("AILDB_STOP", point)]);
+        assert_ne!(r.code, Some(0), "{point}: the command was not ended");
+        let whole = |version: u32| {
+            let index = Index::open(&path).unwrap();
+            let report = index.verify().unwrap();
+            assert_eq!(
+                (report.version, report.attachments),
+                (version, 2),
+                "{point}"
+            );
+            for name in ["a", "b"] {
+                let payload = index.attachment(name).unwrap().unwrap();
+                assert!(payload.bytes().unwrap() == text, "{point}");
+            }
+        };
+        whole(if published { 2 } else { 1 });
+        // the new file alone: that of the frames has no name, or goes
+        // with the process
+        let left = common::temporary(dir.path());
+        assert_eq!(left.len(), usize::from(!published), "{point}: {left:?}");
+        let again = aildb_env(&args, &[]);
+        assert_eq!(again.code, Some(0), "{point}: {}", again.err);
+        whole(2);
+        assert_eq!(common::temporary(dir.path()), Vec::<String>::new());
+    }
+}

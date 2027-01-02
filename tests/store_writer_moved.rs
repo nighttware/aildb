@@ -89,7 +89,10 @@ fn a_root_that_came_after_that_of_a_writer_stays() {
                 drop(w);
                 let index = Index::open(&path).unwrap();
                 index.verify().unwrap();
-                assert_eq!(index.attachment("a").unwrap(), Some(&b"first"[..]));
+                assert_eq!(
+                    index.attachment("a").unwrap().unwrap().bytes().unwrap(),
+                    &b"first"[..]
+                );
             }
         }
     }

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use aildb::error::{Error, Result};
 use aildb::index::{Original, index_path, original};
-use aildb::store::Index;
+use aildb::store::{Index, Payload};
 
 pub fn run(file: &Path, path: &str, output: &Path, out: &mut dyn Write) -> Result<()> {
     let file = match file.is_dir() {
@@ -39,11 +39,12 @@ pub fn run(file: &Path, path: &str, output: &Path, out: &mut dyn Write) -> Resul
             output.display()
         )));
     }
-    write(output, bytes).map_err(|e| Error::io(format!("cannot write {}", output.display()), e))?;
-    let sum: String = Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    // the sum of what is written, which was summed before against what
+    // the index says of it
+    let mut sum = Sha256::new();
+    write(output, &bytes, &mut sum)
+        .map_err(|e| Error::io(format!("cannot write {}", output.display()), e))?;
+    let sum: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
     // the file has its name from here on, and an error is of the
     // line alone: it says so, and is not the line of a file that was
     // not written. The output is flushed here for the error of a
@@ -101,7 +102,7 @@ fn is_index(index: &Path, output: &Path) -> std::io::Result<bool> {
 /// names a file that is not there, which is made as a new file is,
 /// whole or not at all. Where the system does not say what is
 /// there, or what a link names, nothing is written.
-fn write(output: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write(output: &Path, bytes: &Payload, sum: &mut Sha256) -> std::io::Result<()> {
     let there = match std::fs::metadata(output) {
         Ok(m) => Some(m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -109,7 +110,9 @@ fn write(output: &Path, bytes: &[u8]) -> std::io::Result<()> {
     };
     let link = std::fs::symlink_metadata(output).is_ok_and(|m| m.file_type().is_symlink());
     let place = match (&there, link) {
-        (Some(m), _) if !m.is_file() => return std::fs::write(output, bytes),
+        (Some(m), _) if !m.is_file() => {
+            return copy(bytes, &mut std::fs::File::create(output)?, sum);
+        }
         (Some(_), true) => output.canonicalize()?,
         (None, true) => named(output)?,
         (_, false) => output.to_path_buf(),
@@ -119,8 +122,7 @@ fn write(output: &Path, bytes: &[u8]) -> std::io::Result<()> {
         _ => Path::new("."),
     };
     let (temporary, mut file) = temporary(dir)?;
-    let written = file
-        .write_all(bytes)
+    let written = copy(bytes, &mut file, sum)
         .and_then(|()| {
             // the file that was there gives its mode to the one that
             // takes its place, where the system has one to give: a
@@ -139,6 +141,21 @@ fn write(output: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// The bytes written to `to` a piece at a time, and summed.
+fn copy(bytes: &Payload, to: &mut std::fs::File, sum: &mut Sha256) -> std::io::Result<()> {
+    let mut pieces = bytes.pieces();
+    loop {
+        let piece = pieces
+            .next_piece()
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+        let Some(piece) = piece else {
+            return Ok(());
+        };
+        sum.update(piece);
+        to.write_all(piece)?;
+    }
 }
 
 /// The links that are followed from the one that is named to a file
