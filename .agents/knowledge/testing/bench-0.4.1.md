@@ -10,15 +10,16 @@ status: current
 Every figure here was printed by `make bench` on 2026-12-30 at the
 revision `a272ac3` (0.4.1), rustc 1.99.0, a 12th Gen Intel Core
 i7-12700H with 20 threads and 61 GB of memory, Linux 7.0, the measure
-`cosine`, 200 queries. The pages of the site have the figures of the
-first run of each size. What a row is, `docs/performance.md` says.
+`cosine`, 200 queries. Those of 0.5.0 are in
+[bench-0.5.0.md](bench-0.5.0.md). What a row is,
+`docs/performance.md` says.
 
 - **The engine is that of the installed 0.4.1.** That executable is of
   the revision `2b05e97`, whose `src/`, `benches/`, `build.rs`,
   `Cargo.toml` and `Cargo.lock` are those of `a272ac3`. The bench
   times the library, so its own executable was compiled.
-- **The search with `recall 0.95` is slower than the first tables of
-  `docs/performance.md` and finds more.** Those are of `f68a310`,
+- **The search with `recall 0.95` is slower than the tables of 2026-12-06
+  and finds more.** Those were of `f68a310`,
   whose search read the groups of its table alone. At a million
   records it took 1.16 ms at the median and found 0.970 near and
   0.548 anywhere; it takes 1.72 ms and finds 1.000 and 0.910. The

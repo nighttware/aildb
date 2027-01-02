@@ -1,35 +1,41 @@
 //! Files beside an index that hold, while it is written, what a writer
 //! would otherwise hold in memory for each record: they are written
-//! once, mapped, and removed when they are let go
-//! (`docs/durability.md`, "A new file").
+//! once, mapped, and gone when they are let go, also when the process
+//! is killed (`docs/durability.md`, "A new file").
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use memmap2::{Mmap, MmapMut};
 
+use super::writer::exclusive;
 use crate::error::{Error, Result};
 
-/// A file that is removed when this is dropped.
+/// A file that the system removes when this is dropped, or when the
+/// process ends however it ends.
 pub struct Scratch {
     path: PathBuf,
     file: File,
 }
 
 impl Scratch {
-    /// The file `<beside>.<tag>`, made anew and empty.
-    pub fn create(beside: &Path, tag: &str) -> Result<Scratch> {
-        let mut name = beside.as_os_str().to_os_string();
-        name.push(".");
-        name.push(tag);
-        let path = PathBuf::from(name);
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)
-            .map_err(|e| Error::io(format!("cannot create {}", path.display()), e))?;
+    /// A file beside `index` that was not there.
+    pub fn create(index: &Path) -> Result<Scratch> {
+        let mut how = OpenOptions::new();
+        how.read(true).write(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // GENERIC_READ, GENERIC_WRITE and DELETE, and
+            // FILE_FLAG_DELETE_ON_CLOSE, which needs the last of them
+            how.access_mode(0xC001_0000).custom_flags(0x0400_0000);
+        }
+        let (path, _, file) = exclusive(index, &mut how)?;
+        // the file has no name from here on, and its bytes are there
+        // for as long as it is open or mapped
+        #[cfg(unix)]
+        std::fs::remove_file(&path)
+            .map_err(|e| Error::io(format!("cannot remove {}", path.display()), e))?;
         Ok(Scratch { path, file })
     }
 
@@ -42,7 +48,7 @@ impl Scratch {
     }
 
     /// What was written to the file, mapped to be read. The file is
-    /// removed when the bytes are dropped.
+    /// gone when the bytes are dropped.
     pub fn read(self) -> Result<Bytes> {
         let len = self.file.metadata().map_err(|e| self.error(e))?.len();
         if len == 0 {
@@ -82,12 +88,6 @@ impl Scratch {
     }
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
 /// The bytes of a scratch file. The mapping is declared before the
 /// file, so it is let go before the file is removed.
 pub struct Bytes {
@@ -114,11 +114,11 @@ pub enum Numbers {
 }
 
 impl Numbers {
-    /// `len` numbers, all 0: in a file `<beside>.<tag>` if `beside`
+    /// `len` numbers, all 0: in a scratch file if `beside`
     /// names one, in memory otherwise.
-    pub fn new(len: usize, beside: Option<&Path>, tag: &str) -> Result<Numbers> {
+    pub fn new(len: usize, beside: Option<&Path>) -> Result<Numbers> {
         match beside {
-            Some(path) => Scratch::create(path, tag)?.numbers(len),
+            Some(path) => Scratch::create(path)?.numbers(len),
             None => Ok(Numbers::Held(vec![0; len])),
         }
     }

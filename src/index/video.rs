@@ -21,8 +21,8 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::units::TimeBase;
 
 use super::audio::{Track, video_codec};
-use super::{NotKept, Original as Bytes, original_until};
-use crate::store::Index;
+use super::{NotKept, Original, original_until};
+use crate::store::{AttachmentReader, Index};
 
 /// A frame of a video: its three planes of 8 bits, the brightness
 /// of each point and the two of the colour, which have one value
@@ -414,63 +414,13 @@ pub enum Kept {
     Stopped,
 }
 
-/// The bytes that an index keeps of a file, as a file that is read
-/// and sought in: the index is held, and the bytes are asked of it
-/// at each reading, where it is mapped.
-struct Original {
-    index: Index,
-    path: String,
-    at: u64,
-    len: u64,
-}
-
-impl std::io::Read for Original {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        // the index had them when they were summed, and is the same
-        // mapping since; nothing is read of one that has them not
-        let bytes = self
-            .index
-            .attachment(&self.path)
-            .ok()
-            .flatten()
-            .unwrap_or(&[]);
-        let from = usize::try_from(self.at)
-            .unwrap_or(usize::MAX)
-            .min(bytes.len());
-        let n = out.len().min(bytes.len() - from);
-        out[..n].copy_from_slice(&bytes[from..from + n]);
-        self.at += n as u64;
-        Ok(n)
-    }
-}
-
-impl std::io::Seek for Original {
-    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
-        let at = match to {
-            std::io::SeekFrom::Start(at) => Some(at),
-            std::io::SeekFrom::End(by) => self.len.checked_add_signed(by),
-            std::io::SeekFrom::Current(by) => self.at.checked_add_signed(by),
-        };
-        match at {
-            Some(at) => {
-                self.at = at;
-                Ok(at)
-            }
-            None => Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "a place before the first byte",
-            )),
-        }
-    }
-}
-
-impl MediaSource for Original {
+impl MediaSource for AttachmentReader<Index> {
     fn is_seekable(&self) -> bool {
         true
     }
 
     fn byte_len(&self) -> Option<u64> {
-        Some(self.len)
+        Some(self.len())
     }
 }
 
@@ -505,17 +455,14 @@ impl Video {
         format: &str,
         stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> crate::error::Result<Kept> {
-        let len = match original_until(&index, path, stop)? {
+        match original_until(&index, path, stop)? {
             None => return Ok(Kept::Stopped),
-            Some(Bytes::NotKept(why)) => return Ok(Kept::NotKept(why)),
-            Some(Bytes::Kept(bytes)) => bytes.len() as u64,
-        };
-        let source = Original {
-            index,
-            path: path.to_string(),
-            at: 0,
-            len,
-        };
+            Some(Original::NotKept(why)) => return Ok(Kept::NotKept(why)),
+            Some(Original::Kept(_)) => {}
+        }
+        // the index has just given it
+        let source = AttachmentReader::new(index, path)?
+            .ok_or_else(|| crate::error::Error::invalid("the index has not the bytes it gave"))?;
         Ok(match Video::from(Box::new(source), format) {
             Ok(video) => Kept::Video(Box::new(video)),
             Err(why) => Kept::Unread(why),

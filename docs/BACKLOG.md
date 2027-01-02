@@ -358,6 +358,11 @@ What is done, under the step of `TODO.md` it was an item of.
   corpus `ail` the data are a tenth of the file and `xz -9` would
   take less than a twelfth of it away, so the data stay as they are
   (`docs/index.md`, 2026-12-07).
+- [x] `make parts INDEX=FILE` says every byte of a file once: the
+  originals, the zeros after them, the headers, the roots, what no
+  root names any more and the tail, which add up to the file, and the
+  originals by the ending of their names with how many bytes are of
+  distinct contents (`tests/example_parts.rs`, 2027-01-01).
 - [x] The numbers at which a run compacts, measured: `make bench
   SEGMENTS=` for 4, 16, 64 and 256 segments of 100,000 records, and
   `aildb compact` of each. An exact search costs little more from 4
@@ -529,6 +534,16 @@ What is done, under the step of `TODO.md` it was an item of.
   in the same video are beside them, and either is found alone; a
   video without a sound has its scenes, and one of which neither is
   read is said with why of each (2026-12-18).
+- [x] The originals of an index compressed without loss (2027-01-01):
+  version 2 of the format, in which each is in frames of 256 KiB that
+  Zstandard compressed one by one, or as it is where they do not leave
+  out a fiftieth, and equal ones are one block after a compaction. A new
+  index that keeps its files is of it, `aildb compact --compress`
+  makes an index of version 1 one of it, and every later run keeps the
+  version an index has. A search decodes none, and a reader that seeks
+  one frame (`docs/format.md`, `docs/index.md`,
+  `tests/store_compressed.rs`, `tests/store_shared.rs`,
+  `tests/index_compressed.rs`, `tests/index_version.rs`).
 
 ## 7. The MCP server
 
@@ -865,3 +880,159 @@ What is done, under the step of `TODO.md` it was an item of.
 - [x] Link the listing of the MCP server on Glama (2026-12-30):
   `glama.json` names the maintainer who may claim it, and the
   README has the link to it (`README.md`).
+- [x] Write every file that an index keeps to a directory
+  (2027-01-01): `aildb restore FILE -o DIRECTORY` and
+  `index::restore::restore`, to a new directory or an empty one, with
+  the files it has no bytes of said with why. A path that leaves the
+  directory is refused before anything is written (`docs/usage.md`,
+  `tests/cli_restore.rs`).
+- [x] The index of a repository of git that is not on the disk
+  (2027-01-01): `aildb index -r REPOSITORY` and
+  `index::repository::run_repository` fetch its last commit, index it
+  to a file of its own and remove the copy; the file says the
+  repository and the commit, and a run on the same commit fetches
+  nothing. `aildb search FILE --text` and `--image` take the file of
+  an index (`docs/index.md`, `tests/cli_repository.rs`).
+- [x] No file is written or removed that the run did not make
+  (2027-01-01): the files beside an index have names that are free,
+  the index of a repository is of no other run, a copy that is removed
+  has a mark, and a restored file takes no place that is taken
+  (`docs/durability.md`, `docs/index.md`, `docs/usage.md`,
+  `tests/cli_compact.rs`, `tests/index_repository_race.rs`,
+  `tests/index_restore_race.rs`).
+- [x] A program that knows no lock loses no file to a run
+  (2027-01-01): a new index takes a name that is free or the place of
+  the file that was read, and a restore looks at its directories and
+  at the bytes of each file it placed (`docs/durability.md`,
+  `docs/usage.md`, `tests/index_repository_race.rs`,
+  `tests/index_restore_race.rs`, `tests/store_writer.rs`,
+  `tests/index_moved.rs`, `tests/store_writer_moved.rs`).
+- [x] The files of a repository are those of its last commit, byte for
+  byte, and are read again by readers that are new (2027-01-01;
+  `docs/index.md`, `tests/cli_repository.rs`,
+  `tests/index_repository_readers.rs`).
+- [x] What a search by `recall` misses (2026-12-31): `make
+  bench-recall`, and the share by which it reads on widened by what
+  is asked for in an index of one segment (`docs/format.md`,
+  `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` in rounds (2026-12-31): in an index of one
+  segment with `cosine` or `dot` the groups to read are chosen again
+  from all that was read, until none may hold a record
+  (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] The search of a segment with groups and removed records in a
+  build that checks its sums (2026-12-31): it ended where a group lay
+  outside a run of the records left (`tests/store_reader.rs`).
+- [x] The checks of a search by `recall` (2026-12-31): each run of
+  `make bench-recall` in a directory of its own
+  (`tests/bench_runs.rs`), its rule compared with the engine by the
+  groups read and the records found for every share, and the same
+  rounds on any number of threads (`tests/search_threads.rs`).
+- [x] A search by `recall` in steps (2026-12-31): with `cosine` or
+  `dot`, in any number of segments, the groups that may hold a record
+  are read the most promising first, and the search ends after two
+  steps that find nothing (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] The groups of a segment ranked by all the threads (2026-12-31):
+  in an index of ten million records a search by `recall` 0.95 for a
+  query like the records takes 2.93 ms where it took 3.94, and reads
+  the same (`src/search/groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` measured with passages, and in two to
+  sixteen segments (2026-12-31): 0.9962 found for 0.95 in one segment
+  and 0.9798 in 16
+  ([recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] The loops of the scores (2026-12-31): each over whole runs of 16
+  elements is a function of its own, which the compiler does not take
+  apart. The exact search of ten million records takes 180.95 ms where
+  it took 301.94, on any processor and with the same bits
+  (`tests/search_sums.rs`,
+  [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
+- [x] The loops of the scores with AVX2 where the processor has it
+  (2026-12-31), chosen as the program runs and with the same bits as
+  without it: the exact search of a million records with one thread
+  takes 69.91 ms where it took 115.96, and a processor without AVX2
+  runs the other version (`tests/search_sums.rs`,
+  [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
+- [x] A processor without the instructions of the engine of the models
+  (2026-12-31): a command that needs a model says which are missing and
+  ends with 7, where the system ended it; how an executable for such a
+  processor is built (`docs/install.md`, `tools/old-cpu-check.sh`).
+- [x] A search by `recall` measured in 16 segments at ten million
+  records, with `dot` and `l2`, with queries of another domain and with
+  a second model (2026-12-31): in one segment the present rule finds
+  what 0.4.1 found or more, and in 16 a recall of 0.99 finds less for
+  passages. `NORMS=S` gives the records of `make bench-recall` lengths
+  (`benches/recall.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] What many readers, `build` and little memory do to a search
+  (2026-12-31): eight readers of a process take all the processor gives,
+  `build` of a million passages takes less than half the time it took,
+  and an index of 39 GB is searched by `recall` 0.95 in 8 GB of memory
+  ([readers.md](../.agents/knowledge/testing/readers.md),
+  [reading-integers.md](../.agents/knowledge/testing/reading-integers.md)).
+- [x] A search by `recall` of 0.99 or more reads every group that may
+  hold a record (2026-12-31): in 16 segments it finds 0.9953 at ten
+  million records where it found 0.9533, and takes 107.08 ms where it
+  took 57.21; below 0.99 nothing changed (`docs/format.md`,
+  `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` with `l2` finds what is asked for, and 16
+  segments find 0.95 for passages (2026-12-31): `l2` has the widths and
+  the steps of `cosine` and `dot` and finds 0.990 for 0.95 at a million
+  records where it found 0.792, and a step has more groups the smaller
+  they are, so that one that finds nothing ends the search
+  (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] A search by `recall` with `dot` where the lengths of the records
+  differ (2026-12-31): for 0.95 at a million records it takes 0.65 ms
+  where it took 10.65, and in 16 segments 5.15 where it took 17.97, and
+  finds 0.954 or more (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] Two to sixteen segments at ten million records, queries that arrive
+  at a rate, an exact search in place of the last steps, and the engine
+  of the models without AVX, measured (2026-12-31): four segments find
+  the least, eight to sixteen searches at once keep the longest waits
+  from growing, the exact search gains 2 ms at the most and is not made,
+  and the engine without AVX takes ten times as long
+  ([recall-width.md](../.agents/knowledge/testing/recall-width.md),
+  [readers.md](../.agents/knowledge/testing/readers.md)).
+- [x] A search by `recall` at ten million records finds what is asked
+  for (2027-01-01): the share it measures has a least value, and it
+  reads six groups of a segment first. For 0.95 and a query unlike the
+  records it finds 0.9935 in one segment where it found 0.9295, 0.9660
+  in four where it found 0.8215 and 0.9725 in 16 where it found 0.8810,
+  and between two centres 1.0000 where it found 0.7400
+  (`docs/format.md`, `tests/search_groups.rs`,
+  [recall-width.md](../.agents/knowledge/testing/recall-width.md)).
+- [x] An exact search with `l2` of an index with groups and integers
+  finds the nearest at every distance (2027-01-01): since 0.3.0 the
+  groups read last were bounded by the square of a distance where the
+  integers bound the distance, and with distances below 1 a nearest
+  record could be left out. A search without the integers, by `cosine`
+  or by `dot`, and an index without groups were right
+  (`docs/format.md`, `tests/search_groups.rs`).
+- [x] `make bench-recall` holds a search to answers that no part of it
+  made (2027-01-01): they are of the vectors without the integers, some
+  of them are held to every record scored by hand, and the groups of
+  each round are compared in their order. A setting that says nothing is
+  refused before a file is written, runs that start together make the
+  files they share once, `NORMS` changes the lengths and nothing else,
+  the searches are timed in both orders, and each line of the results
+  has the records found and wanted (`benches/recall.rs`,
+  `benches/common/mod.rs`, `tests/bench_runs.rs`).
+- [x] `make bench` and `make bench-recall` refuse and report alike
+  (2027-01-01): the shape of the records is read by one function, which
+  knows the most dimensions and segments of a file; an exact search is
+  held to the order; a number of threads is timed with and without the
+  start of them; the command is waited for and not asked; a share that
+  is given twice is refused; a multiplier of any size reads every
+  record; and what the table of a segment says is beside what the rule
+  begins with (`benches/`, `tests/bench_runs.rs`).
+- [x] The figures of `docs/performance.md` on the machine that is no
+  virtual one are those of 0.5.0, with ten million records beside the
+  other sizes (2027-01-01): `make bench` of each size, of `l2` and
+  `dot`, of 4, 64 and 256 segments and with the files on a disk, and
+  `make originals`, at the revision `b68dc99`
+  ([bench-0.5.0.md](../.agents/knowledge/testing/bench-0.5.0.md)).

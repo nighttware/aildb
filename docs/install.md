@@ -72,7 +72,9 @@ has the other clients.
 
 ## Built from the sources
 
-With Rust, CMake, a C++ compiler and libclang:
+With Rust, CMake, a C++ compiler and libclang (a build with
+`--no-default-features`, without the engines and the decoders of video,
+needs Rust and a C compiler, for Zstandard):
 
 ```
 make            # target/release/aildb
@@ -118,12 +120,51 @@ nomic-embed-text v1.5 of 4 bits, which is fetched, it indexes three
 files and finds one of them by words, on the processor and on the
 card of the runner.
 
+### A processor without AVX2
+
+A search with a vector, `build`, `compact` and all that needs no model
+run on every x86-64: the scores are computed with AVX2 where the
+processor has it and without it where it has not, and are the same.
+
+The engine of the models, llama.cpp and whisper.cpp, is compiled for
+AVX, AVX2, BMI2, F16C and FMA, which processors of Intel have since
+2013 and of AMD since 2015, though not in every model. On another, a
+command that needs a model says which of them the processor has not
+and ends with 7. An executable for such a processor, whose engine
+takes some ten times as long to embed a text, is built from the
+sources with
+
+```
+GGML_AVX=OFF GGML_AVX2=OFF GGML_BMI2=OFF GGML_F16C=OFF GGML_FMA=OFF \
+      CARGO_TARGET_DIR=build/target-old cargo build --release
+```
+
+in a directory of its own, beside the usual one. `make old-cpu-check`
+runs an executable on a Nehalem that QEMU simulates: the usual one has
+to say there what it lacks, and this one, with `ENGINE=starts`, has to
+start its engine.
+
 ## A program that calls the library
 
 A program names aildb as a dependency by the address of this
 repository and a tag, and calls `src/lib.rs`. What is public there
 can be another from one version to the next. A program that was
-written for 0.3.2 is changed in these places for 0.4.0:
+written for 0.4.1 is changed in these places for 0.5.0:
+
+| A program for 0.4.1 | For 0.5.0 |
+|---|---|
+| takes the bytes of `index::Original::Kept` or of `store::Index::attachment` as a slice | each gives a `store::Payload`: `bytes` gives them all, borrowed from the mapping where the file has them as they were and made in memory where not, `raw` only those of the mapping, and `pieces` a piece at a time. `Original::bytes` is the first of these for an original |
+| makes a `format::attachment::Attachment` | `Attachment::raw` makes the one it was; it has `stored`, `stored_crc` and `form` too, what the file has of its bytes |
+| calls `format::attachment::encode` or `decode` | each has the version of the file before its argument |
+| makes a `format::Header` with every member, or a `store::Report` | the first has `version`, and `Header::new` makes the one it was; the second has `version` and `stored` |
+| takes every index to be of version 1 | `index::run` makes a new index of version 2, whose originals are compressed, if it is to keep them, which an aildb before 0.5.0 refuses; one that was there keeps its version ([format.md](format.md)), `Header::version` |
+
+What is new: `store::AttachmentReader`, an attachment as a file that is
+read and sought in, which holds the index or a reference to one; and
+`store::compress`, the compaction of `aildb compact --compress`.
+
+One that was written for 0.3.2 is changed in these places for 0.4.0
+too:
 
 | A program for 0.3.2 | For 0.4.0 |
 |---|---|

@@ -54,6 +54,12 @@ impl TopK {
             .flatten()
     }
 
+    /// The last of the kept records: another than before, once as many
+    /// are kept as were asked for, if a record entered.
+    pub fn last(&self) -> Option<&Scored> {
+        self.heap.peek()
+    }
+
     /// The kept records, in no order.
     pub fn kept(&self) -> impl Iterator<Item = &Scored> {
         self.heap.iter()

@@ -85,7 +85,7 @@ The MCP server has a page on [Glama](https://glama.ai/mcp/servers/nighttware/ail
 - [docs/container.md](docs/container.md): aildb in a container: the image, a directory and a model that are mounted
 - [docs/format.md](docs/format.md): the file of an index and what a reader checks
 - [docs/durability.md](docs/durability.md): what a writer leaves when it is interrupted or power is lost
-- [docs/performance.md](docs/performance.md): the time of a search at 10,000, 100,000 and 1,000,000 records
+- [docs/performance.md](docs/performance.md): the time of a search at 10,000 to 10,000,000 records
 - [docs/evaluation.md](docs/evaluation.md): `make eval`, how well queries find their lines
 - [docs/TODO.md](docs/TODO.md): what is left to do, and [docs/BACKLOG.md](docs/BACKLOG.md): what is done
 - [AGENTS.md](AGENTS.md): guidance for AI coding agents, and the rules of the repository

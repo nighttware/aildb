@@ -20,7 +20,7 @@ fn a_valid_file() {
         format!(
             "{{\"version\":1,\"dimension\":2,\"measure\":\"l2\",\"records\":4,\"removed\":1,\
              \"segments\":2,\"groups\":0,\"int8\":0,\"sequence\":1,\"bytes\":{},\"tail\":0,\"sections\":{{}},\
-             \"attachments\":0,\"attached\":0,\"detached\":0}}\n",
+             \"attachments\":0,\"attached\":0,\"stored\":0,\"detached\":0}}\n",
             m.bytes.len()
         )
     );
@@ -60,7 +60,7 @@ fn files_that_are_not_valid() {
     b[9] = 1; // the version 257
     cases.push((
         b,
-        "the file has the version 257, and this aildb reads the version 1",
+        "the file has the version 257, and this aildb reads the versions 1 and 2",
     ));
     let mut b = good.clone();
     b[200] ^= 4; // a byte of the records part

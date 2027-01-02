@@ -1,11 +1,16 @@
 //! A file written again without what its root no longer names.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 
+use super::found::Found;
+use super::payload::AttachmentReader;
 use super::reader::Index;
-use super::writer::{Items, Ordered, Part, Parts, Runs, Sink, Writer, beside, lock};
-use crate::error::Result;
+use super::writer::{Expected, Items, Ordered, Part, Parts, Runs, Sink, Writer, lock};
+use crate::error::{Error, Result};
+use crate::format::VERSION;
+use crate::format::attachment::Attachment;
 use crate::format::record::{encode_keys, keys_of, rekey};
 use crate::format::rows::Rows;
 use crate::format::segment::PartKind;
@@ -33,30 +38,60 @@ pub fn compact(path: &Path) -> Result<Compacted> {
     compact_as(path, None)
 }
 
+/// `compact`, into a file of the version whose attachments are
+/// compressed, whatever the version of the index was. An aildb before
+/// 0.5.0 does not read it.
+pub fn compress(path: &Path) -> Result<Compacted> {
+    begun(path, None, true)
+}
+
 /// `compact`, with the new segment in groups if `groups` says so, and
 /// as the index was if it says nothing.
 pub fn compact_as(path: &Path, groups: Option<bool>) -> Result<Compacted> {
+    begun(path, groups, false)
+}
+
+fn begun(path: &Path, groups: Option<bool>, compressed: bool) -> Result<Compacted> {
     // a file that cannot be opened is said before a lock is made for it
     drop(Index::open(path)?);
     // the lock before the index is read: what is read is then what is
     // written again, and the files beside the index are this writer's
     // alone
-    written(path, groups, lock(path)?)
+    written(path, (groups, compressed), lock(path)?, None)
 }
 
 /// `compact_as` of the index that `writer` wrote, under the lock the
 /// writer has: no other writer has the file between what this one
 /// published and the compaction, which so writes again the index
 /// that the writer left and no other. What the writer added and did
-/// not publish is no part of it.
+/// not publish is no part of it. Where another program put another
+/// index by the name since, it is `Error::Busy` and that one is left.
 pub fn compact_held(writer: Writer, groups: Option<bool>) -> Result<Compacted> {
-    let (path, held) = writer.into_lock();
+    let (path, held, left) = writer.into_lock()?;
     crate::hook::stop("compaction-begins");
-    written(&path, groups, held)
+    written(&path, (groups, false), held, left)
 }
 
-fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Result<Compacted> {
-    let index = Index::open(path)?;
+fn written(
+    path: &Path,
+    (groups, compressed): (Option<bool>, bool),
+    held: super::writer::Lock,
+    left: Option<Found>,
+) -> Result<Compacted> {
+    let another = || {
+        Error::Busy(format!(
+            "another program wrote or moved {} before it was compacted: it is left as it is",
+            path.display()
+        ))
+    };
+    let (old, index) = match Found::open(path) {
+        // it was there as the writer ended
+        Err(_) if left.as_ref().is_some_and(|left| !left.is_at(path)) => return Err(another()),
+        found => found?,
+    };
+    if left.is_some_and(|left| left != old) {
+        return Err(another());
+    }
     index.verify()?;
     let bytes_before = index.end() + index.tail();
     let width = index.header().dimension as usize * 4;
@@ -144,7 +179,7 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
             index.header().dimension as usize,
             default_count(n),
             index.header().measure,
-            Some(&beside(path, ".tmp")),
+            Some(path),
         )?),
         false => None,
     };
@@ -204,7 +239,11 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
         order: &a.order,
     });
 
-    let mut writer = Writer::create_held(path, index.header(), held)?;
+    let header = match compressed {
+        true => index.header().compressed(),
+        false => index.header(),
+    };
+    let mut writer = Writer::create_held(path, header, held)?.expects(Expected::This(old));
     *writer.sections() = index.root().sections.clone();
     if n > 0 {
         writer.add_parts(&Parts {
@@ -219,13 +258,7 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
             groups: arranged.as_ref().map(|a| &a.part[..]),
         })?;
     }
-    // the attachments that the root names, each from where the old
-    // file is mapped: those it names no longer are left out
-    for (name, a) in index.attachments() {
-        if let Some(mut bytes) = index.attachment(name)? {
-            writer.attach(name, a.len, &mut bytes)?;
-        }
-    }
+    attach(&mut writer, &index)?;
     let bytes_after = writer.publish()?;
     drop(writer);
     Ok(Compacted {
@@ -233,4 +266,76 @@ fn written(path: &Path, groups: Option<bool>, held: super::writer::Lock) -> Resu
         bytes_before,
         bytes_after,
     })
+}
+
+/// The attachments that the root of `index` names, each from where the
+/// file is mapped: those it names no longer are left out. What is
+/// compressed already is copied as it is, and in a file whose version
+/// has one block for several those of the same bytes are one.
+fn attach(writer: &mut Writer, index: &Index) -> Result<()> {
+    let shares = writer.header().version != VERSION;
+    let compressed = index.header().version != VERSION;
+    // the blocks of the old file, each with what the new one has of it
+    let mut blocks: BTreeMap<u64, Attachment> = BTreeMap::new();
+    // one name of each of the contents that were written, by their
+    // length and their sum: two that have both may still be others
+    let mut contents: BTreeMap<(u64, u32), Vec<&str>> = BTreeMap::new();
+    for (name, a) in index.attachments() {
+        if shares {
+            if let Some(same) = blocks.get(&a.offset) {
+                writer.share(name, *same);
+                continue;
+            }
+            let alike = contents.entry((a.len, a.crc)).or_default();
+            let mut same = None;
+            for other in alike.iter() {
+                if is_same(index, name, other)? {
+                    same = writer.attachments().get(*other).copied();
+                    break;
+                }
+            }
+            if let Some(same) = same {
+                writer.share(name, same);
+                blocks.insert(a.offset, same);
+                continue;
+            }
+            alike.push(name);
+        }
+        match compressed {
+            true => writer.attach_stored(name, a, index.stored(a)?)?,
+            false => {
+                if let Some(mut bytes) = AttachmentReader::new(index, name)? {
+                    writer.attach(name, a.len, &mut bytes)?;
+                }
+            }
+        }
+        if let Some(put) = writer.attachments().get(name) {
+            blocks.insert(a.offset, *put);
+        }
+    }
+    Ok(())
+}
+
+/// Whether two attachments of the same length have the same bytes.
+fn is_same(index: &Index, one: &str, other: &str) -> Result<bool> {
+    let (Some(one), Some(other)) = (
+        AttachmentReader::new(index, one)?,
+        AttachmentReader::new(index, other)?,
+    ) else {
+        return Ok(false);
+    };
+    let mut left = one.len();
+    let (mut one, mut other) = (one, other);
+    let (mut a, mut b) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    let failed = |e| Error::io("cannot read the attachments of the index", e);
+    while left > 0 {
+        let n = left.min(a.len() as u64) as usize;
+        one.read_exact(&mut a[..n]).map_err(failed)?;
+        other.read_exact(&mut b[..n]).map_err(failed)?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+        left -= n as u64;
+    }
+    Ok(true)
 }

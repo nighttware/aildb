@@ -12,8 +12,8 @@ in words.
 The index is one file, `DIRECTORY/.aildb`, a file of
 [format.md](format.md) with the measure `cosine`. Beside it a writer
 leaves `.aildb.lock`, the lock of its writers
-([durability.md](durability.md)), and has `.aildb.tmp` while it writes
-a new file. None of the three is a file that is indexed. There is no
+([durability.md](durability.md)), and has `.aildb-new.<process>.<number>`
+while it writes a new file. None of the three is a file that is indexed. There is no
 other file and no directory of the index: the configuration and the
 list of the files that were indexed are sections of the root of the
 file, and the bytes of the files are in it
@@ -527,20 +527,140 @@ the two has no original until the next run, which finds it changed
 and reads it. None of it is held in memory: the file is read once
 more, in pieces, as it is written and summed.
 
+A new index that keeps its files is of version 2 of the format
+([format.md](format.md)), of a directory and of a repository, and an
+aildb before 0.5.0 does not read it. One that was there stays of the
+version it has, whatever a run does with it: also one that a run makes
+anew for another model, or compacts. One that is begun with `--store
+off` is of version 1, and stays so when it is told to keep its files.
+
+Bytes that the index names and that cannot be read are an error of
+`original` and of `restore`, with status 3, and no file is written. A
+file whose bytes were never kept is none: that is said, and the next
+run keeps them. A run over the directory keeps again the bytes of a
+file whose block it cannot find, or of which the table of frames is not
+one, wherever in the table that is; the run that a search makes of its
+directory does so too, and a search with `--stale` looks at none of
+them. What is looked at is the shape of the table: that each frame has
+bytes, begins where the one before ends and is within the block. None is
+decoded, so an end that is a wrong one and still between its neighbours,
+and bytes that were changed within a frame, are not seen by a run, which
+leaves them. `aildb check` finds both, and `original` and `restore`
+refuse them.
+
+In an index of version 2 they are compressed
+without loss, in frames of 256 KiB of the file, each by itself with
+Zstandard at its level 3: a reader that seeks decodes the frame it is
+in and no other, and a search decodes none. A file is stored as it is
+where its frames do not leave out a fiftieth of it, and where the
+first four do not the rest is not tried: so a photograph or a video is
+most often read from where the index is mapped
+([performance.md](performance.md#the-originals-compressed)). The name
+of a file says nothing here. The bytes are still read once: where the frames are given up, what was read
+is made of them again. While a file of more than 1 MiB is compressed its
+frames are in a file beside the index
+([durability.md](durability.md#a-new-file)).
+
+Two paths with the same bytes have one copy of them after a
+compaction of such an index, and each loses nothing when the other is
+written or goes away. A run that only appends writes the bytes of every
+path. An index of version 1 becomes one of version 2 by `aildb compact
+--compress` ([usage.md](usage.md#compact)).
+
 The bytes that the index keeps no longer stay in the file until it
 is compacted, as the records that were taken out do
 ([what a run does again](#what-a-run-does-again)).
 
 `aildb original FILE PATH -o OUTPUT` writes them to a file
-([usage.md](usage.md#original)), and a program that calls the
-library asks `index::original` for them, with an index that is open
-and the path: it gives the bytes where the file of the index is
-mapped, copies none, and has summed them, by the CRC-32 of the root
-and by the SHA-256 and the length that the list of the files has.
+([usage.md](usage.md#original)), `aildb restore FILE -o DIRECTORY`
+those of every file ([usage.md](usage.md#restore)), and a program that
+calls the library asks `index::original` for them, with an index that is open
+and the path: it gives a `store::Payload`, by which the bytes are
+read whole or a piece at a time from where the file of the index is
+mapped, and has summed them, by the CRC-32 of the root and by the
+SHA-256 and the length that the list of the files has. To seek in
+them, as a player does, is for `store::AttachmentReader`, which holds
+the index and sums nothing.
 Of a path whose bytes the index has not it says why
 (`index::NotKept`): no such file, a file without a record, an index
 made with `--store off`, or records that an aildb before 0.4.0
 wrote and whose bytes the next run keeps.
+
+## A repository
+
+`aildb index -r REPOSITORY -m MODEL` makes the index of a repository
+of git that is not on the disk. `REPOSITORY` is what `git clone` takes:
+an address or a path. Git is needed, and what it needs to read the
+repository, as a key or a password, is its own to find or to ask for.
+
+The last commit of the branch that the repository names as its own
+(`HEAD`) is fetched without its history to a directory of the
+temporary files of the system (`TMPDIR`), which no other user may
+read. It is indexed as a directory is, and the copy is removed when
+the run ends, also with an error. A run that is killed, as by Ctrl+C,
+leaves it, as `aildb-repository.<process>.<number>`, and the next run
+of the same user on a repository that is fetched removes it. It knows
+it by its name, by what the file `lock` in it says and by that no
+process has that file locked; no other directory is removed.
+
+The files are those that git tracks, also one that a `.gitignore`
+names or that has a name which a directory leaves out, and not its
+links, which are known by what the commit says of them. A file that git
+does not write, as where it is told to leave a part of the commit out,
+ends the command with 4. Their bytes are those of the commit. Git changes a file as
+it writes it to a work tree, by what `.gitattributes` says and by the
+system: the ends of its lines, its encoding, `$Id$`, or all of it by a
+filter. None of that is done here, and no filter is run, so a file of
+Git LFS is the few lines that the commit has in its place. What is in
+a submodule is not fetched.
+
+An address with `?` or `#` in it ends the command with 2. Git takes no
+token there, and one would be in the index and in its name; where the
+sign is of a name it is written `%3F` or `%23`.
+
+The index is the file `NAME.aildb` in the directory the command is
+started in, `NAME` being the last name of the address without `.git`,
+or the file that `-o FILE` names. It keeps the original of each file
+that gave a record, as every index does, so
+`aildb restore NAME.aildb -o DIRECTORY` has them back
+([usage.md](usage.md#restore)).
+
+The index says what it is of, in the section `repository` of its root:
+
+```
+{"url":"https://github.com/nighttware/aildb","commit":"2b05e97...","aildb":"0.5.0","no_files":2}
+```
+
+the address, the commit, the version of aildb that wrote it and how
+many names of the commit are no file that is indexed, as a link. The
+address is kept and printed without what opens it: of one of HTTP the
+name and the password, either of which may be a token, and the
+password of any other. A path is kept from the root. The commit is
+empty until every file of it is in the index.
+
+The command again refreshes the index. Git is asked for the last
+commit, and where the index is of it, by this version of aildb with
+the same readers and with the configuration that is asked for, and no
+file waits to be read again, nothing is fetched and nothing is
+written. The line then says what that of the run before it said of the
+files, `passed_over` too. Otherwise the commit is fetched whole, and the
+files that the index has with the same bytes are not embedded again,
+as in a directory. A file that is there and is the index of another
+repository, or of none, ends the command with 2 and stays as it was.
+That is asked again when the files were fetched, under the lock, and
+where nothing is fetched before the line is printed: where another
+process wrote the same index meanwhile, also at the same commit or by
+a compaction, the command ends with 5, and the command again goes on from what that one wrote.
+
+An index of a repository may be given any name, also that of the index
+of a directory, `DIRECTORY/.aildb`. It is still of the repository:
+`aildb index DIRECTORY` ends with 2, and a search of `DIRECTORY` in
+words or by a picture, and `aildb mcp -d DIRECTORY`, search it as it
+is, without a refresh.
+
+The line has three keys more: `repository`, `commit` and `file`. A
+repository that git cannot read ends the command with 4, with what git
+said, and one without a commit with 3.
 
 ## The command
 
@@ -550,10 +670,13 @@ aildb index DIRECTORY [-m MODEL [--projector FILE]] [--image-tokens N]
                       [--document-prefix TEXT] [--query-prefix TEXT] [--lines N]
                       [--bytes N] [--store on|off] [--groups on|off] [--int8 on|off]
                       [-t N] [--gpu-layers N] [--device NAME]
+aildb index -r REPOSITORY [-o FILE] [-m MODEL] [the same options]
 ```
 
 | Option | Is |
 |---|---|
+| `-r`, `--repository REPOSITORY` | [a repository](#a-repository) of git in the place of the directory |
+| `-o`, `--output FILE` | with `-r`, the file of the index |
 | `-m`, `--model FILE` | the model, a file of GGUF. It is needed for a directory that has no index |
 | `--projector FILE` | the projector of a model that embeds images, a file of GGUF: with it [the pictures](#a-picture) of the directory are indexed. It is of the model: a run that names a model and no projector has none, and a run that names neither has those of the index |
 | `--image-tokens N` | the most tokens of the model that [a picture](#a-picture) is made, 64 to 4096; 576 in a new index. It says nothing to a model that embeds no image, which keeps it |
@@ -967,7 +1090,7 @@ alone.
 ## A search by text
 
 ```
-aildb search DIRECTORY --text WORDS [--stale] [--gpu-layers N] [--device NAME] [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--data]
+aildb search (DIRECTORY | FILE) --text WORDS [--stale] [--gpu-layers N] [--device NAME] [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--data]
 ```
 
 The index is refreshed as `aildb index DIRECTORY` does it, the words
@@ -985,6 +1108,12 @@ search with status 3. The filters are of the fields above: `-f language=rust`,
 holds the lock, the search does not wait and searches what is
 published.
 
+The file of an index is searched in words too, as that of
+[a repository](#a-repository) or one that was moved from its
+directory: it is never refreshed, and its model is where the index
+says, a path that is not from the root being found from the directory
+the command is started in.
+
 The model is loaded for each search, with its projector if the
 index has one: the words are then embedded as the texts of the index
 were, and find its pictures. A directory without an index ends the
@@ -996,7 +1125,7 @@ a vector.
 ## A search by image
 
 ```
-aildb search DIRECTORY --image FILE [--stale] [--gpu-layers N] [--device NAME] [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--min-score SCORE] [--data]
+aildb search (DIRECTORY | FILE) --image FILE [--stale] [--gpu-layers N] [--device NAME] [-k N] [-f FILTER]... [-p N | -r SHARE] [-t N] [--min-score SCORE] [--data]
 ```
 
 `FILE` is a picture of PNG or of JPEG. The file is read first, up

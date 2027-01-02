@@ -4,7 +4,7 @@ mod common;
 
 use aildb::format::record::ValueRef;
 use aildb::store::{Index, Writer};
-use common::{Maker, on};
+use common::{Maker, aildb, on, write};
 
 #[test]
 fn what_was_taken_out_is_gone() {
@@ -63,7 +63,7 @@ fn what_was_taken_out_is_gone() {
         assert_eq!(&vectors[i * 2..i * 2 + 2], &[*n as f32, 1.0]);
         assert_eq!(data.get(i).unwrap(), format!("data of {name}").as_bytes());
     }
-    assert!(!dir.path().join("i.tmp").exists());
+    assert!(common::temporary(dir.path()).is_empty());
 }
 
 /// Two processes: this one has the file mapped while `aildb compact`,
@@ -193,4 +193,85 @@ fn no_stop_point_without_the_feature() {
         );
         assert_eq!(r.code, Some(0), "{point}");
     }
+}
+
+/// An index whose name is the one of another with `.tmp` after it, and
+/// with the names of the files that hold the records: none of them is
+/// the writer's, in a build, in one over an index and in a compaction.
+#[test]
+fn what_lies_beside_an_index_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Maker::new();
+    m.segment("a", 3, true).root();
+    let beside = ["tmp", "tmp.of", "tmp.order", "tmp.records", "tmp.vectors"];
+    for name in beside {
+        m.write(dir.path(), &format!("i.{name}"));
+    }
+    let rows = write(
+        dir.path(),
+        "rows.jsonl",
+        b"{\"name\":\"x\",\"vector\":[1,0]}\n{\"name\":\"y\",\"vector\":[0,1]}\n",
+    );
+    let path = dir.path().join("i");
+    let build = |path: &std::path::Path| {
+        let r = aildb(&[
+            "build".as_ref(),
+            path.as_os_str(),
+            "-r".as_ref(),
+            rows.as_os_str(),
+            "-g".as_ref(),
+            "1".as_ref(),
+        ]);
+        assert_eq!(r.code, Some(0), "{}", r.err);
+    };
+    build(&path);
+    build(&path);
+    assert_eq!(on("compact", &path).code, Some(0));
+    // a name to which the system lets no more be added than `.lock`
+    let long = dir.path().join("n".repeat(250));
+    build(&long);
+    build(&long);
+    assert_eq!(on("compact", &long).code, Some(0));
+    for name in beside {
+        let file = dir.path().join(format!("i.{name}"));
+        assert_eq!(std::fs::read(&file).unwrap(), m.bytes, "{name}");
+    }
+    assert!(common::temporary(dir.path()).is_empty());
+}
+
+#[test]
+fn what_an_index_keeps_is_compressed_when_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Maker::new();
+    m.segment("a", 4, true).root();
+    let path = m.write(dir.path(), "i");
+    let mut w = Writer::append(&path).unwrap();
+    for name in ["a", "b"] {
+        w.attach(name, 9000, &mut &[7u8; 9000][..]).unwrap();
+    }
+    w.publish().unwrap();
+    drop(w);
+    let check = |want: &str| {
+        let r = on("check", &path);
+        assert_eq!(r.code, Some(0), "{}", r.err);
+        assert!(r.out.contains(want), "{}", r.out);
+    };
+    assert_eq!(on("compact", &path).code, Some(0));
+    check("{\"version\":1,");
+    check("\"attachments\":2,\"attached\":18000,\"stored\":18000,");
+    let before = std::fs::metadata(&path).unwrap().len();
+    let r = aildb(&["compact".as_ref(), path.as_os_str(), "--compress".as_ref()]);
+    let after = std::fs::metadata(&path).unwrap().len();
+    assert_eq!((r.code, r.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        r.out,
+        format!("{{\"records\":4,\"bytes_before\":{before},\"bytes_after\":{after}}}\n")
+    );
+    assert!(after < before - 17_000);
+    check("{\"version\":2,");
+    let stored = Index::open(&path).unwrap().attachments()["a"].stored;
+    check(&format!("\"attached\":18000,\"stored\":{stored},"));
+    // and it stays so
+    assert_eq!(on("compact", &path).code, Some(0));
+    check("{\"version\":2,");
 }

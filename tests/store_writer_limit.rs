@@ -113,4 +113,26 @@ fn a_write_that_was_not_whole_is_cut_by_the_next() {
     let index = Index::open(&path).unwrap();
     assert_eq!((index.root().sequence, index.tail()), (2, 0));
     assert!(second < FILES);
+
+    // a root of which some bytes are written over zeros that could not
+    // be cut: the file is as long as the root says, and it is not whole
+    #[cfg(feature = "failpoints")]
+    {
+        drop(index);
+        drop(w);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.resize(bytes.len() + 4096, 0);
+        std::fs::write(&path, &bytes).unwrap();
+        aildb::hook::fail(Some("cut"));
+        let mut w = Writer::append(&path).unwrap();
+        aildb::hook::fail(None);
+        limit((second + 40) as libc::rlim_t);
+        let failed = w.publish();
+        limit(before);
+        assert!(matches!(failed, Err(Error::Io(..))), "{failed:?}");
+        assert_eq!(names(&path), ["a0", "c0", "c1"]);
+        w.publish().unwrap();
+        assert_eq!(names(&path), ["a0", "c0", "c1"]);
+        assert_eq!(Index::open(&path).unwrap().root().sequence, 3);
+    }
 }

@@ -8,6 +8,7 @@ mod embed;
 mod index;
 mod mcp;
 mod original;
+mod restore;
 mod search;
 
 use std::io::Write;
@@ -107,17 +108,20 @@ enum Command {
         /// The query as numbers with commas between them
         #[arg(short = 'x', long, value_name = "NUMBERS", allow_hyphen_values = true)]
         values: Option<String>,
-        /// The query in words, for a directory that was indexed: the
-        /// index is refreshed and its model embeds the words
+        /// The query in words, which the model of the index embeds. A
+        /// directory that was indexed is refreshed first; the file of
+        /// an index, and the index of a repository, are searched as
+        /// they are
         #[arg(long, value_name = "WORDS", conflicts_with_all = ["query", "values", "image"])]
         text: Option<String>,
-        /// The query as a picture of PNG or of JPEG, for a directory
-        /// that was indexed with a model of images: the index is
-        /// refreshed and its model embeds the picture
+        /// The query as a picture of PNG or of JPEG, which the model of
+        /// the index embeds, one of images. A directory that was
+        /// indexed is refreshed first; the file of an index, and the
+        /// index of a repository, are searched as they are
         #[arg(long, value_name = "FILE", conflicts_with_all = ["query", "values", "text"])]
         image: Option<PathBuf>,
-        /// With --text or --image, search the index as it is, without
-        /// a refresh
+        /// With --text or --image, search the index of a directory as
+        /// it is, without a refresh
         #[arg(long)]
         stale: bool,
         /// With --text or --image, the layers of the model that go to
@@ -143,8 +147,10 @@ enum Command {
         /// that has groups; the result may miss records
         #[arg(short, long, value_name = "N", conflicts_with = "recall")]
         probes: Option<usize>,
-        /// Score as many groups as found this share of the nearest
-        /// records when the index was built, 0 to 1
+        /// Ask for this share of the nearest records, above 0 and at
+        /// most 1: groups are scored until no other seems to hold one.
+        /// The result may miss records, also with 1; without this and
+        /// --probes it misses none
         #[arg(short, long, value_name = "SHARE")]
         recall: Option<f32>,
         /// Score every record from its vector, also in a segment that
@@ -159,10 +165,20 @@ enum Command {
         #[arg(long, value_name = "SCORE", allow_hyphen_values = true)]
         min_score: Option<f32>,
     },
-    /// Make or refresh the index of a directory, the file .aildb in it
+    /// Make or refresh the index of a directory, the file .aildb in it,
+    /// or of a repository of git that is not on the disk
     Index {
         /// The directory
-        directory: PathBuf,
+        #[arg(required_unless_present = "repository", conflicts_with = "repository")]
+        directory: Option<PathBuf>,
+        /// A repository of git, an address or a path: its last commit
+        /// is indexed, and no copy of it is kept
+        #[arg(short, long, value_name = "REPOSITORY")]
+        repository: Option<String>,
+        /// With -r, the file of the index; the name of the repository
+        /// and .aildb without it
+        #[arg(short, long, value_name = "FILE", requires = "repository")]
+        output: Option<PathBuf>,
         /// The model, a file of GGUF; needed the first time
         #[arg(short, long, value_name = "FILE")]
         model: Option<String>,
@@ -249,6 +265,11 @@ enum Command {
     Compact {
         /// The file of the index
         file: PathBuf,
+        /// Compress the files that the index keeps, and keep equal ones
+        /// once, from now on: an aildb before 0.5.0 does not read the
+        /// index then
+        #[arg(long)]
+        compress: bool,
     },
     /// Write the bytes that an index keeps of a file to a file
     Original {
@@ -259,6 +280,15 @@ enum Command {
         path: String,
         /// The file that is written
         #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+    /// Write every file that an index keeps to a directory
+    Restore {
+        /// The file of the index, or a directory that was indexed
+        file: PathBuf,
+        /// The directory the files are written to, a new one or an
+        /// empty one
+        #[arg(short, long, value_name = "DIRECTORY")]
         output: PathBuf,
     },
 }
@@ -391,6 +421,8 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
         ),
         Command::Index {
             directory,
+            repository,
+            output,
             model,
             projector,
             speech_model,
@@ -405,9 +437,8 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             threads,
             gpu_layers,
             device,
-        } => index::run(
-            &directory,
-            &aildb::index::Options {
+        } => {
+            let options = aildb::index::Options {
                 model,
                 projector,
                 speech_model,
@@ -427,9 +458,20 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
                 },
                 stop: None,
                 scene_window_ms: None,
-            },
-            out,
-        ),
+            };
+            match (directory, repository) {
+                (_, Some(from)) => index::repository(&from, output.as_deref(), &options, out),
+                // clap lets this pass, since a directory and -r exclude
+                // each other
+                (Some(_), None) if output.is_some() => Err(Error::Usage(
+                    "-o is of -r: the index of a directory is the file .aildb in it".into(),
+                )),
+                (Some(directory), None) => index::run(&directory, &options, out),
+                (None, None) => Err(Error::Usage(
+                    "an index is of a directory or of a repository, -r REPOSITORY".into(),
+                )),
+            }
+        }
         Command::Mcp {
             directory,
             snapshot,
@@ -467,8 +509,9 @@ pub fn run(args: Vec<std::ffi::OsString>, out: &mut dyn Write, err: &mut dyn Wri
             };
             target.and_then(|t| mcp::run(t, engine, out))
         }
-        Command::Compact { file } => compact::run(&file, out),
+        Command::Compact { file, compress } => compact::run(&file, compress, out),
         Command::Original { file, path, output } => original::run(&file, &path, &output, out),
+        Command::Restore { file, output } => restore::run(&file, &output, out),
     };
     match done.and_then(|()| flush(out)) {
         Ok(()) => status::OK,

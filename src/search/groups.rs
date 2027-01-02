@@ -32,6 +32,9 @@ pub const SPREAD_WITHIN: f64 = 0.001;
 /// that the same input gives the same file on any number of threads.
 const SPREAD_RUN: usize = 4096;
 
+/// The fewest groups that a thread ranks of those of a segment.
+const RANKED_AT_ONCE: usize = 64;
+
 /// The groups part of a segment, read in place.
 pub struct Groups<'a> {
     count: usize,
@@ -216,7 +219,12 @@ impl<'a> Groups<'a> {
             .map(|x| f64::from(*x) * f64::from(*x))
             .sum::<f64>()
             .sqrt();
+        let zeros = vec![0.0; q.len()];
+        // in runs of some groups, since a thread that is woken for one
+        // costs more than the group
         let mut out: Vec<Ranked> = (0..self.count)
+            .into_par_iter()
+            .with_min_len(RANKED_AT_ONCE)
             .map(|group| {
                 let mean = self.mean(group);
                 let radius = f64::from(self.radius(group));
@@ -237,8 +245,7 @@ impl<'a> Groups<'a> {
                     }
                     Measure::Cosine | Measure::Dot => {
                         let p = f64::from(dot(q, mean));
-                        let mean_len =
-                            f64::from(squared_distance(&vec![0.0; q.len()], mean)).sqrt();
+                        let mean_len = f64::from(squared_distance(&zeros, mean)).sqrt();
                         // no record of the group has a greater product
                         // than the mean and the radius allow, and the
                         // sums that give a score round by a share of
@@ -431,7 +438,7 @@ pub fn arrange(
     }
     drop(rows);
     // every record to the group of the nearest mean
-    let mut of = Numbers::new(n, beside, "of")?;
+    let mut of = Numbers::new(n, beside)?;
     of.fill(|i| nearest(&means, dimension, row(i)) as u32);
     let mut sizes = vec![0u64; want];
     for g in of.iter() {
@@ -449,7 +456,7 @@ pub fn arrange(
         total += sizes[g];
     }
     firsts.push(total);
-    let mut order = Numbers::new(n, beside, "order")?;
+    let mut order = Numbers::new(n, beside)?;
     for (i, g) in of.iter().enumerate() {
         order.set(at[g as usize] as usize, i as u32);
         at[g as usize] += 1;

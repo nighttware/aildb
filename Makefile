@@ -16,6 +16,13 @@
 # make bench [N=100000] [D=768] [CENTRES=256] [QUERIES=200] [MEASURE=cosine] [RECALL=0.95] [SEGMENTS=16]
 #                  the measurements of docs/performance.md, on
 #                  vectors that are generated
+# make bench-recall [N=100000] [CENTRES=256] [QUERIES=200] [SEGMENTS=16]
+#                  what a search by recall misses, in one segment, in
+#                  several and after compact; the indexes stay in
+#                  build/bench-recall and the results of each run in a
+#                  directory of build/bench-recall-runs. Of the
+#                  environment: SEED, K, RECALLS, PROBES, MARGINS,
+#                  MORE, NORMS, PASSES, DIR, RUNS
 # make eval MODEL=FILE [CORPORA="ail aildb hiredis"] [FEATURES=cuda]
 #                  the retrieval evaluation of docs/evaluation.md; it
 #                  needs git, the network the first time, and a
@@ -58,6 +65,10 @@
 # make parts INDEX=FILE
 #                  the bytes of an index by the kind of their part, and
 #                  its data compressed
+# make originals DIR=DIRECTORY
+#                  what it saves and costs to compress the files of a
+#                  directory as an index keeps them, in both versions
+#                  of the format; no model file and no network
 # make dist [REV=]  the archive of a release for this system, in
 #                  build/dist; on Linux built in a container
 # make dist-check [MODEL=FILE] [SPEECH_MODEL=FILE SPEECH=FILE] [PROJECTOR=FILE]
@@ -73,6 +84,9 @@
 # make image-check [MODEL=FILE] [GPU=1]
 #                  containers of that image without a network, with
 #                  GPU=1 given the graphics cards of the host
+# make old-cpu-check [EXECUTABLE=FILE] [MODEL=FILE] [ENGINE=starts]
+#                  the executable on a processor without AVX, which
+#                  qemu-x86_64 simulates
 # make pdfs DIR=DIRECTORY
 #                  what the reader of an index takes of the PDF files
 #                  of a directory, beside pdftotext
@@ -83,7 +97,6 @@ CENTRES ?= 256
 QUERIES ?= 200
 MEASURE ?= cosine
 RECALL ?= 0.95
-SEGMENTS ?= 16
 PASSAGES ?= 1000000
 TESTING = --features fake-embedder,failpoints
 
@@ -96,13 +109,16 @@ test:
 	$(CARGO) clippy --all-targets $(TESTING) -- -D warnings
 	$(CARGO) test
 	$(CARGO) test $(TESTING)
-	$(CARGO) test --release --test oracle_search --test search_threads --test search_int8 --test search_groups
+	$(CARGO) test --release --test oracle_search --test search_threads --test search_int8 --test search_groups --test search_sums
 
 test-model:
 	AILDB_TEST_MODEL=$(abspath $(MODEL)) $(if $(PROJECTOR),AILDB_TEST_PROJECTOR=$(abspath $(PROJECTOR))) $(if $(SPEECH_MODEL),AILDB_TEST_SPEECH_MODEL=$(abspath $(SPEECH_MODEL)) AILDB_TEST_SPEECH=$(abspath $(SPEECH))) $(CARGO) test -- --ignored
 
 bench:
-	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) RECALL=$(RECALL) SEGMENTS=$(SEGMENTS) $(CARGO) bench --bench search
+	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) RECALL=$(RECALL) $(if $(SEGMENTS),SEGMENTS=$(SEGMENTS)) $(CARGO) bench --bench search
+
+bench-recall:
+	N=$(N) D=$(D) CENTRES=$(CENTRES) QUERIES=$(QUERIES) MEASURE=$(MEASURE) $(if $(SEGMENTS),SEGMENTS=$(SEGMENTS)) $(CARGO) bench --bench recall
 
 eval:
 	tools/eval.sh $(MODEL) $(CORPORA)
@@ -128,6 +144,9 @@ eval-text:
 parts:
 	tools/parts.sh $(INDEX)
 
+originals:
+	tools/originals.sh $(DIR)
+
 pdfs:
 	tools/pdfs.sh $(DIR)
 
@@ -143,4 +162,7 @@ image:
 image-check:
 	MODEL=$(MODEL) tools/image-check.sh
 
-.PHONY: all test test-model bench eval eval-pt eval-files eval-media answer eval-large eval-text parts pdfs dist dist-check image image-check
+old-cpu-check:
+	MODEL=$(MODEL) ENGINE=$(ENGINE) tools/old-cpu-check.sh $(EXECUTABLE)
+
+.PHONY: all test test-model bench bench-recall eval eval-pt eval-files eval-media answer eval-large eval-text parts originals pdfs dist dist-check image image-check old-cpu-check

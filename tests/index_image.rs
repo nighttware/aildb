@@ -157,12 +157,22 @@ fn a_picture_is_one_record_of_a_model_that_embeds_images() {
     // the bytes of each picture are kept, and its record has no data
     let index = Index::open(&dir.join(".aildb")).unwrap();
     assert_eq!(
-        index.attachment("photos/zebra.png").unwrap(),
-        Some(&zebra[..])
+        index
+            .attachment("photos/zebra.png")
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap(),
+        &zebra[..]
     );
     assert_eq!(
-        index.attachment("photos/nail.JPG").unwrap(),
-        Some(&nail[..])
+        index
+            .attachment("photos/nail.JPG")
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap(),
+        &nail[..]
     );
     drop(index);
 
@@ -188,8 +198,13 @@ fn a_picture_is_one_record_of_a_model_that_embeds_images() {
     assert!(found.contains(&("width".to_string(), "Integer(320)".to_string())));
     let index = Index::open(&dir.join(".aildb")).unwrap();
     assert_eq!(
-        index.attachment("photos/zebra.png").unwrap(),
-        Some(&other[..])
+        index
+            .attachment("photos/zebra.png")
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .unwrap(),
+        &other[..]
     );
     assert_eq!(index.attachment("photos/nail.JPG").unwrap(), None);
 }
@@ -328,7 +343,9 @@ fn a_picture_that_goes_away_while_the_run_embeds_and_comes_back_is_read() {
         assert_eq!(nearest(&dir, "zebra").0, "b.png");
         let index = Index::open(&dir.join(".aildb")).unwrap();
         match (store, aildb::index::original(&index, "b.png").unwrap()) {
-            (true, aildb::index::Original::Kept(bytes)) => assert_eq!(bytes, &zebra[..]),
+            (true, aildb::index::Original::Kept(bytes)) => {
+                assert_eq!(bytes.raw(), Some(&zebra[..]))
+            }
             (false, aildb::index::Original::NotKept(_)) => {}
             (_, other) => panic!("{other:?}"),
         }
@@ -513,7 +530,7 @@ impl aildb::embed::Embedder for FailsOnce {
 /// the list, would be found unchanged by every run after it.
 #[test]
 fn a_picture_that_the_engine_fails_on_once_keeps_its_record_and_is_embedded_next() {
-    use aildb::index::{Loaded, Original, original, run_with, skipped};
+    use aildb::index::{Loaded, original, run_with, skipped};
     let top = tempfile::tempdir().unwrap();
     let dir = top.path().join("d");
     std::fs::create_dir_all(&dir).unwrap();
@@ -547,7 +564,10 @@ fn a_picture_that_the_engine_fails_on_once_keeps_its_record_and_is_embedded_next
         let names: Vec<String> = records(&dir).into_iter().map(|r| r.0).collect();
         assert_eq!(names, ["a.txt:1-1", "b.png"]);
         let index = Index::open(&dir.join(".aildb")).unwrap();
-        assert_eq!(original(&index, "b.png").unwrap(), Original::Kept(&before));
+        assert_eq!(
+            original(&index, "b.png").unwrap().bytes().unwrap().unwrap(),
+            &before[..]
+        );
         assert_eq!(skipped(&index.root().sections).unwrap(), []);
     }
     assert_eq!(nearest(&dir, "zebra").0, "b.png");
@@ -561,7 +581,10 @@ fn a_picture_that_the_engine_fails_on_once_keeps_its_record_and_is_embedded_next
     assert_eq!(nearest(&dir, "heron").0, "b.png");
     {
         let index = Index::open(&dir.join(".aildb")).unwrap();
-        assert_eq!(original(&index, "b.png").unwrap(), Original::Kept(&after));
+        assert_eq!(
+            original(&index, "b.png").unwrap().bytes().unwrap().unwrap(),
+            &after[..]
+        );
     }
     // and nothing is left to do
     let same = again(&dir);

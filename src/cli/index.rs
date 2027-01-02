@@ -1,4 +1,4 @@
-//! `aildb index DIRECTORY`.
+//! `aildb index DIRECTORY` and `aildb index -r REPOSITORY`.
 
 use std::io::Write;
 use std::path::Path;
@@ -6,10 +6,31 @@ use std::path::Path;
 use serde_json::json;
 
 use aildb::error::Result;
-use aildb::index::{Options, run as index};
+use aildb::index::repository::run_repository;
+use aildb::index::{Options, Summary, run as index};
 
 pub fn run(dir: &Path, options: &Options, out: &mut dyn Write) -> Result<()> {
     let s = index(dir, options, &mut |_| {})?;
+    super::line(out, &said(&s))
+}
+
+/// The same line, with the repository, its commit and the file of the
+/// index.
+pub fn repository(
+    from: &str,
+    output: Option<&Path>,
+    options: &Options,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let done = run_repository(from, output, options, &mut |_| {})?;
+    let mut line = said(&done.summary);
+    line["repository"] = json!(done.origin.url);
+    line["commit"] = json!(done.origin.commit);
+    line["file"] = json!(done.file.to_string_lossy());
+    super::line(out, &line)
+}
+
+fn said(s: &Summary) -> serde_json::Value {
     let partial: Vec<_> = s
         .partial
         .iter()
@@ -25,9 +46,7 @@ pub fn run(dir: &Path, options: &Options, out: &mut dyn Write) -> Result<()> {
         .iter()
         .map(|f| json!({"path": f.path, "track": f.track, "reason": f.reason}))
         .collect();
-    super::line(
-        out,
-        &json!({
+    json!({
             "files": s.files,
             "records": s.records,
             "added": s.added,
@@ -47,6 +66,5 @@ pub fn run(dir: &Path, options: &Options, out: &mut dyn Write) -> Result<()> {
             "partial": partial,
             "skipped": skipped,
             "incomplete": incomplete,
-        }),
-    )
+    })
 }

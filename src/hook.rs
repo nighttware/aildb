@@ -71,3 +71,27 @@ pub fn fails(point: &str) -> bool {
 pub fn fail(point: Option<&str>) {
     *FAILS.lock().unwrap_or_else(|e| e.into_inner()) = point.map(str::to_string);
 }
+
+#[cfg(not(feature = "failpoints"))]
+#[inline(always)]
+pub fn count(_point: &str) {}
+
+#[cfg(feature = "failpoints")]
+static COUNTS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Counts that the process came to the point, for a test that asks how
+/// often something was done, or that it was not (`counted`).
+#[cfg(feature = "failpoints")]
+pub fn count(point: &str) {
+    let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    *counts.entry(point.to_string()).or_default() += 1;
+}
+
+/// How often this process came to the point. It is of the whole
+/// process: a test that asks it is alone in its file.
+#[cfg(feature = "failpoints")]
+pub fn counted(point: &str) -> u64 {
+    let counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    counts.get(point).copied().unwrap_or(0)
+}

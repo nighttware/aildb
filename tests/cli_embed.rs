@@ -71,18 +71,19 @@ fn an_engine_that_fails_is_status_7() {
 }
 
 /// The executable that is distributed has no engine of the tests: the
-/// name is taken for a file.
+/// name is taken for a file, which one without llama.cpp does not look
+/// for.
 #[cfg(not(feature = "fake-embedder"))]
 #[test]
 fn no_fake_engine_without_the_feature() {
     let r = embed(&["-m", "fake:4", "x"]);
     assert_eq!(r.code, Some(7));
     assert_eq!(r.out, "");
-    assert!(
-        r.err.starts_with("aildb: cannot read the model fake:4: "),
-        "{}",
-        r.err
-    );
+    let want = match cfg!(feature = "llama") {
+        true => "aildb: cannot read the model fake:4: ",
+        false => "aildb: this aildb was built without its embedding engine\n",
+    };
+    assert!(r.err.starts_with(want), "{}", r.err);
 }
 
 #[cfg(feature = "llama")]

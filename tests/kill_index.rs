@@ -73,7 +73,11 @@ fn killed_while_it_appends() {
         } else {
             b"alpha\n"
         };
-        assert_eq!(kept.attachment("a.txt").unwrap(), Some(a), "{point}");
+        assert_eq!(
+            kept.attachment("a.txt").unwrap().unwrap().bytes().unwrap(),
+            a,
+            "{point}"
+        );
         assert_eq!(kept.attachments().len(), if published { 3 } else { 2 });
         drop(kept);
         assert_eq!(live(&dir), if published { 3 } else { 2 }, "{point}");
@@ -119,7 +123,11 @@ fn killed_while_it_appends() {
             ("b.txt", b"beta\n"),
             ("c.txt", b"gamma\n"),
         ] {
-            assert_eq!(index.attachment(name).unwrap(), Some(bytes), "{point}");
+            assert_eq!(
+                index.attachment(name).unwrap().unwrap().bytes().unwrap(),
+                bytes,
+                "{point}"
+            );
         }
     }
 }
@@ -137,7 +145,7 @@ fn killed_after_a_part_was_published() {
     let r = index(&dir, &["-m", "fake:8", "--lines", "1"], "batch-published");
     assert_ne!(r.code, Some(0));
     assert_eq!(live(&dir), 600);
-    assert!(!dir.join(".aildb.tmp").exists());
+    assert!(common::temporary(&dir).is_empty());
     // the next run embeds what is left and nothing again
     let r = index(&dir, &[], "batch-published");
     assert_ne!(r.code, Some(0));
@@ -168,5 +176,5 @@ fn killed_before_a_new_index_has_its_name() {
     let line: serde_json::Value = serde_json::from_str(&r.out).unwrap();
     assert_eq!(line["files"], 1);
     assert_eq!(live(&dir), 1);
-    assert!(!dir.join(".aildb.tmp").exists());
+    assert!(common::temporary(&dir).is_empty());
 }

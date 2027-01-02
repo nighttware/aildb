@@ -15,6 +15,19 @@ fn header_round_trip() {
 }
 
 #[test]
+fn the_header_of_the_second_version() {
+    let one = Header::new(768, Measure::L2).unwrap();
+    assert_eq!(one.version, 1);
+    let two = one.compressed();
+    assert_eq!((two.version, two.dimension), (2, 768));
+    let b = two.encode();
+    assert_eq!(Header::decode(&b).unwrap(), two);
+    // the version and the sum are all that differs
+    assert_eq!(b[8], 2);
+    assert_eq!(b[9..24], one.encode()[9..24]);
+}
+
+#[test]
 fn header_refused() {
     let good = Header::new(3, Measure::Cosine).unwrap().encode();
     let fix = |b: &mut [u8; 32]| {
@@ -27,10 +40,10 @@ fn header_refused() {
     b[0] = 0;
     assert_eq!(msg(&b), "the file does not start as an index of aildb");
     let mut b = good;
-    b[8] = 2;
+    b[8] = 3;
     assert_eq!(
         msg(&b),
-        "the file has the version 2, and this aildb reads the version 1"
+        "the file has the version 3, and this aildb reads the versions 1 and 2"
     );
     let mut b = good;
     b[12] = 4;

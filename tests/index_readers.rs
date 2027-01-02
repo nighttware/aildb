@@ -98,12 +98,12 @@ fn a_run_reads_nothing_again_and_a_change_leaves_nothing_of_before() {
     assert_eq!(rules.number, RULES);
     assert_eq!(rules.readers, extract::versions());
     let formats: Vec<&str> = rules.readers.keys().map(String::as_str).collect();
-    assert_eq!(
-        formats,
-        [
-            "docx", "jpeg", "media", "pdf", "png", "text", "visual", "xlsx"
-        ]
-    );
+    let mut all = vec![
+        "docx", "jpeg", "media", "pdf", "png", "text", "visual", "xlsx",
+    ];
+    // the pictures of a video have a reader where they are decoded
+    all.retain(|format| cfg!(feature = "video") || *format != "visual");
+    assert_eq!(formats, all);
 
     // as the directory is: no file is read, and nothing is written
     let bytes = std::fs::read(dir.join(".aildb")).unwrap();

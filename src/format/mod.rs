@@ -4,6 +4,7 @@
 
 pub mod attachment;
 pub mod bytes;
+pub mod frames;
 pub mod record;
 pub mod root;
 pub mod rows;
@@ -13,7 +14,13 @@ use crate::error::{Error, Result};
 use bytes::{crc, put_u32, put_u64, u32_at, u64_at};
 
 pub const MAGIC: [u8; 8] = [0x89, b'A', b'I', b'L', b'D', b'B', 0x0D, 0x0A];
+/// The version whose attachments are each the bytes as they were given,
+/// in a block of its own: what a writer makes unless it is asked for
+/// another.
 pub const VERSION: u32 = 1;
+/// The version whose attachments may be compressed, and may be one
+/// block for several.
+pub const COMPRESSED: u32 = 2;
 pub const HEADER_LEN: usize = 32;
 pub const BLOCK_MAGIC: [u8; 4] = *b"ABLK";
 pub const BLOCK_HEADER_LEN: usize = 32;
@@ -79,6 +86,8 @@ impl Measure {
 /// The first 32 bytes of a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
+    /// The version of the format, `VERSION` or `COMPRESSED`.
+    pub version: u32,
     pub dimension: u32,
     pub measure: Measure,
 }
@@ -90,13 +99,25 @@ impl Header {
                 "the dimension {dimension} is not 1 to {MAX_DIMENSION}"
             )));
         }
-        Ok(Header { dimension, measure })
+        Ok(Header {
+            version: VERSION,
+            dimension,
+            measure,
+        })
+    }
+
+    /// The header of a file whose attachments may be compressed.
+    pub fn compressed(self) -> Header {
+        Header {
+            version: COMPRESSED,
+            ..self
+        }
     }
 
     pub fn encode(&self) -> [u8; HEADER_LEN] {
         let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(&MAGIC);
-        put_u32(&mut out, VERSION);
+        put_u32(&mut out, self.version);
         put_u32(&mut out, self.dimension);
         put_u32(&mut out, self.measure.code());
         put_u32(&mut out, 0);
@@ -121,9 +142,9 @@ impl Header {
             ));
         }
         let version = u32_at(b, 8);
-        if version != VERSION {
+        if version != VERSION && version != COMPRESSED {
             return Err(Error::invalid(format!(
-                "the file has the version {version}, and this aildb reads the version {VERSION}"
+                "the file has the version {version}, and this aildb reads the versions {VERSION} and {COMPRESSED}"
             )));
         }
         if u32_at(b, 24) != crc(&b[..24]) {
@@ -137,7 +158,10 @@ impl Header {
                 "the header has bytes that are not zeros where zeros are",
             ));
         }
-        Header::new(dimension, measure)
+        Ok(Header {
+            version,
+            ..Header::new(dimension, measure)?
+        })
     }
 }
 

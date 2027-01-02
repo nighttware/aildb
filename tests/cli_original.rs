@@ -152,8 +152,12 @@ fn what_is_said_of_a_file_the_index_keeps_no_bytes_of() {
     );
     let index_of = || Index::open(&file).unwrap();
     assert_eq!(
-        original(&index_of(), "a.txt").unwrap(),
-        Original::Kept(b"a zebra has stripes\n")
+        original(&index_of(), "a.txt")
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .unwrap(),
+        &b"a zebra has stripes\n"[..]
     );
     assert_eq!(
         original(&index_of(), "c.txt").unwrap(),
@@ -168,6 +172,12 @@ fn what_is_said_of_a_file_the_index_keeps_no_bytes_of() {
     // an aildb leaves it
     let old = b"a hammer drove a nail\n";
     w.attach("b.txt", old.len() as u64, &mut &old[..]).unwrap();
+    // with the rules of its list
+    let manifest = aildb::index::state::MANIFEST;
+    let mut v: serde_json::Value = serde_json::from_slice(&w.sections()[manifest]).unwrap();
+    v["rules"] = serde_json::json!(2);
+    w.sections()
+        .insert(manifest.to_string(), v.to_string().into_bytes());
     w.publish().unwrap();
     drop(w);
     let not_yet =
