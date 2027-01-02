@@ -13,16 +13,16 @@ aildb index ~/src/project -m ~/models/nomic-embed-text.gguf --document-prefix "s
 aildb search ~/src/project --text "what happens when a build is interrupted" -k 5 --data
 ```
 
-The index is one file, `~/src/project/.aildb`, with the model, the prefixes and the list of the files in it. A search looks at the files first and embeds what changed, committed or not. [docs/install.md](docs/install.md) is the whole way from nothing, [docs/index.md](docs/index.md) what the index of a directory is, and [docs/embedding.md](docs/embedding.md) the embedding engine and its models.
+The index is one file, `~/src/project/.aildb`, with the model, the prefixes and the list of the files in it. A search looks at the files first and embeds what changed, committed or not. It keeps the files too, compressed without loss, and `aildb restore` writes them back from it alone. `aildb index -r` makes the index of a repository of git that is not on the disk. [docs/install.md](docs/install.md) is the whole way from nothing, [docs/index.md](docs/index.md) what the index of a directory is, and [docs/embedding.md](docs/embedding.md) the embedding engine and its models.
 
 ## Install
 
 Take the archive of a [release](https://github.com/nighttware/aildb/releases) for the system, from the version 0.3.0 on, which has the one executable:
 
 ```
-sha256sum -c aildb-0.4.1-x86_64-linux.tar.gz.sha256
-tar -xzf aildb-0.4.1-x86_64-linux.tar.gz
-aildb-0.4.1-x86_64-linux/aildb --version
+sha256sum -c aildb-0.5.0-x86_64-linux.tar.gz.sha256
+tar -xzf aildb-0.5.0-x86_64-linux.tar.gz
+aildb-0.5.0-x86_64-linux/aildb --version
 ```
 
 Or build it from the sources, with Rust 1.90 or later, CMake, a C++ compiler and libclang, which the build of llama.cpp needs:
@@ -66,7 +66,7 @@ $ aildb search index.aildb -x 2,1 -f 'kind=wind' -k 1
 
 ```
 $ aildb check index.aildb
-{"version":1,"dimension":2,"measure":"cosine","records":3,"removed":0,"segments":1,"groups":0,"int8":0,"sequence":1,"bytes":456,"tail":0,"sections":{}}
+{"version":1,"dimension":2,"measure":"cosine","records":3,"removed":0,"segments":1,"groups":0,"int8":0,"sequence":1,"bytes":456,"tail":0,"sections":{},"attachments":0,"attached":0,"stored":0,"detached":0}
 ```
 
 The measures are the cosine, the Euclidean distance and the inner product. A large index can keep its vectors as integers of 8 bits too (`--int8`) and in groups (`-g`), with which a search reads less and prints the same, or with `--recall` reads a part and may miss records. `aildb mcp` serves the search of a directory or of a file to a client such as Claude Code or Codex, with the model kept loaded between calls. [docs/usage.md](docs/usage.md) has every command, option, line of output and exit status.
